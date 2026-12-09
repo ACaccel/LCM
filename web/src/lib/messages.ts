@@ -13,5 +13,5 @@ export function translate(m: Message): string {
 
 /** The texts of several messages joined for one line, or "none". */
 export function translateAll(ms: readonly Message[]): string {
-  return ms.length ? ms.map(translate).join("；") : s.common.none;
+  return ms.length ? ms.map(translate).join(s.punct.clauses) : s.common.none;
 }

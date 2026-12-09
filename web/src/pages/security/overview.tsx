@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { hostStatusQuery, securityStatusQuery } from "../../api/security";
 import { Async, Tag } from "../../components/ui";
-import { sec } from "../../strings";
+import { s, sec } from "../../strings";
 import { HostNotConfigured, Metric, UnknownReport, auditEnabled, number, showTime, stale } from "./shared";
 
 /** Whether the monitor is on, how its notification queue stands and whether its data is fresh. */
@@ -24,7 +24,7 @@ export function SecurityStatus() {
               <Metric label={sec.expired} value={number(value.expired)} />
             </div>
             <p className="meta">
-              {sec.lastPoll}：{showTime(value.lastPollAt)}
+              {sec.lastPoll}{s.punct.colon}{showTime(value.lastPollAt)}
             </p>
             {value.enabled && stale(value.lastPollAt) && <p className="banner warn">{sec.stale}</p>}
             {value.lastError && <p className="banner error">{value.lastError}</p>}
@@ -52,7 +52,7 @@ export function HostSummary() {
               </p>
               {!value.available && (
                 <p className="banner warn">
-                  {sec.readOnly}：{value.reason || sec.unavailable}
+                  {sec.readOnly}{s.punct.colon}{value.reason || sec.unavailable}
                 </p>
               )}
               <div className="security-metrics">

@@ -1,3 +1,5 @@
+import { intlLocale } from "../i18n/locale";
+
 export type SortDir = "asc" | "desc";
 
 export interface SortState<K extends string> {
@@ -8,7 +10,7 @@ export interface SortState<K extends string> {
 /** A sortable value of a row; null and undefined sort last in either direction. */
 export type SortValue = string | number | null | undefined;
 
-const collator = new Intl.Collator("zh-TW", { numeric: true, sensitivity: "base" });
+const collator = new Intl.Collator(intlLocale, { numeric: true, sensitivity: "base" });
 
 function compare(a: SortValue, b: SortValue): number {
   if (typeof a === "number" && typeof b === "number") return a - b;

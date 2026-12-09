@@ -8,6 +8,8 @@ import type { Backup, Deployment, NodeStatus, RunStatus } from "../api/types";
 
 const s = {
   appName: "LCM",
+  /** Punctuation that joins translated parts; full-width in Chinese. */
+  punct: { colon: "：", comma: "，", list: "、", clauses: "；", sentence: "。", slash: "／", range: " ～ " },
   nav: {
     security: "資安",
     overview: "總覽",
@@ -1002,7 +1004,7 @@ const s = {
   },
   settings: {
     title: "設定",
-    tabs: { tokens: "API token", sources: "設定來源", ownership: "擁有權", locks: "鎖", connections: "連線", account: "帳號" },
+    tabs: { tokens: "API token", sources: "設定來源", ownership: "擁有權", locks: "鎖", connections: "連線", account: "帳號與語言" },
     tokens: {
       title: "API token",
       help: "Token 的建立與撤銷只能用瀏覽器登入的 session 操作，API token 本身不行。",
@@ -1084,6 +1086,9 @@ const s = {
       passwordTitle: "變更密碼",
       passwordHelp: "密碼只能在執行 LCM 的主機上用指令變更：",
       passwordCommand: "lcm admin set-password",
+      languageTitle: "介面語言",
+      languageHelp: "只套用在這個瀏覽器；切換後頁面會重新載入。",
+      languageStorageError: "這個瀏覽器不允許儲存設定，無法切換語言。",
     },
   },
   notFound: {

@@ -8,7 +8,7 @@ import { Dialog } from "../../components/dialog";
 import { Async, Empty, ErrorBox, Field, Pill, Spinner } from "../../components/ui";
 import { toLocalInput } from "../../lib/format";
 import { severityView } from "../../lib/status";
-import { sec, secLabels } from "../../strings";
+import { s, sec, secLabels } from "../../strings";
 import { MachineSelect, MutationError, pickOption, severities, showTime, sources, states, useMachineName } from "./shared";
 
 const HANDLING_ACTIONS = ["acknowledge", "note", "silence", "unsilence"] as const satisfies readonly HandlingInput["action"][];
@@ -265,7 +265,7 @@ export function IncidentDetails({ id }: { id: string }) {
                   <p>{item.reason}</p>
                   {item.silenceUntil && (
                     <p>
-                      {sec.silenceUntil}：{showTime(item.silenceUntil)}
+                      {sec.silenceUntil}{s.punct.colon}{showTime(item.silenceUntil)}
                     </p>
                   )}
                 </li>

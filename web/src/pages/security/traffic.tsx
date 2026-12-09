@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { trafficSeriesQuery } from "../../api/security";
 import type { Category, TrafficPoint, TrafficSeries } from "../../api/security";
 import { Async, Empty, Field } from "../../components/ui";
-import { sec, secLabels } from "../../strings";
+import { s, sec, secLabels } from "../../strings";
 import { MachineSelect, Metric, categories, number, pickOption, showTime } from "./shared";
 import { TrafficCharts } from "./traffic-charts";
 
@@ -121,7 +121,7 @@ export function TrafficDisplay({ data }: { data: TrafficSeries }) {
   return (
     <div className="stack">
       <p className="meta">
-        {showTime(data.from)} ～ {showTime(data.to)}
+        {showTime(data.from)}{s.punct.range}{showTime(data.to)}
       </p>
       <div className="security-metrics">
         {FIELDS.map(([label, key]) => (

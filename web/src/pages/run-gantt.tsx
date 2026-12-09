@@ -32,7 +32,7 @@ export function RunGantt({ nodes, selected, onSelect, now }: { nodes: readonly R
         const view = nodeStatusView(r.status);
         const duration = formatDuration(r.end - r.start);
         return (
-          <button key={r.id} type="button" className="gantt-row gantt-cols" aria-pressed={selected === r.id} aria-label={`${r.id}，${view.label}，${duration}`} onClick={() => onSelect(r.id)}>
+          <button key={r.id} type="button" className="gantt-row gantt-cols" aria-pressed={selected === r.id} aria-label={[r.id, view.label, duration].join(s.punct.comma)} onClick={() => onSelect(r.id)}>
             <span className="gantt-name" title={r.id}>
               <span aria-hidden="true">{view.icon} </span>
               {r.id}

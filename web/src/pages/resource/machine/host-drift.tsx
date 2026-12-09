@@ -22,7 +22,7 @@ function FileList({ rows }: { rows: { component: string; file: HostFile }[] }) {
       {rows.map(({ component, file }) => (
         <li key={file.path}>
           <code>{file.path}</code> ({component}) · {s.hostDrift.states[file.state] ?? file.state}
-          {file.detail ? `：${file.detail}` : ""}
+          {file.detail ? `${s.punct.colon}${file.detail}` : ""}
         </li>
       ))}
     </ul>

@@ -4,7 +4,7 @@ import type { FormEvent } from "react";
 import { hostStatusQuery } from "../../api/security";
 import type { HostAction, HostStatus, NginxLimit, Profile } from "../../api/security";
 import { Async, Field } from "../../components/ui";
-import { sec } from "../../strings";
+import { s, sec } from "../../strings";
 import { HostActions, Reason } from "./host-actions";
 import type { BeginHostAction } from "./host-actions";
 import { HostSummary } from "./overview";
@@ -27,11 +27,11 @@ function HostForms({ host }: { host: HostStatus }) {
   return (
     <div className="stack">
       <p className="meta">
-        {sec.hostScope}：<code>{host.machineId || sec.unknown}</code> · {sec.digest}：<code>{host.effectiveDigest || sec.unknown}</code>
+        {sec.hostScope}{s.punct.colon}<code>{host.machineId || sec.unknown}</code> · {sec.digest}{s.punct.colon}<code>{host.effectiveDigest || sec.unknown}</code>
       </p>
       {!host.available && (
         <p className="banner warn">
-          {sec.readOnly}：{host.reason || sec.unavailable}
+          {sec.readOnly}{s.punct.colon}{host.reason || sec.unavailable}
         </p>
       )}
       {changed && (

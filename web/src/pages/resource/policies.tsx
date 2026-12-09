@@ -12,7 +12,7 @@ import { TemplateDialog } from "../template-dialog";
 function relationText(r: PolicyRelation): string {
   if (r.kind === "dynamic") return s.resourcePolicies.relation.dynamic;
   if (r.kind === "watches") return s.resourcePolicies.relation.watches;
-  return s.resourcePolicies.relation.acts(r.types.map((t) => (t.startsWith("lifecycle.") ? actionLabel(t.slice("lifecycle.".length)) : t)).join("、"));
+  return s.resourcePolicies.relation.acts(r.types.map((t) => (t.startsWith("lifecycle.") ? actionLabel(t.slice("lifecycle.".length)) : t)).join(s.punct.list));
 }
 
 /** Deployed policies that act on the resource or listen to it. Templates target services only. */

@@ -29,7 +29,7 @@ const ResourceNodeView = memo(function ResourceNodeView({ data }: NodeProps<Reso
   return (
     <div className={cls}>
       <Handle type="target" position={Position.Left} isConnectable={false} />
-      <button type="button" className="topo-open nodrag" aria-label={data.missing ? `${data.name}，${s.topology.unresolved}` : `${s.topology.open(data.name)}，${data.typeLabel}，${data.healthLabel}`} disabled={data.missing} onClick={() => data.onOpen(data.name)}>
+      <button type="button" className="topo-open nodrag" aria-label={data.missing ? `${data.name}${s.punct.comma}${s.topology.unresolved}` : [s.topology.open(data.name), data.typeLabel, data.healthLabel].join(s.punct.comma)} disabled={data.missing} onClick={() => data.onOpen(data.name)}>
         <span className="tn-name" title={data.name}>
           {data.name}
         </span>

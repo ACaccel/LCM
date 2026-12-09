@@ -90,7 +90,7 @@ export function eventKindLabel(kind: string): string {
 export function observationEntry(ev: ResourceEvent, resource: string): TimelineEntry {
   const reason = ev.reasonMessage ? translate(ev.reasonMessage) : (ev.reason ?? "");
   const label = eventKindLabel(ev.kind);
-  const summary = reason ? `${label}：${reason}` : label;
+  const summary = reason ? `${label}${s.punct.colon}${reason}` : label;
   return {
     id: ev.id,
     resource,

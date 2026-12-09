@@ -1,12 +1,14 @@
-const dtf = new Intl.DateTimeFormat("zh-TW", {
+import { intlLocale } from "../i18n/locale";
+
+const dtf = new Intl.DateTimeFormat(intlLocale, {
   month: "2-digit",
   day: "2-digit",
   hour: "2-digit",
   minute: "2-digit",
   hour12: false,
 });
-const tf = new Intl.DateTimeFormat("zh-TW", { hour: "2-digit", minute: "2-digit", hour12: false });
-const full = new Intl.DateTimeFormat("zh-TW", {
+const tf = new Intl.DateTimeFormat(intlLocale, { hour: "2-digit", minute: "2-digit", hour12: false });
+const full = new Intl.DateTimeFormat(intlLocale, {
   year: "numeric",
   month: "2-digit",
   day: "2-digit",
@@ -16,9 +18,9 @@ const full = new Intl.DateTimeFormat("zh-TW", {
   hour12: false,
 });
 
-const dayFmt = new Intl.DateTimeFormat("zh-TW", { year: "numeric", month: "2-digit", day: "2-digit", weekday: "short" });
+const dayFmt = new Intl.DateTimeFormat(intlLocale, { year: "numeric", month: "2-digit", day: "2-digit", weekday: "short" });
 
-/** A calendar date with its weekday, such as 2026/11/05 (週四). */
+/** A calendar date with its weekday, such as 2026/11/05 (Thu), in the UI language. */
 export function formatDay(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "-" : dayFmt.format(d);

@@ -5,7 +5,7 @@ import { isApiError } from "../../api/client";
 import { notificationTestQuery, saveSettings, securitySettingsQuery, sendTestNotification, settingsHistoryQuery, sk } from "../../api/security";
 import type { SecuritySettings, TestReceipt } from "../../api/security";
 import { Async, ErrorBox, Field } from "../../components/ui";
-import { sec, secLabels } from "../../strings";
+import { s, sec, secLabels } from "../../strings";
 import { clearAttempt, readAttempt, saveAttempt } from "./attempts";
 import type { Attempt } from "./attempts";
 import { MutationError, severities, showTime } from "./shared";
@@ -162,7 +162,7 @@ export function NotificationTest({ settings }: { settings: SecuritySettings }) {
           <p className="meta">{sec.retainAttempt}</p>
           {query.data && (
             <p role="status">
-              {sec.testState}：{query.data.state} · {sec.pending}：{String(query.data.pending)} · {sec.testReceipt}：<code>{query.data.incidentId}</code>
+              {sec.testState}{s.punct.colon}{query.data.state} · {sec.pending}{s.punct.colon}{String(query.data.pending)} · {sec.testReceipt}{s.punct.colon}<code>{query.data.incidentId}</code>
             </p>
           )}
           {!query.data && <p className="banner warn">{sec.uncertain}</p>}

@@ -53,7 +53,7 @@ export function TimeSeriesChart({ name, series, from, to, format, fixedMax, bina
     const v = latestOf(x.points);
     return `${x.name} ${v === null ? s.chart.noValue : format(v)}`;
   });
-  const label = s.chart.label(name, latest.join("，"), `${formatTime(new Date(from).toISOString())} – ${formatTime(new Date(to).toISOString())}`);
+  const label = s.chart.label(name, latest.join(s.punct.comma), `${formatTime(new Date(from).toISOString())} – ${formatTime(new Date(to).toISOString())}`);
   return (
     <div>
       <ChartFrame

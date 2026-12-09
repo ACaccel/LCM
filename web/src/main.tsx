@@ -5,6 +5,9 @@ import "./styles/layout.css";
 import "./styles/pages.css";
 import "./styles/chart.css";
 import { App } from "./app";
+import { htmlLang } from "./i18n/locale";
+
+document.documentElement.lang = htmlLang;
 
 const root = document.getElementById("root");
 if (!root) throw new Error("missing #root");

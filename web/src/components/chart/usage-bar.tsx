@@ -42,7 +42,7 @@ export function UsageBar({ value, label, max = 100, threshold, text, tone: force
         aria-valuemin={0}
         aria-valuemax={max}
         aria-valuenow={Number(clamped.toFixed(2))}
-        aria-valuetext={threshold === undefined ? shown : `${shown}，${s.chart.thresholdAt(threshold)}`}
+        aria-valuetext={threshold === undefined ? shown : `${shown}${s.punct.comma}${s.chart.thresholdAt(threshold)}`}
       >
         <span className={`usage-fill ${tone}`} style={{ width: `${(clamped / max) * 100}%` }} />
         {threshold !== undefined && threshold <= max && <span className="usage-mark" style={{ left: `${(threshold / max) * 100}%` }} title={s.chart.thresholdAt(threshold)} />}

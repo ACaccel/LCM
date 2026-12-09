@@ -24,7 +24,7 @@ const valid = (v: number | null): v is number => v !== null && Number.isFinite(v
 export function thresholdLines(t: UsageThresholds | undefined): { value: number; label: string }[] {
   if (!t) return [];
   const { cpu, memory } = t;
-  if (cpu !== undefined && memory !== undefined && cpu === memory) return [{ value: cpu, label: `${s.machine.cpu}／${s.machine.memory} ${s.chart.thresholdAt(cpu)}` }];
+  if (cpu !== undefined && memory !== undefined && cpu === memory) return [{ value: cpu, label: `${s.machine.cpu}${s.punct.slash}${s.machine.memory} ${s.chart.thresholdAt(cpu)}` }];
   return [
     ...(cpu === undefined ? [] : [{ value: cpu, label: `${s.machine.cpu} ${s.chart.thresholdAt(cpu)}` }]),
     ...(memory === undefined ? [] : [{ value: memory, label: `${s.machine.memory} ${s.chart.thresholdAt(memory)}` }]),

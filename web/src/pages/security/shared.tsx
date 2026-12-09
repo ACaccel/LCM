@@ -3,10 +3,11 @@ import type { ReactNode } from "react";
 import { useSearchParams } from "react-router";
 import { isApiError } from "../../api/client";
 import { resourcesQuery } from "../../api/queries";
+import { intlLocale } from "../../i18n/locale";
 import type { Category, DetectionState, HostAction, HostStatus, Severity, Source } from "../../api/security";
 import { ErrorBox, Field } from "../../components/ui";
 import { formatDateTime } from "../../lib/format";
-import { sec, secLabels } from "../../strings";
+import { s, sec, secLabels } from "../../strings";
 
 /** A monitor older than this is shown as not updating. */
 const STALE_AFTER_MS = 300_000;
@@ -35,7 +36,7 @@ export function showValue(value: unknown): string {
 export const number = (value: number | null | undefined) =>
   value === null || value === undefined || !Number.isFinite(value)
     ? sec.unknown
-    : value.toLocaleString("zh-TW", { maximumFractionDigits: 2 });
+    : value.toLocaleString(intlLocale, { maximumFractionDigits: 2 });
 
 export function auditEnabled(value: number | null | undefined): string {
   if (value === 0) return sec.disabled;
@@ -127,7 +128,7 @@ export function Capability({
       <div>
         {reason && (
           <p className="banner warn">
-            {sec.readOnly}：{reason}
+            {sec.readOnly}{s.punct.colon}{reason}
           </p>
         )}
       </div>

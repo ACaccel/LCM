@@ -7,7 +7,7 @@ import type { HostAction, HostPreview, HostSettings, HostStatus } from "../../ap
 import { Dialog } from "../../components/dialog";
 import { ErrorBox, Field, Spinner } from "../../components/ui";
 import { useNow } from "../../hooks";
-import { sec } from "../../strings";
+import { s, sec } from "../../strings";
 import { clearAttempt, readAttempt, saveAttempt } from "./attempts";
 import type { Attempt } from "./attempts";
 import { MutationError, UnknownReport, showTime } from "./shared";
@@ -89,7 +89,7 @@ export function HostActions({ host, children }: { host: HostStatus; children: (b
         <section className="panel stack">
           <h3>{sec.operation}</h3>
           <p>
-            {sec.operationId}：<code>{attempt.requestId}</code>
+            {sec.operationId}{s.punct.colon}<code>{attempt.requestId}</code>
           </p>
           <p className="meta">{sec.retainAttempt}</p>
           {operation.data ? (
@@ -183,7 +183,7 @@ function PreviewDialog({
         <p>{prepared.reason}</p>
         <UnknownReport value={prepared.preview.changes} />
         <p className="meta">
-          {sec.previewExpires}：{showTime(prepared.preview.expiresAt)}
+          {sec.previewExpires}{s.punct.colon}{showTime(prepared.preview.expiresAt)}
         </p>
         {prepared.preview.requiresLocalApproval && <p className="banner warn">{sec.localApproval}</p>}
         {expired && <p className="banner warn">{sec.previewStale}</p>}
