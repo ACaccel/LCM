@@ -364,6 +364,19 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(len(restarts), 1)
         self.assertEqual(self.read(I.LIB / 'runtime.py') if self.exists(I.LIB / 'runtime.py') else None, None)
 
+    def test_changed_audit_settings_reach_the_running_auditd(self):
+        self.install()
+        conf = self.read(I.AUDITD_CONF).decode().replace('num_logs = 32', 'num_logs = 8')
+        put(self.root, str(I.AUDITD_CONF), conf, 0o640)
+        self.system.calls.clear()
+        result = self.run_action('apply')
+        self.assertIn('reload the auditd configuration', result['changes'])
+        self.assertIn('num_logs = 32', self.read(I.AUDITD_CONF).decode())
+        self.assertIn(['/usr/sbin/auditctl', '--signal', 'reload'], self.system.calls)
+        self.system.calls.clear()
+        self.assertEqual(self.run_action('apply')['changes'], [])
+        self.assertNotIn(['/usr/sbin/auditctl', '--signal', 'reload'], self.system.calls)
+
     def test_watches_change_without_a_gap(self):
         self.install()
         rules = self.read(H.AUDIT_CORE).decode()

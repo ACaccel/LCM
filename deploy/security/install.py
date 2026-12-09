@@ -1199,6 +1199,7 @@ class Component:
             changed[path] = self.file_step(plan, path, data, mode, owner, group)
         collector_changed |= any(changed[path] for path in (LIB / 'runtime.py', COLLECTOR_CONFIG, SYSTEMD / COLLECTOR))
         units_changed = any(changed[SYSTEMD / name] for name in unit_files(self.nginx))
+        auditd_changed = False
         for path, settings, delimiter, mode in ((AUDITD_CONF, AUDIT_OPTIONS, ' = ', 0o640),
                                                 (AIDE_DEFAULTS, {'CRON_DAILY_RUN': 'no'}, '=', 0o644)):
             existing = self.host.read_optional(path)
@@ -1206,6 +1207,7 @@ class Component:
                 raise Blocked('{} is missing although auditd is installed; review the package'.format(path))
             merged = safe_config((existing or b'').decode('utf-8', 'replace'), settings, delimiter).encode()
             if existing != merged:
+                auditd_changed |= path == AUDITD_CONF
                 plan.add('set {} in {}'.format(', '.join(sorted(settings)), path),
                          lambda tx, path=path, merged=merged, mode=mode: change_file(tx, path, merged, mode))
         self.vendor_timer_steps(plan)
@@ -1217,6 +1219,10 @@ class Component:
             plan.add('enable and start auditd.service', lambda tx: (
                 set_unit(tx, 'auditd.service', True, True),
                 self.host.run(['/usr/sbin/auditctl', '--signal', 'reload'], check=False)))
+        elif auditd_changed:
+            # A running auditd reads its configuration only at start or on this signal.
+            plan.add('reload the auditd configuration', lambda tx: self.host.run(
+                ['/usr/sbin/auditctl', '--signal', 'reload'], check=False))
         wanted_rules = {line for line in files[self.H.AUDIT_CORE][0].decode().splitlines() if line and not line.startswith('#')}
         if changed[self.H.AUDIT_CORE] or self.runtime_rules() != wanted_rules:
             plan.add('load the managed audit watches (unrelated rules are kept)', lambda tx: self.load_rules())
