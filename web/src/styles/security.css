@@ -1,7 +1,8 @@
 .security-console { max-width: 1400px; }
-.security-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 12px; }
-.security-metric { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); display: grid; gap: 5px; min-width: 0; }
-.security-metric strong { font-size: 21px; overflow-wrap: anywhere; }
+/* Counters are a compact strip of label and value, not cards: they are read at a glance and rarely compared. */
+.security-metrics { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 0; }
+.security-metric { display: grid; gap: 1px; min-width: 0; }
+.security-metric strong { font-size: 16px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .security-report { max-height: 360px; overflow: auto; }
 .security-history { margin: 0; padding-left: 22px; display: grid; gap: 12px; }
 .security-history p { margin: 3px 0; overflow-wrap: anywhere; }
@@ -58,4 +59,5 @@
 .preset-choice { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; }
 .preset-choice legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
 .preset-choice .check { align-items: flex-start; }
+.preset-settings { margin-left: 26px; }
 @media (max-width: 650px) { .conclusions { grid-template-columns: 1fr; } .record-incidents { padding-left: 12px; } }

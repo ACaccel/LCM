@@ -49,7 +49,7 @@ describe("traffic charts", () => {
     fireEvent.focus(requests!);
     fireEvent.keyDown(requests!, { key: "Home" });
     const tip = screen.getByRole("status").textContent ?? "";
-    expect(tip).toContain("HTTP 429");
+    expect(tip).toContain("被限流（429）");
     expect(tip).toContain("一般請求");
     expect(tip).toContain("7");
   });

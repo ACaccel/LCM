@@ -54,6 +54,7 @@ export function SecurityStatusLine() {
     <div className="stack tight">
       <StatusLine tone={summary.tone} headline={summary.headline} facts={summary.facts} />
       <Disclosure summary={sec.ui.status.details}>
+        <p className="meta">{sec.ui.status.queueHelp}</p>
         <div className="security-metrics">
           <Metric label={sec.pending} value={number(value.pending)} />
           <Metric label={sec.failed} value={number(value.failed)} />

@@ -293,7 +293,7 @@ A run opens in a detail view with a *Steps* or *Graph* view, the details of each
 
 *Security* has a *Refresh* button and four tabs. The behavior behind them is described in [security](security.md).
 
-A status line on top says how monitoring stands: *Monitoring OK*, *Security monitoring is off*, or a problem such as stale data or failed deliveries. Red marks something bad and amber a warning; it also names the notification mode and the last check. A *Details* disclosure lists pending, failed, dropped and expired deliveries.
+A status line on top says how monitoring stands: *Monitoring OK*, *Security monitoring is off*, or a problem such as stale data or failed deliveries. Red marks something bad and amber a warning; it also names the notification mode and the last check. A *Details* disclosure shows the notification queue in one line: waiting to send, failed to send, dropped because the queue was full, and given up as too old.
 
 ### Incidents
 
@@ -312,17 +312,19 @@ After *Save incident handling* succeeds, a confirmation below the button names w
 
 ### Traffic
 
-Pick a time range (last hour, 24 hours or 7 days) and filter by category and service. The tab shows charts, a *More numbers* section and a data table per interval. Queries are described in [traffic observations](security.md#traffic-observations).
+Pick a time range (last hour, 24 hours or 7 days) and filter by machine, category and service. The tab counts the website traffic Nginx passes to services on the host, not other network connections. One line of counters shows requests, *Rate limited (429)*, *Server errors (5xx)*, *Would be limited (observe mode)*, the average and longest response time and the data received and sent, with times and sizes in units. Charts follow, then a closed table with one row per period, newest first, ending with requests per second and *Coverage*, the share of the period that had data. Queries are described in [traffic observations](security.md#traffic-observations).
 
 ### Host protection
 
-The tab opens with conclusion cards for auditd, AIDE and the Nginx ingress, then a line for collection health that expands to the sources that have a problem. Below, each setting is a summary row that opens its form: audit and AIDE profiles, the daily check time, *Run AIDE comparison manually*, *Request a baseline update* (only a request; a local sudo approval is still needed) and the Nginx rate limits.
+The tab opens with three cards, each saying what it watches and how it stands: *Audit records (auditd)*, *File integrity (AIDE)* and *Website rate limits (Nginx)*. A line for collection health expands to the sources that have a problem and says what to do; a one-time gap leaves it once it has not recurred for 10 minutes. Below, each setting is a row with one line on what it does. *Nginx rate limits*, *What is watched (audit and AIDE)* and *Daily check time* open their form with *Adjust*, *Run AIDE comparison manually* with *Run*, and *Request a baseline update* with *Request* (only a request; a local sudo approval is still needed).
+
+*Technical details* groups the raw values under audit records, file integrity, rate limits, collector and identity. The compared paths and the state of every collection source each stay closed behind one line.
 
 To change a setting, open its row, edit it and press *Preview changes*. Tick the confirmation checkbox and press *Apply the previewed change*. A host operation history lists earlier changes. When no helper is configured, the tab shows setup guidance instead; see [host changes](security.md#host-changes).
 
 ### Notifications
 
-The tab shows the current settings: *Enable security notifications*, *What to notify* (*Important only (recommended)* or *Everything*) and *How long before notifying (seconds)* (60 to 86400, default 900). *Advanced* adds the cooldown and, for *Everything*, the minimum level. A *Test notification* disclosure sends a test, and the history of settings changes shows the latest 100.
+The tab first says whether a notification channel is configured. Notifications go through Konata, a separately deployed relay that forwards them to a private Discord channel. Its address and key are set in LCM's environment file on the host, and the console cannot change them ([configuration](security.md#configuration)). The settings are *Enable security notifications* and *What to notify*. *Important only (recommended)* shows *How long before notifying (seconds)* (60 to 86400, default 900); *Everything* shows the cooldown and the minimum level instead. A *Test notification* disclosure sends a test, and the history of settings changes shows the latest 100.
 
 ### Acknowledge an incident
 
@@ -335,7 +337,7 @@ The incident leaves *Needs attention*; detection and records are unaffected. To 
 ### Change notification settings
 
 1. Open *Security > Notifications*.
-2. Switch *Enable security notifications* on or off, choose *What to notify*, and set *How long before notifying (seconds)*; open *Advanced* for the cooldown and minimum level.
+2. Switch *Enable security notifications* on or off, choose *What to notify*, and set the values shown under the chosen option.
 3. Enter the required reason.
 4. Press *Save notification settings*.
 

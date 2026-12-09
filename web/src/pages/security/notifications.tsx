@@ -6,6 +6,7 @@ import { notificationTestQuery, saveSettings, securitySettingsQuery, sendTestNot
 import type { Preset, SecuritySettings, TestReceipt } from "../../api/security";
 import { Disclosure } from "../../components/disclosure";
 import { Async, ErrorBox, Field } from "../../components/ui";
+import { docsUrl } from "../../lib/docs";
 import { s, sec, secLabels } from "../../strings";
 import { clearAttempt, readAttempt, saveAttempt } from "./attempts";
 import type { Attempt } from "./attempts";
@@ -80,7 +81,7 @@ export function SettingsForm({ settings }: { settings: SecuritySettings }) {
   return (
     <form className="stack" onSubmit={submit}>
       {!settings.rootEnabled && <p className="banner warn">{sec.rootDisabled}</p>}
-      {!settings.notificationConfigured && <p className="banner warn">{sec.notConfigured}</p>}
+      <Destination configured={settings.notificationConfigured} />
       {outdated && (
         <p className="banner warn">
           {sec.conflict}
@@ -96,57 +97,55 @@ export function SettingsForm({ settings }: { settings: SecuritySettings }) {
       <fieldset className="preset-choice">
         <legend>{t.preset}</legend>
         {PRESETS.map((value) => (
-          <label key={value} className="check">
-            <input type="radio" name="notify-preset" checked={preset === value} onChange={() => setPreset(value)} />
-            <span>
-              {t.presets[value]}
-              <span className="meta block">{t.presetHelp[value]}</span>
-            </span>
-          </label>
+          <div key={value} className="stack tight">
+            <label className="check">
+              <input type="radio" name="notify-preset" checked={preset === value} onChange={() => setPreset(value)} />
+              <span>
+                {t.presets[value]}
+                <span className="meta block">{t.presetHelp[value]}</span>
+              </span>
+            </label>
+            {/* Each preset shows only the settings it uses. */}
+            {preset === value && value === "important" && (
+              <div className="preset-settings">
+                <Field label={t.grace} htmlFor="notify-grace" hint={t.graceHelp}>
+                  <input
+                    id="notify-grace"
+                    type="number"
+                    step={1}
+                    min={GRACE_MIN}
+                    max={GRACE_MAX}
+                    value={Number.isNaN(grace) ? "" : grace}
+                    onChange={(e) => setGrace(e.target.valueAsNumber)}
+                  />
+                </Field>
+              </div>
+            )}
+            {preset === value && value === "all" && (
+              <div className="preset-settings filters">
+                <Field label={sec.cooldown} htmlFor="notify-cooldown">
+                  <input
+                    id="notify-cooldown"
+                    type="number"
+                    step={1}
+                    value={Number.isNaN(cooldown) ? "" : cooldown}
+                    onChange={(e) => setCooldown(e.target.valueAsNumber)}
+                  />
+                </Field>
+                <Field label={sec.minimumSeverity} htmlFor="notify-severity">
+                  <select id="notify-severity" value={severity} onChange={(e) => setSeverity(severities.find((v) => v === e.target.value) ?? severity)}>
+                    {severities.map((v) => (
+                      <option key={v} value={v}>
+                        {secLabels.severity[v]}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
+            )}
+          </div>
         ))}
       </fieldset>
-      <Field label={t.grace} htmlFor="notify-grace" hint={t.graceHelp}>
-        <input
-          id="notify-grace"
-          type="number"
-          step={1}
-          min={GRACE_MIN}
-          max={GRACE_MAX}
-          value={Number.isNaN(grace) ? "" : grace}
-          onChange={(e) => setGrace(e.target.valueAsNumber)}
-        />
-      </Field>
-      <Disclosure summary={t.advanced}>
-        <div className="stack">
-          <p className="meta">{t.advancedHelp}</p>
-          <div className="filters">
-            <Field label={sec.cooldown} htmlFor="notify-cooldown">
-              <input
-                id="notify-cooldown"
-                type="number"
-                step={1}
-                value={Number.isNaN(cooldown) ? "" : cooldown}
-                disabled={preset !== "all"}
-                onChange={(e) => setCooldown(e.target.valueAsNumber)}
-              />
-            </Field>
-            <Field label={sec.minimumSeverity} htmlFor="notify-severity">
-              <select
-                id="notify-severity"
-                value={severity}
-                disabled={preset !== "all"}
-                onChange={(e) => setSeverity(severities.find((v) => v === e.target.value) ?? severity)}
-              >
-                {severities.map((value) => (
-                  <option key={value} value={value}>
-                    {secLabels.severity[value]}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          </div>
-        </div>
-      </Disclosure>
       <Field label={sec.reason} htmlFor="notify-reason">
         <input id="notify-reason" required value={reason} onChange={(e) => setReason(e.target.value)} />
       </Field>
@@ -161,6 +160,30 @@ export function SettingsForm({ settings }: { settings: SecuritySettings }) {
     </form>
   );
 }
+
+/** Where notifications go: only whether the host configured a channel, never the address or key. */
+function Destination({ configured }: { configured: boolean }) {
+  const t = sec.ui.notify;
+  return (
+    <div className="stack tight">
+      <p className="state-line">
+        <span className={`dot d-${configured ? "ok" : "warn"}`} aria-hidden="true" />
+        <b>{t.destination}</b>
+        {s.punct.colon}
+        {configured ? t.destinationOn : t.destinationOff}
+      </p>
+      <p className="meta">
+        {t.destinationHelp}{" "}
+        <a href={configurationGuide} target="_blank" rel="noreferrer">
+          {t.destinationLink}
+        </a>
+      </p>
+    </div>
+  );
+}
+
+// The security page owns the notification channel configuration.
+const configurationGuide = docsUrl("docs/security.md#configuration");
 
 const TEST_KEY = "lcm:security:notification-test";
 const TEST_TERMINAL = ["resolved", "succeeded", "failed", "completed", "expired", "cancelled"];

@@ -3,8 +3,8 @@ import { useEffect, useState } from "react";
 import { trafficSeriesQuery } from "../../api/security";
 import type { Category, TrafficPoint, TrafficSeries } from "../../api/security";
 import { ChipFilter } from "../../components/chip-filter";
-import { Disclosure } from "../../components/disclosure";
 import { Async, Empty, Field } from "../../components/ui";
+import { formatBytes, formatDuration } from "../../lib/format";
 import { s, sec, secLabels } from "../../strings";
 import { MachineSelect, Metric, categories, number, pickOption, showTime } from "./shared";
 import { TrafficCharts } from "./traffic-charts";
@@ -106,40 +106,45 @@ export function SecurityTraffic({ machineId }: { machineId: string }) {
   );
 }
 
-const FIELDS = [
-  [sec.requests, "requests"],
-  [sec.status429, "status429"],
-  [sec.status5xx, "status5xx"],
-  [sec.dryRun, "dryRunHits"],
-  [sec.average, "averageMs"],
-  [sec.maximum, "requestTimeMaxMs"],
-  [sec.requestBytes, "requestBytes"],
-  [sec.responseBytes, "responseBytes"],
-] as const;
+type Totals = ReturnType<typeof trafficTotals>;
+type FieldKey = "requests" | "status429" | "status5xx" | "dryRunHits" | "averageMs" | "requestTimeMaxMs" | "requestBytes" | "responseBytes";
 
-/** The first fields are the headline numbers; durations and byte counts open on demand. */
-const HEADLINE_FIELDS = 4;
+const ms = (v: number | null) => (v == null ? "-" : formatDuration(v));
+const bytes = (v: number | null) => (v == null ? "-" : formatBytes(v));
+
+/** Every counter in the order it is shown, with how its value reads: counts as numbers, times and sizes in units. */
+const FIELDS: readonly { key: FieldKey; label: string; show: (v: number | null) => string }[] = [
+  { key: "requests", label: sec.requests, show: number },
+  { key: "status429", label: sec.status429, show: number },
+  { key: "status5xx", label: sec.status5xx, show: number },
+  { key: "dryRunHits", label: sec.dryRun, show: number },
+  { key: "averageMs", label: sec.average, show: ms },
+  { key: "requestTimeMaxMs", label: sec.maximum, show: ms },
+  { key: "requestBytes", label: sec.requestBytes, show: bytes },
+  { key: "responseBytes", label: sec.responseBytes, show: bytes },
+];
+
+/** The share of a bucket that had data, as a whole percentage. */
+export function coverage(observedSeconds: number, bucketSeconds: number): string {
+  if (bucketSeconds <= 0) return "-";
+  return `${Math.round(Math.min(1, observedSeconds / bucketSeconds) * 100)}%`;
+}
 
 export function TrafficDisplay({ data }: { data: TrafficSeries }) {
   if (!data.items.length) return <Empty>{sec.noTraffic}</Empty>;
-  const total = trafficTotals(data.items);
+  const total: Totals = trafficTotals(data.items);
+  // The table reads from the latest period down; the charts keep time order.
+  const newest = [...data.items].reverse();
   return (
     <div className="stack">
       <p className="meta">
         {showTime(data.from)}{s.punct.range}{showTime(data.to)}
       </p>
       <div className="security-metrics">
-        {FIELDS.slice(0, HEADLINE_FIELDS).map(([label, key]) => (
-          <Metric key={key} label={label} value={number(total[key])} />
+        {FIELDS.map((f) => (
+          <Metric key={f.key} label={f.label} value={f.show(total[f.key])} />
         ))}
       </div>
-      <Disclosure summary={sec.ui.moreNumbers}>
-        <div className="security-metrics">
-          {FIELDS.slice(HEADLINE_FIELDS).map(([label, key]) => (
-            <Metric key={key} label={label} value={number(total[key])} />
-          ))}
-        </div>
-      </Disclosure>
       <TrafficCharts data={data} />
       <details>
         <summary>{sec.chartTable}</summary>
@@ -147,36 +152,34 @@ export function TrafficDisplay({ data }: { data: TrafficSeries }) {
           <table className="table">
             <thead>
               <tr>
-                <th>{sec.from}</th>
-                {FIELDS.map(([label, key]) => (
-                  <th key={key} className="num">
-                    {label}
+                <th>{sec.period}</th>
+                {FIELDS.map((f) => (
+                  <th key={f.key} className="num">
+                    {f.label}
                   </th>
                 ))}
                 <th className="num">{sec.rate}</th>
-                <th className="num">{sec.observedWindows}</th>
-                <th className="num">{sec.observedSeconds}</th>
+                <th className="num">{sec.coverage}</th>
               </tr>
             </thead>
             <tbody>
-              {data.items.map((item) => (
+              {newest.map((item) => (
                 <tr key={item.windowStart}>
                   <td>{showTime(item.windowStart)}</td>
-                  {FIELDS.map(([, key]) => (
-                    <td className="num" key={key}>
-                      {number(key === "averageMs" && item.requests === 0 ? null : item[key])}
+                  {FIELDS.map((f) => (
+                    <td className="num" key={f.key}>
+                      {f.show(f.key === "averageMs" && item.requests === 0 ? null : item[f.key])}
                     </td>
                   ))}
                   <td className="num">{number(item.requestsPerSecond)}</td>
-                  <td className="num">{number(item.observedWindows)}</td>
-                  <td className="num">{number(item.observedSeconds)}</td>
+                  <td className="num">{coverage(item.observedSeconds, data.bucketSeconds)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+        <p className="meta">{sec.rateHelp}</p>
       </details>
-      <p className="meta">{sec.rateHelp}</p>
     </div>
   );
 }

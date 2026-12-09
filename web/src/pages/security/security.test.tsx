@@ -12,7 +12,7 @@ import { SecurityStatusLine, summarizeStatus } from "./status";
 import { ProfileForm, ScheduleForm, SecurityHost } from "./controls";
 import { HostActions } from "./host-actions";
 import { NotificationTest, SettingsForm, SettingsHistory } from "./notifications";
-import { trafficTotals, TrafficDisplay } from "./traffic";
+import { coverage, trafficTotals, TrafficDisplay } from "./traffic";
 import { s, sec, secLabels } from "../../strings";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -267,6 +267,19 @@ describe("traffic observations", () => {
     expect(trafficTotals(points).averageMs).toBe(37);
     expect(trafficTotals([]).averageMs).toBeNull();
   });
+  it("shows times and sizes in units and the newest period first", () => {
+    const points = [
+      { ...point("2026-11-02T00:00:00Z", 1, 10), responseBytes: 2048, observedSeconds: 60 },
+      { ...point("2026-11-02T00:05:00Z", 2, 3_000_000), responseBytes: 0, observedSeconds: 150 },
+    ];
+    render(wrap(<TrafficDisplay data={{ items: points, from: "2026-11-02T00:00:00Z", to: "2026-11-02T00:10:00Z", bucketSeconds: 300 }} />));
+    expect(screen.getAllByText("2.0 KiB").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("25m").length).toBeGreaterThan(0);
+    const rows = screen.getAllByRole("row").slice(1);
+    expect(rows[0]?.textContent).toContain("50%");
+    expect(rows[1]?.textContent).toContain("20%");
+    expect(coverage(400, 300)).toBe("100%");
+  });
   it("shows no observation as unknown instead of successful zero", () => {
     render(wrap(<TrafficDisplay data={{ items: [], from: "2026-11-02T00:00:00Z", to: "2026-11-02T01:00:00Z", bucketSeconds: 60 }} />));
     expect(screen.getByText(sec.noTraffic)).toBeTruthy(); expect(screen.queryByText(sec.requests)).toBeNull();
@@ -286,14 +299,15 @@ describe("notification operations", () => {
     await userEvent.type(screen.getByLabelText(sec.reason), "Reduce repeated warnings"); await userEvent.click(screen.getByRole("button", { name: sec.saveSettings }));
     await waitFor(() => expect(body).toMatchObject({ reason: "Reduce repeated warnings", cooldownSeconds: 900, preset: "important", graceSeconds: 900 })); expect(match).toBe('"3"');
   });
-  it("sends the chosen preset and grace period and keeps the advanced fields for Everything only", async () => {
+  it("shows each preset's own settings and sends the chosen preset with them", async () => {
     let body: unknown;
     vi.stubGlobal("fetch", async (request: Request) => { body = await request.json(); return json({ ...settings, version: 4 }); });
     render(wrap(<SettingsForm settings={settings} />));
-    expect((screen.getByLabelText(sec.cooldown) as HTMLInputElement).disabled).toBe(true);
-    await userEvent.click(screen.getByRole("radio", { name: new RegExp(sec.ui.notify.presets.all) }));
-    expect((screen.getByLabelText(sec.cooldown) as HTMLInputElement).disabled).toBe(false);
+    expect(screen.queryByLabelText(sec.cooldown)).toBeNull();
     fireEvent.change(screen.getByLabelText(sec.ui.notify.grace), { target: { value: "1800" } });
+    await userEvent.click(screen.getByRole("radio", { name: new RegExp(sec.ui.notify.presets.all) }));
+    expect(screen.getByLabelText(sec.cooldown)).toBeTruthy();
+    expect(screen.queryByLabelText(sec.ui.notify.grace)).toBeNull();
     await userEvent.type(screen.getByLabelText(sec.reason), "Notify everything"); await userEvent.click(screen.getByRole("button", { name: sec.saveSettings }));
     await waitFor(() => expect(body).toMatchObject({ preset: "all", graceSeconds: 1800, minimumSeverity: "info", cooldownSeconds: 900, notificationsEnabled: true }));
   });
@@ -307,7 +321,7 @@ describe("notification operations", () => {
   });
   it("respects root disable and unconfigured destination", () => {
     render(wrap(<SettingsForm settings={{ ...settings, rootEnabled: false, notificationConfigured: false }} />));
-    expect(screen.getByText(sec.rootDisabled)).toBeTruthy(); expect(screen.getByText(sec.notConfigured)).toBeTruthy(); expect((screen.getByRole("button", { name: sec.saveSettings }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(sec.rootDisabled)).toBeTruthy(); expect(screen.getByText(new RegExp(sec.ui.notify.destinationOff))).toBeTruthy(); expect((screen.getByRole("button", { name: sec.saveSettings }) as HTMLButtonElement).disabled).toBe(true);
   });
   it("persists test identity before a lost POST response and queries it after remount", async () => {
     const posts: string[] = []; const reads: string[] = [];
@@ -348,16 +362,20 @@ describe("host controls", () => {
     expect(screen.getByText(sec.ui.host.nginxObserve)).toBeTruthy();
     expect(screen.getByText(sec.ui.host.collectionOk(3))).toBeTruthy();
     // The raw health JSON only exists under the technical details.
-    expect(screen.queryByText(/"input:audit"/)?.closest("details")?.querySelector("summary")?.textContent).toBe(s.common.technicalDetails);
+    // Every source with its state is listed only under the technical details.
+    const sources = screen.getByText(sec.collectionHealth).closest("details")!;
+    expect(sources.parentElement?.closest("details")?.querySelector("summary")?.textContent).toBe(s.common.technicalDetails);
+    expect(within(sources).getByText(sec.ui.host.healthKinds.input!("audit"))).toBeTruthy();
   });
   it("lists only the failing collection sources, explained", async () => {
     const health = { "input:audit": { problem: false }, "backlog:nginx": { problem: true }, "audit:loss": { problem: true } };
     vi.stubGlobal("fetch", async () => json({ ...host, audit: { ...host.audit, lost: 4 }, collector: { ...host.collector, health } }));
     render(wrap(<SecurityHost />));
-    expect(await screen.findByText(sec.ui.host.collectionProblems(2, 3))).toBeTruthy();
-    expect(screen.getByText(sec.ui.host.healthKinds.backlog!("nginx"))).toBeTruthy();
-    expect(screen.getByText(sec.ui.host.healthKeys["audit:loss"]!)).toBeTruthy();
-    expect(screen.queryByText(sec.ui.host.healthKinds.input!("audit"))).toBeNull();
+    const line = (await screen.findByText(sec.ui.host.collectionProblems(2, 3))).closest("details")!;
+    expect(within(line).getByText(sec.ui.host.healthKinds.backlog!("nginx"))).toBeTruthy();
+    expect(within(line).getByText(sec.ui.host.healthKeys["audit:loss"]!)).toBeTruthy();
+    expect(within(line).queryByText(sec.ui.host.healthKinds.input!("audit"))).toBeNull();
+    expect(within(line).getByText(sec.ui.host.collectionHelp)).toBeTruthy();
     expect(screen.getByText(sec.ui.host.auditLostValue)).toBeTruthy();
   });
   it("shows each setting as one summary row and opens its form on Adjust with the reason, preview flow intact", async () => {
@@ -366,8 +384,12 @@ describe("host controls", () => {
     expect(await screen.findByText(sec.ui.host.rows.nginx)).toBeTruthy();
     expect(screen.queryByLabelText(sec.reason)).toBeNull();
     expect(screen.getByText(sec.ui.host.rows.scheduleSummary("04:20"))).toBeTruthy();
+    // Settings are adjusted; the scan is run and the baseline update requested.
     const adjust = screen.getAllByRole("button", { name: sec.ui.host.adjust });
-    expect(adjust).toHaveLength(5);
+    expect(adjust).toHaveLength(3);
+    expect(screen.getByRole("button", { name: sec.ui.host.run })).toBeTruthy();
+    expect(screen.getByRole("button", { name: sec.ui.host.request })).toBeTruthy();
+    expect(screen.getByText(sec.ui.host.rows.about.baseline)).toBeTruthy();
     await userEvent.click(adjust[2]!);
     expect(screen.getByRole("button", { name: sec.scheduleAction })).toBeTruthy();
     expect(screen.getAllByLabelText(sec.reason)).toHaveLength(1);
@@ -379,7 +401,7 @@ describe("host controls", () => {
     vi.stubGlobal("fetch", async (request: Request) => (new URL(request.url).pathname.endsWith("/operations") ? json({ items: [operation], nextCursor: null }) : json(host)));
     render(wrap(<SecurityHost />));
     expect((await screen.findAllByText(new RegExp(sec.ui.host.actions["baseline.request"]!))).length).toBeGreaterThan(0);
-    expect(screen.getByText(sec.operations).closest("details")?.className).toBe("operations");
+    expect((await screen.findByText(sec.operations)).closest("details")?.className).toBe("operations");
   });
   it("shows helper absence as read-only and never sends a scan", () => {
     const begin = vi.fn(); render(wrap(<ScheduleForm host={{ ...host, available: false, reason: "Helper not installed" }} begin={begin} />));
