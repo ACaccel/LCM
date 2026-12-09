@@ -6,6 +6,7 @@ import { resourcesQuery } from "../../api/queries";
 import { intlLocale } from "../../i18n/locale";
 import type { Category, DetectionState, HostAction, HostStatus, Severity, Source } from "../../api/security";
 import { ErrorBox, Field } from "../../components/ui";
+import { docsUrl } from "../../lib/docs";
 import { formatDateTime } from "../../lib/format";
 import { s, sec, secLabels } from "../../strings";
 
@@ -142,7 +143,7 @@ export function Capability({
 }
 
 // The host components guide owns the helper installation procedure.
-const hostSetupGuide = "https://github.com/ACaccel/lcm/blob/main/docs/host-components.md#security-component";
+const hostSetupGuide = docsUrl("docs/host-components.md#security-component");
 
 export function HostNotConfigured() {
   return (

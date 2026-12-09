@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { hostComponentsQuery } from "../../../api/queries";
 import type { HostComponent, HostFile } from "../../../api/types";
+import { docsUrl } from "../../../lib/docs";
 import { s } from "../../../strings";
 
 // The install guide owns the update procedure.
-const updateGuide = "https://github.com/ACaccel/lcm/blob/main/docs/install.md#rerun-and-check";
+const updateGuide = docsUrl("docs/install.md#rerun-and-check");
 
 /**
  * Files in the given states, with the component they belong to. A component

@@ -1,5 +1,9 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null)
+# The console links to the docs of the repository it is built from. Only a
+# plain GitHub https or ssh URL passes: the value ends up in the public
+# console, so a remote with credentials must never reach it.
+REPOSITORY ?= $(shell git remote get-url origin 2>/dev/null | grep -xE '(https://github\.com/|git@github\.com:)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?')
 PKG     := github.com/ACaccel/lcm/internal/buildinfo
 LDFLAGS := -s -w -X $(PKG).Version=$(VERSION) -X $(PKG).Commit=$(COMMIT)
 
@@ -24,7 +28,7 @@ web/node_modules: web/package-lock.json
 
 # Installs dependencies and writes the console into internal/webui/dist.
 web: web/node_modules
-	cd web && npm run build
+	cd web && VITE_LCM_REPOSITORY='$(REPOSITORY)' npm run build
 
 # Typecheck, lint, unit tests and the generated-API-types staleness check.
 web-check: web/node_modules
