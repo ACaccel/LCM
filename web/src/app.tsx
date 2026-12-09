@@ -4,6 +4,7 @@ import { isApiError, setUnauthorizedHandler } from "./api/client";
 import { qk } from "./api/queries";
 import { ToastProvider } from "./components/toast";
 import { Spinner } from "./components/ui";
+import { Moved, movedPages } from "./layout/redirects";
 import { RequireAuth } from "./layout/require-auth";
 import { RouteError } from "./layout/route-error";
 import { LoginPage } from "./pages/login";
@@ -42,13 +43,11 @@ const router = createBrowserRouter([
       { path: "resources/:name/:tab?", ...lazyPage(() => import("./pages/resource-detail"), "ResourceDetailPage") },
       { path: "topology", ...lazyPage(() => import("./pages/topology"), "TopologyPage") },
       { path: "security/:tab?", ...lazyPage(() => import("./pages/security"), "SecurityPage") },
-      { path: "timeline", ...lazyPage(() => import("./pages/timeline"), "TimelinePage") },
-      { path: "policies", ...lazyPage(() => import("./pages/policies"), "PoliciesPage") },
-      { path: "policies/:name", ...lazyPage(() => import("./pages/policy-editor"), "PolicyEditorPage") },
-      { path: "runs", ...lazyPage(() => import("./pages/runs"), "RunsPage") },
-      { path: "runs/:id", ...lazyPage(() => import("./pages/run-detail"), "RunDetailPage") },
-      { path: "alerts", ...lazyPage(() => import("./pages/alerts"), "AlertsPage") },
-      { path: "audit", ...lazyPage(() => import("./pages/audit"), "AuditPage") },
+      { path: "automation/:tab?", ...lazyPage(() => import("./pages/automation"), "AutomationPage") },
+      { path: "automation/policies/:name", ...lazyPage(() => import("./pages/policy-editor"), "PolicyEditorPage") },
+      { path: "automation/runs/:id", ...lazyPage(() => import("./pages/run-detail"), "RunDetailPage") },
+      { path: "history/:tab?", ...lazyPage(() => import("./pages/history"), "HistoryPage") },
+      ...movedPages.map((m) => ({ path: m.path, element: <Moved to={m.to} /> })),
       { path: "settings/:tab?", ...lazyPage(() => import("./pages/settings"), "SettingsPage") },
       { path: "*", Component: NotFoundPage },
     ],

@@ -9,15 +9,12 @@ import { LiveContext } from "../live";
 import { s } from "../strings";
 
 const items: { to: string; label: string; end?: boolean; also?: string[] }[] = [
-  { to: "/", label: s.nav.overview, end: true },
+  { to: "/", label: s.nav.home, end: true },
   // The topology view belongs to resources, so it keeps that entry active.
   { to: "/resources", label: s.nav.resources, also: ["/topology"] },
+  { to: "/automation", label: s.nav.automation },
   { to: "/security", label: s.nav.security },
-  { to: "/timeline", label: s.nav.timeline },
-  { to: "/policies", label: s.nav.policies },
-  { to: "/runs", label: s.nav.runs },
-  { to: "/alerts", label: s.nav.alerts },
-  { to: "/audit", label: s.nav.audit },
+  { to: "/history", label: s.nav.history },
   { to: "/settings", label: s.nav.settings },
 ];
 

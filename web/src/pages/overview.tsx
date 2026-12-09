@@ -157,9 +157,9 @@ function OverviewBody({ data }: { data: Overview }) {
         <Stat value={count("degraded")} label={s.overview.degraded} tone={count("degraded") ? "warn" : undefined} />
         <Stat value={count("down")} label={s.overview.down} tone={count("down") ? "bad" : undefined} />
         {count("unknown") > 0 && <Stat value={count("unknown")} label={s.overview.unknownHealth} />}
-        <Stat value={data.activeRuns} label={s.overview.runningRuns} to="/runs" />
+        <Stat value={data.activeRuns} label={s.overview.runningRuns} to="/automation/runs" />
         <Stat value={data.deploys.count} label={s.overview.deploysToday} />
-        <Stat value={data.firingAlerts} label={s.overview.firingAlerts} tone={data.firingAlerts ? "warn" : undefined} to="/alerts" />
+        <Stat value={data.firingAlerts} label={s.overview.firingAlerts} tone={data.firingAlerts ? "warn" : undefined} to="/history/alerts" />
       </div>
 
       {data.resources.length === 0 && data.types.every((t) => t.total === 0) ? (
@@ -216,7 +216,7 @@ export function OverviewPage() {
         <>
           <TimelineEvents entries={(events.data.pages[0]?.items ?? []).slice(0, 10)} showResource />
           <p>
-            <Link to="/timeline">{s.overview.viewAll}</Link>
+            <Link to="/history/timeline">{s.overview.viewAll}</Link>
           </p>
         </>
       )}

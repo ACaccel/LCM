@@ -99,8 +99,8 @@ describe("run list states", () => {
     const rows = screen.getAllByRole("row").slice(1);
     // Newest first: the dry run, then the live one.
     const live = within(rows[1]!);
-    expect(live.getByRole("link", { name: "run-0001" }).getAttribute("href")).toBe("/runs/run-0001-aaaa");
-    expect(live.getByRole("link", { name: "deploy-web" }).getAttribute("href")).toBe("/policies/deploy-web");
+    expect(live.getByRole("link", { name: "run-0001" }).getAttribute("href")).toBe("/automation/runs/run-0001-aaaa");
+    expect(live.getByRole("link", { name: "deploy-web" }).getAttribute("href")).toBe("/automation/policies/deploy-web");
     expect(live.queryByText(s.runMode["dry"]!)).toBeNull();
     expect(within(rows[0]!).getByText(s.runMode["dry"]!)).toBeTruthy();
   });

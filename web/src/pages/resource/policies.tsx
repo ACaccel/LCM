@@ -51,7 +51,7 @@ export function PoliciesTab({ detail }: { detail: ResourceDetail }) {
                     {matched.map(({ policy: p, relation }) => (
                       <tr key={p.name}>
                         <td>
-                          <Link to={`/policies/${encodeURIComponent(p.name)}`}>{p.name}</Link>
+                          <Link to={`/automation/policies/${encodeURIComponent(p.name)}`}>{p.name}</Link>
                         </td>
                         <td>{relationText(relation)}</td>
                         <td>{p.paused ? s.policies.paused : s.policies.deployed}</td>

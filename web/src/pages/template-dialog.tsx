@@ -184,7 +184,7 @@ function Form({ templates, services, resource, onClose }: { templates: Template[
     onSuccess: (r) => {
       void qc.invalidateQueries({ queryKey: qk.policies() });
       onClose();
-      void navigate(`/policies/${encodeURIComponent(r.name)}`);
+      void navigate(`/automation/policies/${encodeURIComponent(r.name)}`);
     },
   });
 

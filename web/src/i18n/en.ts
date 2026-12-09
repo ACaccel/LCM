@@ -11,14 +11,11 @@ const s = {
   /** Punctuation that joins translated parts. */
   punct: { colon: ": ", comma: ", ", list: ", ", clauses: "; ", sentence: ". ", slash: "/", range: " – " },
   nav: {
-    security: "Security",
-    overview: "Overview",
+    home: "Home",
     resources: "Resources",
-    timeline: "Timeline",
-    policies: "Policies",
-    runs: "Runs",
-    alerts: "Alerts",
-    audit: "Audit",
+    automation: "Automation",
+    security: "Security",
+    history: "History",
     settings: "Settings",
     main: "Main navigation",
   },
@@ -153,7 +150,7 @@ const s = {
   } satisfies Record<NodeStatus, string>,
   runMode: { live: "Live", dry: "Simulated (dry-run)" } as Record<string, string>,
   overview: {
-    title: "Overview",
+    title: "Home",
     healthy: "Healthy",
     degraded: "Degraded",
     down: "Unhealthy",

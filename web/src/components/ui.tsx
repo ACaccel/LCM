@@ -1,3 +1,4 @@
+import { createContext, useContext } from "react";
 import type { ReactNode } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { isApiError } from "../api/client";
@@ -96,7 +97,16 @@ export function Field({
   );
 }
 
+/**
+ * True inside a section page (such as automation or history) whose tabs embed
+ * a page: the section shows the heading, so the embedded page keeps only its
+ * actions.
+ */
+export const EmbeddedPage = createContext(false);
+
 export function PageHead({ title, children, meta }: { title: ReactNode; children?: ReactNode; meta?: ReactNode }) {
+  const embedded = useContext(EmbeddedPage);
+  if (embedded) return children ? <div className="page-head embedded">{<div className="row">{children}</div>}</div> : null;
   return (
     <div className="page-head">
       <div>

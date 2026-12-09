@@ -25,7 +25,7 @@ function CreateDialog({ existing, onClose }: { existing: Set<string>; onClose: (
     e.preventDefault();
     if (!name || problem) return;
     onClose();
-    void navigate(`/policies/${encodeURIComponent(name)}?new=1`);
+    void navigate(`/automation/policies/${encodeURIComponent(name)}?new=1`);
   }
   return (
     <Dialog title={s.policies.create} onClose={onClose} dirty={name !== ""}>
@@ -115,7 +115,7 @@ export function PoliciesPage() {
                   {items.map((p) => (
                     <tr key={p.name}>
                       <td>
-                        <Link to={`/policies/${encodeURIComponent(p.name)}`}>{p.name}</Link>
+                        <Link to={`/automation/policies/${encodeURIComponent(p.name)}`}>{p.name}</Link>
                       </td>
                       <td className="num">
                         {p.deployedVersion ?? "-"}
@@ -137,7 +137,7 @@ export function PoliciesPage() {
                         {p.lastRun ? (
                           <span className="row snug">
                             <Pill view={runStatusView(p.lastRun.status)} />
-                            <Link to={`/runs/${encodeURIComponent(p.lastRun.id)}`}>{formatTime(p.lastRun.createdAt)}</Link>
+                            <Link to={`/automation/runs/${encodeURIComponent(p.lastRun.id)}`}>{formatTime(p.lastRun.createdAt)}</Link>
                           </span>
                         ) : (
                           <span className="meta">{s.policies.noRun}</span>

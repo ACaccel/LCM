@@ -75,6 +75,15 @@
   max-width: 1400px;
 }
 
+/* A page embedded in a section page's tab: the section already has the padding and the heading. */
+.page .page {
+  padding: 0;
+}
+
+.page-head.embedded {
+  justify-content: flex-end;
+}
+
 .page-head {
   display: flex;
   justify-content: space-between;

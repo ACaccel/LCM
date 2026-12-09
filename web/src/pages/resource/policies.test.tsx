@@ -60,7 +60,7 @@ describe("resource policies tab", () => {
     const rows = (await screen.findAllByRole("row")).slice(1);
     expect(urls[0]?.searchParams.get("resource")).toBe("web");
     expect(rows).toHaveLength(3);
-    expect(within(rows[0]!).getByRole("link", { name: "web-restart" }).getAttribute("href")).toBe("/policies/web-restart");
+    expect(within(rows[0]!).getByRole("link", { name: "web-restart" }).getAttribute("href")).toBe("/automation/policies/web-restart");
     expect(within(rows[0]!).getByText(s.resourcePolicies.relation.acts(`${actionLabel("restart")}、notify.log`))).toBeTruthy();
     expect(within(rows[1]!).getByText(s.resourcePolicies.relation.watches)).toBeTruthy();
     expect(within(rows[2]!).getByText(s.resourcePolicies.relation.dynamic)).toBeTruthy();

@@ -248,7 +248,7 @@ describe("TemplateDialog preview and deployment", () => {
     expect(sent[1]?.name).toBe("web-auto-deploy");
     expect(sent[1]?.params).toEqual(sent[0]?.params);
     await waitFor(() => expect(closed).toHaveBeenCalled());
-    expect(screen.getByLabelText("location").textContent).toBe("/policies/web-auto-deploy");
+    expect(screen.getByLabelText("location").textContent).toBe("/automation/policies/web-auto-deploy");
   });
 
   it("warns about a policy name that is taken and blocks the preview", async () => {

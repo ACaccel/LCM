@@ -81,7 +81,7 @@ export function ManualRunDialog({ policy, triggers, deployed, onClose }: { polic
         {m.data && (
           <div className="banner ok" role="status">
             {s.editor.runResult}:{" "}
-            <Link to={`/runs/${encodeURIComponent(m.data.runId)}`} onClick={onClose}>
+            <Link to={`/automation/runs/${encodeURIComponent(m.data.runId)}`} onClick={onClose}>
               {s.editor.runOpen} <code>{m.data.runId.slice(0, 8)}</code>
             </Link>
           </div>

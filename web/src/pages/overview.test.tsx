@@ -112,7 +112,7 @@ describe("overview page", () => {
   it("links the firing alerts tile to the alerts page and shows the headline numbers", async () => {
     setup(overview(5));
     const tile = (await screen.findByText(s.overview.firingAlerts)).closest("a");
-    expect(tile?.getAttribute("href")).toBe("/alerts");
+    expect(tile?.getAttribute("href")).toBe("/history/alerts");
     expect(tile?.textContent).toContain("2");
     expect(screen.getByText(s.overview.runningRuns).closest("a")?.textContent).toContain("3");
     expect(screen.getByText(s.overview.deploysToday).closest(".stat")?.textContent).toContain("4");

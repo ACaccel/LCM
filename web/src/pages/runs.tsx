@@ -103,12 +103,12 @@ export function RunsPage() {
               {rows.map((r) => (
                 <tr key={r.id}>
                   <td>
-                    <Link to={`/runs/${encodeURIComponent(r.id)}`}>
+                    <Link to={`/automation/runs/${encodeURIComponent(r.id)}`}>
                       <code>{r.id.slice(0, 8)}</code>
                     </Link>
                   </td>
                   <td>
-                    <Link to={`/policies/${encodeURIComponent(r.policy)}`}>{r.policy}</Link>
+                    <Link to={`/automation/policies/${encodeURIComponent(r.policy)}`}>{r.policy}</Link>
                   </td>
                   <td className="num">{r.version}</td>
                   <td>

@@ -6,7 +6,7 @@ export function NotFoundPage() {
     <div className="page">
       <h1>{s.notFound.title}</h1>
       <p>{s.notFound.body}</p>
-      <Link to="/">{s.nav.overview}</Link>
+      <Link to="/">{s.nav.home}</Link>
     </div>
   );
 }

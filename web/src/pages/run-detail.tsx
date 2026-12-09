@@ -225,7 +225,7 @@ export function RunDetailPage() {
           <div className="pills">
             <Pill view={runStatusView(run.status)} />
             <Tag>{s.runMode[run.mode]}</Tag>
-            <Link className="pill neutral" to={`/policies/${encodeURIComponent(run.policy)}`}>
+            <Link className="pill neutral" to={`/automation/policies/${encodeURIComponent(run.policy)}`}>
               {run.policy} · {s.run.policyVersion} {run.version}
             </Link>
             <Tag>{formatDateTime(run.createdAt)}</Tag>

@@ -119,7 +119,7 @@ export function DeploymentsTab({ resource, deployedVersion, hasSource, onDeploy 
                           {d.runId && (
                             <>
                               {" "}
-                              <Link to={`/runs/${encodeURIComponent(d.runId)}`}>{s.common.run}</Link>
+                              <Link to={`/automation/runs/${encodeURIComponent(d.runId)}`}>{s.common.run}</Link>
                             </>
                           )}
                         </td>

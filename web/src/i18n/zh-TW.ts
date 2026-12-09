@@ -11,14 +11,11 @@ const s = {
   /** Punctuation that joins translated parts; full-width in Chinese. */
   punct: { colon: "：", comma: "，", list: "、", clauses: "；", sentence: "。", slash: "／", range: " ～ " },
   nav: {
-    security: "資安",
-    overview: "總覽",
+    home: "首頁",
     resources: "資源",
-    timeline: "時間軸",
-    policies: "Policy",
-    runs: "Run",
-    alerts: "告警",
-    audit: "稽核",
+    automation: "自動化",
+    security: "資安",
+    history: "紀錄",
     settings: "設定",
     main: "主要導覽",
   },
@@ -153,7 +150,7 @@ const s = {
   } satisfies Record<NodeStatus, string>,
   runMode: { live: "實際執行", dry: "模擬 (dry-run)" } as Record<string, string>,
   overview: {
-    title: "總覽",
+    title: "首頁",
     healthy: "健康",
     degraded: "降級",
     down: "異常",

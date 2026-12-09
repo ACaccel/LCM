@@ -145,7 +145,7 @@ describe("run detail page states and actions", () => {
     mount(() => jsonResponse({ ...run([node("fetch", "completed", 0, 4)]), error: "node build exhausted its retries" }));
     expect((await screen.findByText("node build exhausted its retries")).closest("[role=alert]")).toBeTruthy();
     const link = screen.getByRole("link", { name: new RegExp(`deploy-web · ${s.run.policyVersion} 3`) });
-    expect(link.getAttribute("href")).toBe("/policies/deploy-web");
+    expect(link.getAttribute("href")).toBe("/automation/policies/deploy-web");
   });
 
   it("offers cancelling only while the run is active, after a confirmation", async () => {

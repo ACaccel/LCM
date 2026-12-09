@@ -74,7 +74,7 @@ export function PolicyEditorPage() {
       <div className="page">
         <ErrorBox error={new Error(s.editor.notFound)} />
         <p>
-          <Link to="/policies">{s.policies.title}</Link>
+          <Link to="/automation/policies">{s.policies.title}</Link>
         </p>
       </div>
     );

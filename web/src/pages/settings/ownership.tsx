@@ -69,7 +69,7 @@ export function OwnershipPanel() {
                         {o.kind === "Resource" && !o.missing ? (
                           <Link to={`/resources/${encodeURIComponent(o.name)}/config`}>{o.name}</Link>
                         ) : o.kind === "Policy" && !o.missing ? (
-                          <Link to={`/policies/${encodeURIComponent(o.name)}`}>{o.name}</Link>
+                          <Link to={`/automation/policies/${encodeURIComponent(o.name)}`}>{o.name}</Link>
                         ) : (
                           o.name
                         )}
