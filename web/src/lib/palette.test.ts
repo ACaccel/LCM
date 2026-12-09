@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ResourceAction } from "../api/types";
-import { actionChoices, actionHref, matchesAll, runsDirectly, searchTokens, splitQuery, triggerText } from "./palette";
+import { actionChoices, actionHref, matchesAll, runsDirectly, searchTokens, splitQuery } from "./palette";
 
 const offer = (name: string, available = true, kind: ResourceAction["kind"] = "action"): ResourceAction => ({
   name,
@@ -39,11 +39,5 @@ describe("palette search", () => {
     expect(runsDirectly("backup")).toBe(true);
     expect(runsDirectly("deploy")).toBe(false);
     expect(actionHref("my app", "deploy")).toBe("/resources/my%20app/overview?action=deploy");
-  });
-
-  it("describes triggers in plain words", () => {
-    expect(triggerText([{ id: "t", type: "trigger.git", props: {} }])).toBe("Git 推送時");
-    expect(triggerText([{ id: "t", type: "trigger.custom", props: {} }])).toBe("trigger.custom");
-    expect(triggerText([])).toBe("沒有 trigger");
   });
 });

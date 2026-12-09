@@ -176,7 +176,7 @@ describe("home page", () => {
       deployEntry("2026-11-01T11:00:00Z", "cb3347be512f6eca"),
       deployEntry("2026-11-01T10:00:00Z", "a26eb5dfb3ff2404"),
     ]);
-    expect(await screen.findByText(`${s.timeline.fold.deploys("web", 2, 0)}${s.punct.comma}${s.timeline.fold.version("cb3347b")}`)).toBeTruthy();
+    expect(await screen.findByText(s.timeline.fold.deployedMany("web", 2, 0))).toBeTruthy();
   });
 
   it("offers to create the first resource when there are none", async () => {

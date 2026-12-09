@@ -87,8 +87,10 @@ export function nodeStatusView(st: NodeStatus): StatusView {
     case "completed":
       return { tone: "ok", icon: "✓", label };
     case "failed":
-    case "dead":
       return { tone: "bad", icon: "✕", label };
+    // A node on a branch the run never took; it is not an error.
+    case "dead":
+      return { tone: "neutral", icon: "–", label };
     case "running":
       return { tone: "info", icon: "↻", label };
     case "retrying":

@@ -51,7 +51,7 @@ export const qk = {
   alerts: (resource?: string) => ["alerts", resource ?? ""] as const,
   /** Under the alerts prefix, so alert events refresh it. */
   alertList: (f: AlertFilter) => ["alerts", "list", f.state ?? "firing", f.resource ?? ""] as const,
-  audit: (f: AuditFilter) => ["audit", f.from ?? "", f.to ?? "", f.actor ?? "", f.action ?? "", f.target ?? ""] as const,
+  audit: (f: AuditFilter) => ["audit", f.from ?? "", f.to ?? "", f.actor ?? "", f.action ?? "", f.target ?? "", f.hideRoutine ?? false] as const,
   tokens: () => ["tokens"] as const,
   sources: () => ["sources"] as const,
   ownership: () => ["ownership"] as const,
@@ -90,6 +90,8 @@ export interface AuditFilter {
   action?: string;
   /** Exactly this target, such as a resource name. */
   target?: string;
+  /** Leaves out the security component's routine collection entries. */
+  hideRoutine?: boolean;
 }
 
 export interface RunFilter {
@@ -344,7 +346,7 @@ export const auditQuery = (f: AuditFilter = {}) =>
     queryFn: ({ pageParam }) =>
       unwrap(
         client.GET("/audit", {
-          params: { query: { limit: AUDIT_PAGE, before: pageParam, from: f.from || undefined, to: f.to || undefined, actor: f.actor || undefined, action: f.action || undefined, target: f.target || undefined } },
+          params: { query: { limit: AUDIT_PAGE, before: pageParam, from: f.from || undefined, to: f.to || undefined, actor: f.actor || undefined, action: f.action || undefined, target: f.target || undefined, routine: f.hideRoutine ? false : undefined } },
         }),
       ),
     getNextPageParam: (last) => last.nextBefore ?? undefined,

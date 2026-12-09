@@ -1,3 +1,4 @@
+import { triggersText } from "../../lib/automation";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { ReactNode } from "react";
@@ -20,7 +21,6 @@ import { MachineOverview } from "./machine/monitoring";
 import { OperationCard } from "./operations";
 import { RouterOverview } from "./router";
 import { RoutePanel } from "./route";
-import { triggerText } from "./summary";
 
 /**
  * The health card: 24-hour availability as a strip for a service and one line
@@ -123,7 +123,7 @@ function RelatedLine({ detail }: { detail: ResourceDetail }) {
   for (const p of q.data ?? []) {
     if (!p.relation) continue;
     const role = p.relation.kind === "acts" ? policyRole(p.relation.types) : p.relation.kind === "watches" ? "watches" : "policy";
-    const triggers = p.triggers.map(triggerText).join(s.punct.list);
+    const triggers = triggersText(p.triggers);
     entries.push({
       key: `policy/${p.name}`,
       label: s.resource.related[role],

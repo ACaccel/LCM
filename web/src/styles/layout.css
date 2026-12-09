@@ -80,10 +80,6 @@
   padding: 0;
 }
 
-.page-head.embedded {
-  justify-content: flex-end;
-}
-
 .page-head {
   display: flex;
   justify-content: space-between;
@@ -291,8 +287,9 @@ svg.spark {
 }
 
 @media (max-width: 760px) {
+  /* minmax(0, …): a plain 1fr track grows to its widest table and pushes the page sideways. */
   .shell {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .shell > nav {

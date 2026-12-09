@@ -338,8 +338,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) 380px;
   gap: 12px;
-  height: calc(100vh - 260px);
-  min-height: 420px;
+  height: clamp(360px, calc(100vh - 300px), 560px);
 }
 
 .run-grid > * {

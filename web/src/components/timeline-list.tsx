@@ -1,5 +1,6 @@
 import { Link } from "react-router";
 import type { TimelineEntry } from "../api/types";
+import { runIdOf } from "../lib/fold";
 import { formatDateTime, formatDuration, formatTime } from "../lib/format";
 import { timelineDot } from "../lib/status";
 import { translate } from "../lib/messages";
@@ -41,6 +42,7 @@ export function TimelineEvents({ entries, showResource }: { entries: readonly Ti
       {entries.map((e, i) => {
         const dot = timelineDot(e);
         const detail = detailFor(e);
+        const runId = runIdOf(e);
         return (
           <div className="ev" role="listitem" key={`${e.time}-${e.kind}-${e.ref}-${i}`}>
             <time dateTime={e.time} title={formatDateTime(e.time)}>
@@ -56,6 +58,11 @@ export function TimelineEvents({ entries, showResource }: { entries: readonly Ti
               )}
               {translate(e.summaryMessage)}
               {detail && <small>{detail}</small>}
+              {runId && (
+                <small>
+                  <Link to={`/automation/runs/${encodeURIComponent(runId)}`}>{s.timeline.viewRun}</Link>
+                </small>
+              )}
             </div>
           </div>
         );

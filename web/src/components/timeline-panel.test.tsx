@@ -20,7 +20,7 @@ function setup(initial: string) {
     reads.push(url.searchParams);
     return jsonResponse({ items: entries, nextCursor: null });
   });
-  const router = createMemoryRouter([{ path: "/timeline", element: <TimelinePanel withResourceFilter /> }], { initialEntries: [initial] });
+  const router = createMemoryRouter([{ path: "/timeline", element: <TimelinePanel resource="web" /> }], { initialEntries: [initial] });
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <RouterProvider router={router} />

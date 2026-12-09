@@ -131,6 +131,8 @@ export interface GraphProps {
   /** Run view: colours nodes and highlights the edges a run took. */
   statusById?: ReadonlyMap<string, NodeStatus>;
   takenEdges?: ReadonlySet<string>;
+  /** Lowest zoom the initial fit may use; the editor keeps text legible, a read-only view may show everything. */
+  fitMinZoom?: number;
   /** Edit handlers; the graph is read-only without them. */
   onMove?: (positions: Record<string, Position>) => void;
   onConnect?: (from: string, port: string, to: string) => void;
@@ -264,8 +266,8 @@ function GraphInner(props: GraphProps) {
         elementsSelectable
         onlyRenderVisibleElements={many}
         fitView
-        fitViewOptions={{ padding: 0.15, minZoom: FIT_MIN_ZOOM, maxZoom: 1 }}
-        minZoom={0.25}
+        fitViewOptions={{ padding: 0.15, minZoom: props.fitMinZoom ?? FIT_MIN_ZOOM, maxZoom: 1 }}
+        minZoom={Math.min(0.25, props.fitMinZoom ?? 0.25)}
         maxZoom={2}
         colorMode="system"
         aria-label={s.run.graph}

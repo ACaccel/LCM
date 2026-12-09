@@ -5,44 +5,27 @@ import { Link, useSearchParams } from "react-router";
 import { auditQuery } from "../api/queries";
 import type { AuditFilter } from "../api/queries";
 import type { AuditEntry } from "../api/types";
-import { Empty, ErrorBox, PageHead, Pill, Spinner, Tag } from "../components/ui";
-import { formatDateTime, toLocalInput } from "../lib/format";
-import type { StatusView } from "../lib/status";
+import { ChipFilter } from "../components/chip-filter";
+import type { TimeRange } from "../components/range-switch";
+import { Empty, ErrorBox, Field, Spinner, Tag } from "../components/ui";
+import { formatDateTime, formatTime } from "../lib/format";
 import { s } from "../strings";
 
-const OUTCOME_VIEWS: Record<AuditEntry["outcome"], StatusView> = {
-  ok: { tone: "ok", icon: "✓", label: s.audit.outcomes["ok"] ?? "ok" },
-  denied: { tone: "warn", icon: "▲", label: s.audit.outcomes["denied"] ?? "denied" },
-  error: { tone: "bad", icon: "✕", label: s.audit.outcomes["error"] ?? "error" },
-};
+const OUTCOME_TONE: Record<AuditEntry["outcome"], "ok" | "warn" | "bad"> = { ok: "ok", denied: "warn", error: "bad" };
 
 /** Actions on resources record the resource's name as their target. */
 const RESOURCE_ACTION = /^(service|machine|router)\./;
 
-function toISO(local: string): string | undefined {
-  return local ? new Date(local).toISOString() : undefined;
-}
-
-function filterFromParams(params: URLSearchParams): AuditFilter {
-  return {
-    from: params.get("from") || undefined,
-    to: params.get("to") || undefined,
-    actor: params.get("actor") || undefined,
-    action: params.get("action") || undefined,
-    target: params.get("target") || undefined,
-  };
-}
-
 function Target({ entry }: { entry: AuditEntry }) {
-  if (!entry.target) return <span className="meta">{s.common.none}</span>;
+  if (!entry.target) return null;
   if (RESOURCE_ACTION.test(entry.action) && !entry.target.includes(":")) return <Link to={`/resources/${encodeURIComponent(entry.target)}`}>{entry.target}</Link>;
   return <code>{entry.target}</code>;
 }
 
 function Details({ details }: { details: AuditEntry["details"] }) {
-  if (Object.keys(details).length === 0) return <span className="meta">{s.audit.noDetails}</span>;
+  if (Object.keys(details).length === 0) return null;
   return (
-    <details>
+    <details className="audit-details">
       <summary>{s.audit.showDetails}</summary>
       <pre className="block">{JSON.stringify(details, null, 2)}</pre>
     </details>
@@ -50,129 +33,120 @@ function Details({ details }: { details: AuditEntry["details"] }) {
 }
 
 /**
- * The audit log: who did what to which object, filtered by time, actor,
- * action and target on the server. The applied filters are in the URL.
+ * The audit log: who did what to which object, in the shared time range.
+ * Actor, action and target are filtered by the server; routine collection
+ * entries of the security component are left out unless asked for. The
+ * applied filters are in the URL (`actor`, `action`, `target`, `routine=1`).
  */
-export function AuditPage() {
+export function AuditTab({ range }: { range: TimeRange }) {
   const [params, setParams] = useSearchParams();
-  const filter = filterFromParams(params);
+  const applied = {
+    actor: params.get("actor") ?? "",
+    action: params.get("action") ?? "",
+    target: params.get("target") ?? "",
+    routine: params.get("routine") === "1",
+  };
+  const filter: AuditFilter = {
+    from: range.from,
+    to: range.to,
+    actor: applied.actor || undefined,
+    action: applied.action || undefined,
+    target: applied.target || undefined,
+    hideRoutine: !applied.routine,
+  };
   const q = useInfiniteQuery(auditQuery(filter));
   // The form keeps what was typed; only Apply moves it into the URL.
-  const [form, setForm] = useState(() => ({
-    from: toLocalInput(filter.from),
-    to: toLocalInput(filter.to),
-    actor: filter.actor ?? "",
-    action: filter.action ?? "",
-    target: filter.target ?? "",
-  }));
-  const [error, setError] = useState("");
+  const [form, setForm] = useState(applied);
   const rows = q.data?.pages.flatMap((p) => p.items) ?? [];
+  const active = applied.actor !== "" || applied.action !== "" || applied.target !== "" || applied.routine;
 
-  function apply(e: FormEvent) {
-    e.preventDefault();
-    const from = toISO(form.from);
-    const to = toISO(form.to);
-    if (from && to && Date.parse(from) >= Date.parse(to)) {
-      setError(s.audit.invalidRange);
-      return;
+  function write(values: typeof applied) {
+    const next = new URLSearchParams(params);
+    for (const key of ["actor", "action", "target"] as const) {
+      const v = values[key].trim();
+      if (v) next.set(key, v);
+      else next.delete(key);
     }
-    setError("");
-    const next = new URLSearchParams();
-    for (const [key, value] of Object.entries({ from, to, actor: form.actor.trim(), action: form.action.trim(), target: form.target.trim() })) {
-      if (value) next.set(key, value);
-    }
+    if (values.routine) next.set("routine", "1");
+    else next.delete("routine");
     setParams(next, { replace: true });
   }
-  function clear() {
-    setForm({ from: "", to: "", actor: "", action: "", target: "" });
-    setError("");
-    setParams(new URLSearchParams(), { replace: true });
+  function apply(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    write(form);
+    // Close the popover so the result is visible on a narrow screen.
+    const popover = e.currentTarget.closest("details");
+    if (popover) popover.open = false;
   }
-  const field = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [key]: e.target.value });
+  function clear() {
+    const empty = { actor: "", action: "", target: "", routine: false };
+    setForm(empty);
+    write(empty);
+  }
+  const field = (key: "actor" | "action" | "target") => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [key]: e.target.value });
 
   return (
-    <div className="page">
-      <PageHead title={s.audit.title} />
+    <>
       <p className="meta">{s.audit.help}</p>
-      <form className="filters" onSubmit={apply}>
-        <div className="field">
-          <label htmlFor="au-from">{s.audit.from}</label>
-          <input id="au-from" type="datetime-local" value={form.from} onChange={field("from")} />
-        </div>
-        <div className="field">
-          <label htmlFor="au-to">{s.audit.to}</label>
-          <input id="au-to" type="datetime-local" value={form.to} onChange={field("to")} />
-        </div>
-        <div className="field">
-          <label htmlFor="au-actor">{s.audit.actor}</label>
-          <input id="au-actor" type="search" value={form.actor} onChange={field("actor")} />
-        </div>
-        <div className="field">
-          <label htmlFor="au-action">{s.audit.action}</label>
-          <input id="au-action" type="search" value={form.action} placeholder="service.deploy" title={s.audit.actionHint} onChange={field("action")} />
-        </div>
-        <div className="field">
-          <label htmlFor="au-target">{s.audit.target}</label>
-          <input id="au-target" type="search" value={form.target} onChange={field("target")} />
-        </div>
-        <button type="submit" className="btn primary">
-          {s.common.confirm}
-        </button>
-        <button type="button" className="btn" onClick={clear}>
-          {s.audit.clear}
-        </button>
-      </form>
-      {error && (
-        <p className="banner error" role="alert">
-          {error}
-        </p>
-      )}
+      <ChipFilter<string>
+        label={s.audit.title}
+        chips={[]}
+        value=""
+        onChange={() => undefined}
+        moreActive={active}
+        more={
+          <form className="stack" onSubmit={apply}>
+            <Field label={s.audit.actor} htmlFor="au-actor">
+              <input id="au-actor" type="search" value={form.actor} onChange={field("actor")} />
+            </Field>
+            <Field label={s.audit.action} htmlFor="au-action">
+              <input id="au-action" type="search" value={form.action} placeholder="service.deploy" title={s.audit.actionHint} onChange={field("action")} />
+            </Field>
+            <Field label={s.audit.target} htmlFor="au-target">
+              <input id="au-target" type="search" value={form.target} onChange={field("target")} />
+            </Field>
+            <label className="check" title={s.audit.routineHelp}>
+              <input type="checkbox" checked={form.routine} onChange={(e) => setForm({ ...form, routine: e.target.checked })} />
+              {s.audit.showRoutine}
+            </label>
+            <div className="row">
+              <button type="submit" className="btn primary">
+                {s.common.confirm}
+              </button>
+              <button type="button" className="btn" onClick={clear}>
+                {s.audit.clear}
+              </button>
+            </div>
+          </form>
+        }
+      />
       {q.isPending && <Spinner />}
       <ErrorBox error={q.error} onRetry={() => void q.refetch()} />
       {q.data && rows.length === 0 && <Empty>{s.audit.empty}</Empty>}
       {rows.length > 0 && (
-        <div className="table-wrap">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>{s.audit.columns.time}</th>
-                <th>{s.audit.columns.actor}</th>
-                <th>{s.audit.columns.action}</th>
-                <th>{s.audit.columns.target}</th>
-                <th>{s.audit.columns.outcome}</th>
-                <th>{s.audit.columns.details}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((e) => (
-                <tr key={e.id}>
-                  <td>{formatDateTime(e.time)}</td>
-                  <td>
-                    {e.actor.name} <Tag>{s.audit.kinds[e.actor.kind] ?? e.actor.kind}</Tag>
-                  </td>
-                  <td>
-                    <code>{e.action}</code>
-                  </td>
-                  <td>
-                    <Target entry={e} />
-                  </td>
-                  <td>
-                    <Pill view={OUTCOME_VIEWS[e.outcome]} />
-                  </td>
-                  <td>
-                    <Details details={e.details} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ul className="audit-list">
+          {rows.map((e) => (
+            <li key={e.id} className="audit-row">
+              <span className={`dot d-${OUTCOME_TONE[e.outcome]}`} aria-hidden="true" />
+              <div className="main">
+                <div>
+                  <b>{e.actor.name}</b> <Tag>{s.audit.kinds[e.actor.kind] ?? e.actor.kind}</Tag> <code>{e.action}</code> <Target entry={e} />
+                </div>
+                <div className="meta sub" title={formatDateTime(e.time)}>
+                  {formatTime(e.time)}
+                  {e.outcome !== "ok" && ` · ${s.audit.outcomes[e.outcome] ?? e.outcome}`}
+                </div>
+                <Details details={e.details} />
+              </div>
+            </li>
+          ))}
+        </ul>
       )}
       {q.hasNextPage && (
         <button type="button" className="btn" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>
           {s.common.more}
         </button>
       )}
-    </div>
+    </>
   );
 }

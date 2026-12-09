@@ -46,7 +46,7 @@ export function buildGantt(nodes: readonly RunNode[], now: number): Gantt {
   return { rows, total: Math.max(1, ...rows.map((r) => r.end)) };
 }
 
-/** The first node, in run order, that failed for good or was marked dead. */
+/** The first node, in run order, that failed for good. Nodes on branches the run did not take are not failures. */
 export function firstFailedNode(nodes: readonly RunNode[]): string | null {
-  return nodes.find((n) => n.status === "failed" || n.status === "dead")?.id ?? null;
+  return nodes.find((n) => n.status === "failed")?.id ?? null;
 }

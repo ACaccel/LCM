@@ -91,7 +91,8 @@ describe("run and node statuses", () => {
   it("separates retrying and suspended nodes from failed ones", () => {
     expect(nodeStatusView("completed").tone).toBe("ok");
     expect(nodeStatusView("failed").tone).toBe("bad");
-    expect(nodeStatusView("dead").tone).toBe("bad");
+    // A node on a branch the run never took is not an error.
+    expect(nodeStatusView("dead").tone).toBe("neutral");
     expect(nodeStatusView("retrying")).toMatchObject({ tone: "warn", icon: "↺" });
     expect(nodeStatusView("suspended").tone).toBe("warn");
     expect(nodeStatusView("running").tone).toBe("info");

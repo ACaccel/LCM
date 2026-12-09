@@ -7,7 +7,8 @@ import { actionQuery, policiesQuery, qk, resourceQuery, resourcesQuery } from ".
 import type { ActionName } from "../api/types";
 import { actionLabel } from "../lib/actions";
 import { formatTime } from "../lib/format";
-import { actionChoices, actionHref, matchesAll, searchTokens, splitQuery, triggerText } from "../lib/palette";
+import { actionChoices, actionHref, matchesAll, searchTokens, splitQuery } from "../lib/palette";
+import { triggersText } from "../lib/automation";
 import { healthView, runStatusView } from "../lib/status";
 import { s } from "../strings";
 import { useToast } from "./toast";
@@ -169,7 +170,7 @@ function PaletteDialog({ onClose, runQuick }: { onClose: () => void; runQuick: (
   }
   const policyMatches = (policies.data ?? []).filter((p) => matchesAll(p.name, nameTokens));
   for (const p of policyMatches.slice(0, tokens.length === 0 ? 3 : LIMIT.policies)) {
-    const trigger = triggerText(p.triggers);
+    const trigger = triggersText(p.triggers);
     entries.push({
       id: `policy:${p.name}`,
       section: "policies",

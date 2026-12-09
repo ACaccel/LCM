@@ -47,8 +47,8 @@ describe("run gantt", () => {
 });
 
 describe("firstFailedNode", () => {
-  it("returns the first failed or dead node in run order", () => {
-    expect(firstFailedNode([node("a", "completed"), node("b", "dead"), node("c", "failed")])).toBe("b");
+  it("returns the first failed node in run order and ignores nodes on branches not taken", () => {
+    expect(firstFailedNode([node("a", "completed"), node("b", "dead"), node("c", "failed")])).toBe("c");
     expect(firstFailedNode([node("a", "completed", 0, 1), node("outer/inner", "failed", 1, 2)])).toBe("outer/inner");
   });
 

@@ -1,13 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useParams, useSearchParams } from "react-router";
 import { client, isApiError, unwrap } from "../api/client";
 import { nodeTypesQuery, policyVersionQuery, qk, runQuery } from "../api/queries";
 import type { Run, RunNode } from "../api/types";
 import { ConfirmDialog, Dialog } from "../components/dialog";
+import { Disclosure } from "../components/disclosure";
 import { PolicyGraph } from "../components/graph";
+import { StatusLine } from "../components/status-line";
 import { useToast } from "../components/toast";
-import { ErrorBox, PageHead, Pill, Spinner, Tag } from "../components/ui";
+import { ErrorBox, PageHead, Pill, Spinner } from "../components/ui";
+import { splitSteps, triggeredBy, whenLabel } from "../lib/automation";
 import { formatDateTime, formatDuration, spanMs } from "../lib/format";
 import { useNow } from "../hooks";
 import { firstFailedNode } from "../lib/gantt";
@@ -17,6 +20,9 @@ import { buildModel } from "../policy/model";
 import { statusByTopLevelNode, takenEdgeIds } from "../policy/runview";
 import { s } from "../strings";
 import { RunGantt } from "./run-gantt";
+
+/** The run graph is shown whole even when it is wide; text may get small, the user zooms in. */
+const RUN_FIT_MIN_ZOOM = 0.3;
 
 function Json({ value }: { value: unknown }) {
   return <pre className="block">{JSON.stringify(value, null, 2)}</pre>;
@@ -82,14 +88,10 @@ function ResumeDialog({ run, node, onClose }: { run: Run; node: RunNode; onClose
   );
 }
 
-function NodeDetail({ run, node, onResume }: { run: Run; node: RunNode; onResume: () => void }) {
-  const view = nodeStatusView(node.status);
+/** What a node did: its timing, error, resolved props and output. */
+function NodeBody({ run, node, onResume }: { run: Run; node: RunNode; onResume: () => void }) {
   return (
     <div className="stack">
-      <div className="row between">
-        <h2 className="break-anywhere">{node.id}</h2>
-        <Pill view={view} />
-      </div>
       <dl className="kv">
         <dt>{s.editor.nodeType}</dt>
         <dd>
@@ -162,18 +164,88 @@ function NodeDetail({ run, node, onResume }: { run: Run; node: RunNode; onResume
   );
 }
 
+/** The side pane of the graph view: one selected node. */
+function NodeDetail({ run, node, onResume }: { run: Run; node: RunNode; onResume: () => void }) {
+  return (
+    <div className="stack">
+      <div className="row between">
+        <h2 className="break-anywhere">{node.id}</h2>
+        <Pill view={nodeStatusView(node.status)} />
+      </div>
+      <NodeBody run={run} node={node} onResume={onResume} />
+    </div>
+  );
+}
+
+/** One step: icon, name, duration; opens to what it did. A failed or waiting step starts open. */
+function StepRow({ run, node, now, onResume }: { run: Run; node: RunNode; now: number; onResume: () => void }) {
+  const view = nodeStatusView(node.status);
+  const duration = node.startedAt ? formatDuration(spanMs(node.startedAt, node.finishedAt, now)) : "";
+  return (
+    <li className={`step-row ${view.tone}`}>
+      <details open={node.status === "failed" || node.status === "suspended"}>
+        <summary aria-label={[node.id, view.label, duration].filter(Boolean).join(s.punct.comma)}>
+          <span className={`step-ic ${view.tone}`} aria-hidden="true">
+            {view.icon}
+          </span>
+          <span className="step-name">
+            <b>{node.id}</b> <span className="meta">{node.type}</span>
+          </span>
+          <span className="meta mono">{duration}</span>
+        </summary>
+        <div className="step-body">
+          <NodeBody run={run} node={node} onResume={onResume} />
+        </div>
+      </details>
+    </li>
+  );
+}
+
+/** The run as a list of steps; nodes on branches the run did not take collapse into one line. */
+function StepList({ run, now, onResume }: { run: Run; now: number; onResume: (node: RunNode) => void }) {
+  const { steps, skipped } = splitSteps(run.nodes);
+  if (steps.length === 0 && skipped.length === 0) return <p className="meta">{s.run.noSteps}</p>;
+  return (
+    <div className="card-list" aria-label={s.run.stepsLabel}>
+      <ol className="step-list">
+        {steps.map((n) => (
+          <StepRow key={n.id} run={run} node={n} now={now} onResume={() => onResume(n)} />
+        ))}
+      </ol>
+      {skipped.length > 0 && (
+        <details className="step-skipped">
+          <summary>{s.run.skipped(skipped.length, skipped.map((n) => n.id).join(s.punct.list), run.status === "succeeded")}</summary>
+          <ul>
+            {skipped.map((n) => (
+              <li key={n.id}>
+                <span className="step-ic neutral" aria-hidden="true">
+                  {nodeStatusView(n.status).icon}
+                </span>{" "}
+                {n.id} <span className="meta">{n.type}</span> <Pill view={nodeStatusView(n.status)} />
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
 export function RunDetailPage() {
   const { id = "" } = useParams();
+  const [params, setParams] = useSearchParams();
+  const view = params.get("view") === "graph" ? "graph" : "steps";
   const runQ = useQuery(runQuery(id));
   const run = runQ.data;
   const now = useNow(!!run && RUN_ACTIVE.has(run.status));
-  const version = useQuery({ ...policyVersionQuery(run?.policy ?? "", run?.version ?? 1), enabled: !!run });
-  const types = useQuery(nodeTypesQuery());
+  // The graph needs the policy version and node schemas; the step list does not.
+  const version = useQuery({ ...policyVersionQuery(run?.policy ?? "", run?.version ?? 1), enabled: !!run && view === "graph" });
+  const types = useQuery({ ...nodeTypesQuery(), enabled: view === "graph" });
   // undefined until the user picks: the first failed node is then shown, so a failure is visible without searching.
   const [picked, setSelected] = useState<string | null | undefined>(undefined);
   const selected = picked !== undefined ? picked : run ? firstFailedNode(run.nodes) : null;
   const [cancelling, setCancelling] = useState(false);
-  const [resuming, setResuming] = useState(false);
+  const [resuming, setResuming] = useState<RunNode | null>(null);
   const qc = useQueryClient();
   const toast = useToast();
 
@@ -194,6 +266,13 @@ export function RunDetailPage() {
   const schemas = useMemo(() => new Map((types.data ?? []).map((t) => [t.type, t])), [types.data]);
   const statusById = useMemo(() => (model && run ? statusByTopLevelNode(model, run.nodes) : undefined), [model, run]);
   const taken = useMemo(() => (model && run ? takenEdgeIds(model, run.nodes) : undefined), [model, run]);
+
+  function setView(next: "steps" | "graph") {
+    const p = new URLSearchParams(params);
+    if (next === "graph") p.set("view", "graph");
+    else p.delete("view");
+    setParams(p, { replace: true });
+  }
 
   if (runQ.isPending) {
     return (
@@ -216,23 +295,24 @@ export function RunDetailPage() {
   const node = run.nodes.find((n) => n.id === selected);
   // A module node has no entry of its own; show its parts instead.
   const parts = selected ? run.nodes.filter((n) => n.id.startsWith(`${selected}/`)) : [];
+  const source = triggeredBy(run.nodes.find((n) => n.id === run.triggerNode)?.type, run.event);
+  const facts = [
+    whenLabel(run.createdAt),
+    ...(run.startedAt ? [s.run.took(formatDuration(spanMs(run.startedAt, run.finishedAt, now)))] : []),
+    ...(source ? [s.run.triggeredBy(source)] : []),
+    ...(run.mode === "dry" ? [s.runMode["dry"]!] : []),
+  ];
 
   return (
     <div className="page">
-      <PageHead
-        title={`${s.runs.title} ${run.id.slice(0, 8)}`}
-        meta={
-          <div className="pills">
-            <Pill view={runStatusView(run.status)} />
-            <Tag>{s.runMode[run.mode]}</Tag>
-            <Link className="pill neutral" to={`/automation/policies/${encodeURIComponent(run.policy)}`}>
-              {run.policy} · {s.run.policyVersion} {run.version}
-            </Link>
-            <Tag>{formatDateTime(run.createdAt)}</Tag>
-            {run.startedAt && <Tag>{formatDuration(spanMs(run.startedAt, run.finishedAt, now))}</Tag>}
-          </div>
-        }
-      >
+      <PageHead title={<Link to={`/automation/policies/${encodeURIComponent(run.policy)}`}>{run.policy}</Link>} meta={<StatusLine tone={runStatusView(run.status).tone} headline={s.run.headline[run.status]} facts={facts} />}>
+        <div className="chip-row" role="group" aria-label={s.run.views.label}>
+          {(["steps", "graph"] as const).map((v) => (
+            <button key={v} type="button" className="chip" aria-pressed={view === v} onClick={() => setView(v)}>
+              {s.run.views[v]}
+            </button>
+          ))}
+        </div>
         {active && (
           <button type="button" className="btn danger" onClick={() => setCancelling(true)}>
             {s.run.cancel}
@@ -241,72 +321,94 @@ export function RunDetailPage() {
       </PageHead>
       {run.error && <ErrorBox error={new Error(run.error)} />}
 
-      <div className="run-grid">
-        <div className="min-w-0">
-          {version.isError ? (
-            <ErrorBox error={version.error} onRetry={() => void version.refetch()} />
-          ) : model ? (
-            <PolicyGraph
-              model={model}
-              schemas={schemas}
-              positions={positions}
-              selected={selected}
-              onSelect={setSelected}
-              statusById={statusById}
-              takenEdges={taken}
-            />
-          ) : (
-            <Spinner />
-          )}
-        </div>
-        <div className="panel side-pane">
-          <div className="body">
-            {node ? (
-              <NodeDetail run={run} node={node} onResume={() => setResuming(true)} />
-            ) : parts.length > 0 ? (
-              <div className="stack">
-                <h2>{selected}</h2>
-                <p className="meta">{s.editor.moduleNote}</p>
-                <ul>
-                  {parts.map((p) => (
-                    <li key={p.id}>
-                      <button type="button" className="btn link" onClick={() => setSelected(p.id)}>
-                        {p.id}
-                      </button>{" "}
-                      <Pill view={nodeStatusView(p.status)} />
-                    </li>
-                  ))}
-                </ul>
+      {view === "steps" ? (
+        <StepList run={run} now={now} onResume={setResuming} />
+      ) : (
+        <>
+          <div className="run-grid">
+            <div className="min-w-0">
+              {version.isError ? (
+                <ErrorBox error={version.error} onRetry={() => void version.refetch()} />
+              ) : model ? (
+                <PolicyGraph
+                  model={model}
+                  schemas={schemas}
+                  positions={positions}
+                  selected={selected}
+                  onSelect={setSelected}
+                  statusById={statusById}
+                  takenEdges={taken}
+                  fitMinZoom={RUN_FIT_MIN_ZOOM}
+                />
+              ) : (
+                <Spinner />
+              )}
+            </div>
+            <div className="panel side-pane">
+              <div className="body">
+                {node ? (
+                  <NodeDetail run={run} node={node} onResume={() => setResuming(node)} />
+                ) : parts.length > 0 ? (
+                  <div className="stack">
+                    <h2>{selected}</h2>
+                    <p className="meta">{s.editor.moduleNote}</p>
+                    <ul>
+                      {parts.map((p) => (
+                        <li key={p.id}>
+                          <button type="button" className="btn link" onClick={() => setSelected(p.id)}>
+                            {p.id}
+                          </button>{" "}
+                          <Pill view={nodeStatusView(p.status)} />
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : (
+                  <p className="meta">{s.run.selectNode}</p>
+                )}
+                {scoped.length > 0 && !selected && (
+                  <>
+                    <h3>{s.editor.moduleNote}</h3>
+                    <ul>
+                      {scoped.map((p) => (
+                        <li key={p.id}>
+                          <button type="button" className="btn link" onClick={() => setSelected(p.id)}>
+                            {p.id}
+                          </button>{" "}
+                          <Pill view={nodeStatusView(p.status)} />
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
               </div>
-            ) : (
-              <p className="meta">{s.run.selectNode}</p>
-            )}
-            {scoped.length > 0 && !selected && (
-              <>
-                <h3>{s.editor.moduleNote}</h3>
-                <ul>
-                  {scoped.map((p) => (
-                    <li key={p.id}>
-                      <button type="button" className="btn link" onClick={() => setSelected(p.id)}>
-                        {p.id}
-                      </button>{" "}
-                      <Pill view={nodeStatusView(p.status)} />
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-            <h3>{s.run.event}</h3>
-            <Json value={run.event} />
+            </div>
           </div>
-        </div>
-      </div>
 
-      <section className="panel stack">
-        <h2>{s.chart.gantt.title}</h2>
-        <p className="meta">{s.chart.gantt.help}</p>
-        <RunGantt nodes={run.nodes} selected={selected} onSelect={setSelected} now={now} />
-      </section>
+          <section className="panel stack">
+            <h2>{s.chart.gantt.title}</h2>
+            <p className="meta">{s.chart.gantt.help}</p>
+            <RunGantt nodes={run.nodes} selected={selected} onSelect={setSelected} now={now} />
+          </section>
+        </>
+      )}
+
+      <Disclosure>
+        <dl className="kv">
+          <dt>{s.run.runId}</dt>
+          <dd>
+            <code>{run.id}</code>
+          </dd>
+          <dt>{s.run.policyVersion}</dt>
+          <dd>{run.version}</dd>
+          <dt>{s.run.triggerNode}</dt>
+          <dd>
+            <code>{run.triggerNode}</code>
+          </dd>
+        </dl>
+        <h3 className="flat-top">{s.run.event}</h3>
+        <Json value={run.event} />
+      </Disclosure>
 
       {cancelling && (
         <ConfirmDialog
@@ -320,7 +422,7 @@ export function RunDetailPage() {
           onConfirm={() => cancel.mutate()}
         />
       )}
-      {resuming && node && <ResumeDialog run={run} node={node} onClose={() => setResuming(false)} />}
+      {resuming && <ResumeDialog run={run} node={resuming} onClose={() => setResuming(null)} />}
     </div>
   );
 }

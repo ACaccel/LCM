@@ -1,141 +1,216 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
+import { useEffect, useMemo } from "react";
 import { Link, useSearchParams } from "react-router";
-import { policiesQuery, runsQuery } from "../api/queries";
-import type { RunStatus, RunSummary } from "../api/types";
-import { SortTh, useSort } from "../components/sort-header";
-import { Empty, ErrorBox, PageHead, Pill, Spinner, Tag } from "../components/ui";
-import { formatDateTime, formatDuration, formatTime, spanMs } from "../lib/format";
-import { sortRows } from "../lib/list";
-import type { SortValue } from "../lib/list";
+import { runsQuery } from "../api/queries";
+import type { PolicySummary, RunStatus, RunSummary } from "../api/types";
+import { ChipFilter } from "../components/chip-filter";
+import { Empty, ErrorBox, Spinner, Tag } from "../components/ui";
+import { daysAgo, triggerText, whenLabel } from "../lib/automation";
+import { foldRuns } from "../lib/fold";
+import type { RunGroup } from "../lib/fold";
+import { formatDateTime, formatDuration, spanMs } from "../lib/format";
 import { runStatusView } from "../lib/status";
 import { s } from "../strings";
 
 const STATUSES: RunStatus[] = ["queued", "running", "suspended", "succeeded", "failed", "cancelled", "interrupted", "dropped"];
+const FAILED: readonly RunStatus[] = ["failed", "interrupted"];
+const ACTIVE: readonly RunStatus[] = ["queued", "running", "suspended"];
 
-const runSortKeys = ["policy", "version", "status", "created", "duration"] as const;
-type RunSortKey = (typeof runSortKeys)[number];
-const runSort: Record<RunSortKey, (r: RunSummary) => SortValue> = {
-  policy: (r) => r.policy,
-  version: (r) => r.version,
-  status: (r) => s.runStatus[r.status],
-  created: (r) => Date.parse(r.createdAt),
-  duration: (r) => (r.startedAt ? spanMs(r.startedAt, r.finishedAt) : null),
-};
+type StatusChip = "all" | "failed" | "running" | "custom";
+const RANGES = { today: 0, "7d": 6, "30d": 29 } as const;
+type Range = "all" | keyof typeof RANGES;
+
+/** Pages loaded to reach back to the start of a time range, at most. */
+const RANGE_PAGES = 10;
+
+function chipOf(status: readonly RunStatus[]): StatusChip {
+  if (status.length === 0) return "all";
+  if (status.every((st) => FAILED.includes(st))) return "failed";
+  if (status.every((st) => ACTIVE.includes(st))) return "running";
+  return "custom";
+}
+
+/** The trigger of a run in plain words, from the deployed policy's trigger nodes. */
+function triggerOf(policies: readonly PolicySummary[], run: RunSummary): string {
+  const t = policies.find((p) => p.name === run.policy)?.triggers.find((x) => x.id === run.triggerNode);
+  return t ? triggerText(t) : "";
+}
+
+function RunMeta({ run, policies, withStatus }: { run: RunSummary; policies: readonly PolicySummary[]; withStatus?: boolean }) {
+  const parts = [
+    ...(withStatus ? [s.runStatus[run.status]] : []),
+    whenLabel(run.createdAt),
+    ...(run.startedAt ? [s.run.took(formatDuration(spanMs(run.startedAt, run.finishedAt)))] : []),
+    triggerOf(policies, run),
+  ].filter(Boolean);
+  return (
+    <div className="meta sub" title={formatDateTime(run.createdAt)}>
+      {parts.join(" · ")}
+      {run.mode === "dry" && (
+        <>
+          {" "}
+          <Tag>{s.runMode["dry"]}</Tag>
+        </>
+      )}
+    </div>
+  );
+}
+
+function RunRow({ group, policies }: { group: RunGroup; policies: readonly PolicySummary[] }) {
+  const first = group.runs[0]!;
+  if (group.runs.length === 1) {
+    const view = runStatusView(first.status);
+    return (
+      <li className="run-row single">
+        <span className={`dot d-${view.tone === "neutral" ? "idle" : view.tone}`} aria-hidden="true" />
+        <div className="main">
+          <Link className="name" to={`/automation/runs/${encodeURIComponent(first.id)}`}>
+            {first.policy}
+          </Link>
+          <RunMeta run={first} policies={policies} withStatus />
+          {first.error && <div className="run-error clip" title={first.error}>{first.error}</div>}
+        </div>
+      </li>
+    );
+  }
+  return (
+    <li className="run-row">
+      <details>
+        <summary>
+          <span className="dot d-ok" aria-hidden="true" />
+          <div className="main">
+            <span className="name">{group.policy}</span> <span>{s.runs.succeededTimes(group.runs.length)}</span>
+            <RunMeta run={first} policies={policies} />
+          </div>
+          <span className="count">{group.runs.length}</span>
+        </summary>
+        <ul className="run-sub">
+          {group.runs.map((r) => (
+            <li key={r.id}>
+              <Link to={`/automation/runs/${encodeURIComponent(r.id)}`}>{whenLabel(r.createdAt)}</Link>
+              {r.startedAt && <span className="meta"> · {formatDuration(spanMs(r.startedAt, r.finishedAt))}</span>}
+              <span className="meta"> · {triggerOf(policies, r)}</span>
+            </li>
+          ))}
+        </ul>
+      </details>
+    </li>
+  );
+}
 
 /**
- * Runs filtered by policy and status, both kept in the URL (`policy`, and
- * `status` once per selected status) so a filtered list can be linked.
- * Sorting applies to the pages loaded so far; the server pages newest first.
+ * The runs, newest first, with consecutive successes of a policy folded into
+ * one expandable row. The filters are kept in the URL (`policy`, `status`
+ * once per selected status, `range`) so a filtered list can be linked; the
+ * time range is applied here because the server pages only by cursor.
  */
-export function RunsPage() {
+export function RunList({ policies }: { policies: readonly PolicySummary[] }) {
   const [params, setParams] = useSearchParams();
   const policy = params.get("policy") ?? "";
   const status = STATUSES.filter((st) => params.getAll("status").includes(st));
-  const { sort, toggle: toggleSort } = useSort(runSortKeys, { key: "created", dir: "desc" });
-  const policies = useQuery(policiesQuery());
+  const rawRange = params.get("range") ?? "";
+  const range: Range = rawRange in RANGES ? (rawRange as keyof typeof RANGES) : "all";
+  const chip = chipOf(status);
   const q = useInfiniteQuery(runsQuery({ policy: policy || undefined, status }));
-  const rows = sortRows(q.data?.pages.flatMap((p) => p.items) ?? [], sort, runSort);
+  const since = range === "all" ? undefined : daysAgo(RANGES[range]).getTime();
 
-  function setPolicy(value: string) {
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = q;
+  const pageCount = q.data?.pages.length ?? 0;
+  const loaded = useMemo(() => q.data?.pages.flatMap((p) => p.items) ?? [], [q.data]);
+  const oldest = loaded.at(-1);
+  const reached = !!oldest && since !== undefined && Date.parse(oldest.createdAt) < since;
+  useEffect(() => {
+    if (since !== undefined && hasNextPage && !isFetchingNextPage && !reached && pageCount < RANGE_PAGES) void fetchNextPage();
+  }, [since, hasNextPage, isFetchingNextPage, reached, pageCount, fetchNextPage]);
+
+  const rows = useMemo(() => (since === undefined ? loaded : loaded.filter((r) => Date.parse(r.createdAt) >= since)), [loaded, since]);
+  const groups = useMemo(() => foldRuns(rows), [rows]);
+
+  function update(change: (next: URLSearchParams) => void) {
     const next = new URLSearchParams(params);
-    if (value) next.set("policy", value);
-    else next.delete("policy");
+    change(next);
     setParams(next, { replace: true });
+  }
+  function setStatuses(list: readonly RunStatus[]) {
+    update((next) => {
+      next.delete("status");
+      for (const st of STATUSES) if (list.includes(st)) next.append("status", st);
+    });
+  }
+  function pickChip(c: StatusChip) {
+    setStatuses(c === "failed" ? FAILED : c === "running" ? ACTIVE : []);
   }
   function toggle(st: RunStatus) {
-    const next = new URLSearchParams(params);
-    next.delete("status");
-    for (const x of STATUSES) if (x === st ? !status.includes(x) : status.includes(x)) next.append("status", x);
-    setParams(next, { replace: true });
+    setStatuses(status.includes(st) ? status.filter((x) => x !== st) : [...status, st]);
   }
-  const th = (key: RunSortKey, label: string, num?: boolean) => <SortTh sortKey={key} label={label} sort={sort} onSort={toggleSort} num={num} />;
 
   return (
-    <div className="page">
-      <PageHead title={s.runs.title} />
-      <div className="filters">
-        <div className="field">
-          <label htmlFor="r-policy">{s.runs.filterPolicy}</label>
-          <select id="r-policy" value={policy} onChange={(e) => setPolicy(e.target.value)}>
-            <option value="">{s.common.all}</option>
-            {policy && !(policies.data ?? []).some((p) => p.name === policy) && <option value={policy}>{policy}</option>}
-            {(policies.data ?? []).map((p) => (
-              <option key={p.name} value={p.name}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </div>
-        <fieldset className="plain-fieldset">
-          <legend className="meta">
-            {s.runs.filterStatus}
-          </legend>
-          <div className="row">
-            {STATUSES.map((st) => (
-              <label key={st} className="check">
-                <input type="checkbox" checked={status.includes(st)} onChange={() => toggle(st)} />
-                {s.runStatus[st]}
-              </label>
-            ))}
+    <>
+      <ChipFilter<StatusChip>
+        label={s.runs.filterStatus}
+        chips={[
+          { value: "all", label: s.runs.chips.all },
+          { value: "failed", label: s.runs.chips.failed },
+          { value: "running", label: s.runs.chips.running },
+        ]}
+        value={chip}
+        onChange={pickChip}
+        moreActive={policy !== "" || range !== "all" || chip === "custom"}
+        more={
+          <div className="stack">
+            <div className="field">
+              <label htmlFor="r-policy">{s.runs.filterPolicy}</label>
+              <select id="r-policy" value={policy} onChange={(e) => update((next) => (e.target.value ? next.set("policy", e.target.value) : next.delete("policy")))}>
+                <option value="">{s.common.all}</option>
+                {policy && !policies.some((p) => p.name === policy) && <option value={policy}>{policy}</option>}
+                {policies.map((p) => (
+                  <option key={p.name} value={p.name}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="r-range">{s.runs.filterRange}</label>
+              <select id="r-range" value={range} onChange={(e) => update((next) => (e.target.value === "all" ? next.delete("range") : next.set("range", e.target.value)))}>
+                {(["all", "today", "7d", "30d"] as const).map((r) => (
+                  <option key={r} value={r}>
+                    {s.runs.ranges[r]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <fieldset className="plain-fieldset">
+              <legend className="meta">{s.runs.filterStatus}</legend>
+              <div className="row">
+                {STATUSES.map((st) => (
+                  <label key={st} className="check">
+                    <input type="checkbox" checked={status.includes(st)} onChange={() => toggle(st)} />
+                    {s.runStatus[st]}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
           </div>
-        </fieldset>
-      </div>
+        }
+      />
       {q.isPending && <Spinner />}
       <ErrorBox error={q.error} onRetry={() => void q.refetch()} />
-      {q.data && rows.length === 0 && <Empty>{s.runs.empty}</Empty>}
-      {rows.length > 0 && (
-        <div className="table-wrap">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>{s.runs.columns.id}</th>
-                {th("policy", s.runs.columns.policy)}
-                {th("version", s.runs.columns.version, true)}
-                {th("status", s.runs.columns.status)}
-                <th>{s.runs.columns.mode}</th>
-                <th>{s.runs.columns.trigger}</th>
-                {th("created", s.runs.columns.created)}
-                {th("duration", s.runs.columns.duration)}
-                <th>{s.runs.columns.error}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.id}>
-                  <td>
-                    <Link to={`/automation/runs/${encodeURIComponent(r.id)}`}>
-                      <code>{r.id.slice(0, 8)}</code>
-                    </Link>
-                  </td>
-                  <td>
-                    <Link to={`/automation/policies/${encodeURIComponent(r.policy)}`}>{r.policy}</Link>
-                  </td>
-                  <td className="num">{r.version}</td>
-                  <td>
-                    <Pill view={runStatusView(r.status)} />
-                  </td>
-                  <td>{r.mode === "dry" ? <Tag>{s.runMode["dry"]}</Tag> : s.runMode["live"]}</td>
-                  <td>
-                    <code>{r.triggerNode}</code>
-                  </td>
-                  <td title={formatDateTime(r.createdAt)}>{formatTime(r.createdAt)}</td>
-                  <td>{r.startedAt ? formatDuration(spanMs(r.startedAt, r.finishedAt)) : "-"}</td>
-                  <td className="clip" title={r.error || undefined}>
-                    {r.error || ""}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {q.data && groups.length === 0 && !hasNextPage && <Empty>{s.runs.empty}</Empty>}
+      {groups.length > 0 && (
+        <ul className="run-list">
+          {groups.map((g) => (
+            <RunRow key={g.key} group={g} policies={policies} />
+          ))}
+        </ul>
       )}
-      {q.hasNextPage && (
+      {hasNextPage && (
         <p>
-          <button type="button" className="btn" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>
-            {q.isFetchingNextPage ? s.common.loading : s.common.more}
+          <button type="button" className="btn" disabled={isFetchingNextPage} onClick={() => void fetchNextPage()}>
+            {isFetchingNextPage ? s.common.loading : s.common.more}
           </button>
         </p>
       )}
-    </div>
+    </>
   );
 }

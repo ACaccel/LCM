@@ -2,10 +2,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
+import type { TimeRange } from "../components/range-switch";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Alert } from "../api/types";
 import { s, sec } from "../strings";
-import { AlertsPage } from "./alerts";
+import { AlertsTab } from "./alerts";
 import { jsonResponse } from "./resource/test-fixtures";
 
 const alert = (name: string, over: Partial<Alert> = {}): Alert => ({
@@ -21,7 +22,7 @@ const alert = (name: string, over: Partial<Alert> = {}): Alert => ({
   ...over,
 });
 
-function setup(initial = "/alerts") {
+function setup(initial = "/alerts", range: TimeRange = { id: "custom" }) {
   const urls: URL[] = [];
   vi.stubGlobal("fetch", async (req: Request) => {
     const url = new URL(req.url);
@@ -36,7 +37,7 @@ function setup(initial = "/alerts") {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter initialEntries={[initial]}>
-        <AlertsPage />
+        <AlertsTab range={range} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -48,38 +49,39 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("alerts page", () => {
+describe("alerts tab", () => {
   it("lists firing alerts with severity, source, resource and labels", async () => {
     const urls = setup();
-    const row = (await screen.findByText("HighErrorRate")).closest("tr")!;
+    const row = (await screen.findByText("HighErrorRate")).closest("li")!;
     expect(urls[0]?.searchParams.get("state")).toBe("firing");
-    expect(within(row).getByText(sec.severityLabels.critical)).toBeTruthy();
+    expect(row.textContent).toContain(sec.severityLabels.critical);
     expect(within(row).getByText("alertmanager")).toBeTruthy();
     expect(within(row).getByRole("link", { name: "web" }).getAttribute("href")).toBe("/resources/web");
     expect(within(row).getByText("env=prod")).toBeTruthy();
-    expect(within(row).getByText(s.alerts.stillFiring)).toBeTruthy();
+    expect(row.textContent).toContain(s.alerts.stillFiring);
     // An alert no resource claims is still listed.
-    const unmapped = screen.getByText("DiskFull").closest("tr")!;
+    const unmapped = screen.getByText("DiskFull").closest("li")!;
     expect(within(unmapped).getByText(s.alerts.unmapped)).toBeTruthy();
     expect(within(unmapped).getByText("host=nas")).toBeTruthy();
   });
 
   it("shows resolved alerts with their resolution time", async () => {
     const urls = setup("/alerts?state=resolved");
-    const row = (await screen.findByText("Latency")).closest("tr")!;
+    const row = (await screen.findByText("Latency")).closest("li")!;
     expect(urls[0]?.searchParams.get("state")).toBe("resolved");
-    expect(within(row).queryByText(s.alerts.stillFiring)).toBeNull();
+    expect(row.textContent).not.toContain(s.alerts.stillFiring);
     expect(screen.queryByText("HighErrorRate")).toBeNull();
   });
 
   it("switches state through the server and searches the loaded alerts", async () => {
     const urls = setup();
     await screen.findByText("HighErrorRate");
-    await userEvent.selectOptions(screen.getByLabelText(s.alerts.state), "all");
+    await userEvent.click(screen.getByRole("button", { name: s.alerts.states["all"]! }));
     await screen.findByText("Latency");
     expect(urls.at(-1)?.searchParams.get("state")).toBe("all");
 
-    await userEvent.type(screen.getByLabelText(s.resources.search), "host=nas");
+    await userEvent.click(screen.getByText(`${s.common.filter} ▾`));
+    await userEvent.type(screen.getByLabelText(s.alerts.search), "host=nas");
     await waitFor(() => expect(screen.queryByText("Latency")).toBeNull());
     expect(screen.getByText("DiskFull")).toBeTruthy();
     expect(screen.queryByText("HighErrorRate")).toBeNull();
@@ -88,7 +90,22 @@ describe("alerts page", () => {
   it("says so when nothing matches", async () => {
     setup();
     await screen.findByText("HighErrorRate");
-    await userEvent.type(screen.getByLabelText(s.resources.search), "no such alert");
+    await userEvent.click(screen.getByText(`${s.common.filter} ▾`));
+    await userEvent.type(screen.getByLabelText(s.alerts.search), "no such alert");
     expect(await screen.findByText(s.alerts.empty)).toBeTruthy();
+  });
+
+  it("lists firing alerts before resolved ones", async () => {
+    setup("/alerts?state=all");
+    await screen.findByText("Latency");
+    const order = [...document.querySelectorAll(".audit-row b")].map((b) => b.textContent);
+    expect(order.indexOf("Latency")).toBe(order.length - 1);
+  });
+
+  it("keeps resolved alerts to the time range but never hides a firing one", async () => {
+    setup("/alerts?state=all", { id: "custom", from: "2026-11-01T11:30:00Z" });
+    await screen.findByText("HighErrorRate");
+    expect(screen.getByText("DiskFull")).toBeTruthy();
+    expect(screen.queryByText("Latency")).toBeNull();
   });
 });

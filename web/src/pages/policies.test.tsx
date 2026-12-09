@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router";
+import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { PolicySummary } from "../api/types";
+import type { PolicySummary, RunSummary } from "../api/types";
+import { whenLabel } from "../lib/automation";
 import { s } from "../strings";
-import { PoliciesPage } from "./policies";
+import { AutomationPage } from "./automation";
 import { jsonResponse } from "./resource/test-fixtures";
 
 const policy = (name: string, over: Partial<PolicySummary> = {}): PolicySummary => ({
@@ -25,39 +26,102 @@ const policy = (name: string, over: Partial<PolicySummary> = {}): PolicySummary 
   ...over,
 });
 
-const names = () =>
-  screen
-    .getAllByRole("row")
-    .slice(1)
-    .map((r) => within(r).getAllByRole("cell")[0]?.textContent);
+const daysBack = (n: number, hour = 10) => {
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  d.setHours(hour, 0, 0, 0);
+  return d.toISOString();
+};
+const run = (id: string, name: string, status: RunSummary["status"], createdAt: string): RunSummary => ({ id, policy: name, version: 1, status, mode: "live", triggerNode: "t", createdAt, startedAt: createdAt, finishedAt: createdAt });
+
+const failedAt = daysBack(3);
+const okAt = daysBack(0, 0);
+const policies = [
+  policy("konata-key-check", { deployed: false, deployedVersion: null, latestVersion: 2 }),
+  policy("pleiades-backup", { triggers: [{ id: "t", type: "trigger.cron", props: { schedule: "30 3 * * *" } }], lastRun: { id: "r-ok", status: "succeeded", mode: "live", createdAt: okAt } }),
+  policy("health-alert", { triggers: [{ id: "t", type: "trigger.signal", props: { kinds: ["health.changed"] } }] }),
+  policy("lcm-auto-deploy", { triggers: [{ id: "t", type: "trigger.git", props: {} }], lastRun: { id: "r-bad", status: "failed", mode: "live", createdAt: failedAt } }),
+];
+const runs = [run("r-ok", "pleiades-backup", "succeeded", okAt), run("r-ok2", "pleiades-backup", "succeeded", daysBack(1)), run("r-bad", "lcm-auto-deploy", "failed", failedAt)];
+
+function mount(entry = "/automation/policies") {
+  vi.stubGlobal("fetch", async (req: Request) => {
+    const url = new URL(req.url);
+    if (url.pathname === "/api/v1/policies") return jsonResponse({ items: policies, nextCursor: null });
+    if (url.pathname === "/api/v1/runs") return jsonResponse({ items: runs, nextCursor: null });
+    return jsonResponse({ items: [], nextCursor: null });
+  });
+  const router = createMemoryRouter([{ path: "/automation/:tab?", element: <AutomationPage /> }], { initialEntries: [entry] });
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return router;
+}
+
+const names = () => screen.getAllByRole("listitem").map((li) => li.querySelector(".name")?.textContent);
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe("policy list", () => {
-  it("searches names ignoring case and sorts by state", async () => {
-    vi.stubGlobal("fetch", async () =>
-      jsonResponse({
-        items: [policy("Backup-Nightly", { paused: true }), policy("deploy-web"), policy("restart-db", { deployed: false, deployedVersion: null })],
-        nextCursor: null,
-      }),
-    );
-    render(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <MemoryRouter initialEntries={["/policies"]}>
-          <PoliciesPage />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
-    await screen.findByRole("link", { name: "deploy-web" });
-    expect(names()).toEqual(["Backup-Nightly", "deploy-web", "restart-db"]);
+describe("automation policies", () => {
+  it("lists a row per policy: failing first, running ones next, not enabled ones last", async () => {
+    mount();
+    await screen.findByRole("link", { name: "lcm-auto-deploy" });
+    expect(names()).toEqual(["lcm-auto-deploy", "pleiades-backup", "health-alert", "konata-key-check"]);
+  });
 
-    await userEvent.type(screen.getByLabelText(s.policies.search), "NIGHT");
-    expect(names()).toEqual(["Backup-Nightly"]);
-    await userEvent.type(screen.getByLabelText(s.policies.search), "x");
-    expect(screen.getByText(s.policies.noMatch)).toBeTruthy();
-    await userEvent.clear(screen.getByLabelText(s.policies.search));
+  it("says in plain words what starts a policy and how its last run went", async () => {
+    mount();
+    const bad = (await screen.findByRole("link", { name: "lcm-auto-deploy" })).closest("li")!;
+    expect(bad.textContent).toContain(s.automation.trigger.git);
+    expect(bad.textContent).toContain(s.automation.lastRun(whenLabel(failedAt), s.runStatus.failed));
+    expect(bad.textContent).not.toContain("trigger.git");
+    const backup = screen.getByRole("link", { name: "pleiades-backup" }).closest("li")!;
+    expect(backup.textContent).toContain(s.automation.trigger.daily("03:30"));
+    expect(backup.textContent).toContain(s.automation.weekRuns(2));
+    const health = screen.getByRole("link", { name: "health-alert" }).closest("li")!;
+    expect(health.textContent).toContain(s.automation.trigger.signals.health);
+    expect(health.textContent).toContain(s.automation.neverRun);
+  });
 
-    await userEvent.click(within(screen.getByRole("columnheader", { name: s.policies.columns.state })).getByRole("button"));
-    expect(names()).toEqual(["deploy-web", "Backup-Nightly", "restart-db"]);
+  it("links a failing policy to its failed run and says so for one that is not enabled", async () => {
+    mount();
+    const bad = (await screen.findByRole("link", { name: "lcm-auto-deploy" })).closest("li")!;
+    expect(within(bad).getByRole("link", { name: s.automation.viewFailure }).getAttribute("href")).toBe("/automation/runs/r-bad");
+    const draft = screen.getByRole("link", { name: "konata-key-check" }).closest("li")!;
+    expect(draft.textContent).toContain(s.automation.notEnabled(2));
+    expect(within(draft).queryByRole("img")).toBeNull();
+    expect(within(draft).queryByRole("link", { name: s.automation.viewFailure })).toBeNull();
+  });
+
+  it("draws seven squares per policy, marking the days with a success or a failure", async () => {
+    mount();
+    const backup = (await screen.findByRole("link", { name: "pleiades-backup" })).closest("li")!;
+    const cells = [...within(backup).getByRole("img", { name: s.automation.week.label }).querySelectorAll("i")];
+    expect(cells.map((c) => c.className)).toEqual(["none", "none", "none", "none", "none", "ok", "ok"]);
+    const bad = screen.getByRole("link", { name: "lcm-auto-deploy" }).closest("li")!;
+    expect([...bad.querySelectorAll(".week i")].map((c) => c.className)).toEqual(["none", "none", "none", "bad", "none", "none", "none"]);
+  });
+
+  it("opens the current state in one sentence", async () => {
+    mount();
+    const line = await screen.findByRole("status");
+    expect(line.textContent).toContain(s.automation.status.failing(1));
+    expect(line.textContent).toContain(s.automation.status.weekRuns(3));
+  });
+
+  it("offers a template and a new policy from the head, and asks for the name first", async () => {
+    mount();
+    await screen.findByRole("link", { name: "lcm-auto-deploy" });
+    expect(screen.getByRole("button", { name: s.templates.fromTemplate })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: s.automation.create }));
+    expect(within(screen.getByRole("dialog")).getByLabelText(s.policies.newName)).toBeTruthy();
+  });
+
+  it("sends an unknown tab to the policies", async () => {
+    const router = mount("/automation/nowhere");
+    await screen.findByRole("link", { name: "lcm-auto-deploy" });
+    expect(router.state.location.pathname).toBe("/automation/policies");
   });
 });

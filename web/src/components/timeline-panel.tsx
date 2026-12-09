@@ -1,8 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useMergedTimeline } from "../api/merged-timeline";
-import { resourcesQuery } from "../api/queries";
 import { formatDay, toLocalInput } from "../lib/format";
 import { OBSERVATION_KIND, groupByDay, localDay } from "../lib/timeline";
 import { s } from "../strings";
@@ -15,7 +13,7 @@ function instant(value: string | null): string | undefined {
   return value && Number.isFinite(Date.parse(value)) ? value : undefined;
 }
 
-function dayLabel(day: string, sample: string, now: Date): string {
+export function dayLabel(day: string, sample: string, now: Date): string {
   const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
   if (day === localDay(now.toISOString())) return `${s.timeline.today} · ${formatDay(sample)}`;
   if (day === localDay(yesterday.toISOString())) return `${s.timeline.yesterday} · ${formatDay(sample)}`;
@@ -26,23 +24,21 @@ function dayLabel(day: string, sample: string, now: Date): string {
  * Filterable timeline with infinite scroll: a sentinel below the list loads
  * the next page when it scrolls into view, and a button does the same for
  * keyboard users and browsers without IntersectionObserver. The filters live
- * in the URL (`resource` on the global timeline, `kind` once per kind,
- * `from` and `to` as RFC 3339), and entries are grouped by local day.
+ * in the URL (`kind` once per kind, `from` and `to` as RFC 3339), and entries
+ * are grouped by local day. This is the timeline of one resource; the
+ * history page has its own folded view of all resources.
  *
  * With `observations` (the selector of a machine or router) its stored
  * observation events are one more kind, merged into the list by time.
  * `note` explains the limits of those events.
  */
-export function TimelinePanel({ resource, withResourceFilter, observations, note }: { resource?: string; withResourceFilter?: boolean; observations?: string; note?: string }) {
+export function TimelinePanel({ resource, observations, note }: { resource?: string; observations?: string; note?: string }) {
   const [params, setParams] = useSearchParams();
-  const picked = withResourceFilter ? (params.get("resource") ?? "") : "";
   const kindList = observations ? [...KINDS, OBSERVATION_KIND] : KINDS;
   const kinds = kindList.filter((k) => params.getAll("kind").includes(k));
   const from = instant(params.get("from"));
   const to = instant(params.get("to"));
-  const effective = resource ?? picked;
-  const q = useMergedTimeline({ resource: effective, kinds, from, to, observations });
-  const resources = useQuery({ ...resourcesQuery(), enabled: !!withResourceFilter });
+  const q = useMergedTimeline({ resource, kinds, from, to, observations });
   // The time inputs keep what was typed; only a valid, ordered range reaches the URL.
   const [range, setRange] = useState(() => ({ from: toLocalInput(from), to: toLocalInput(to) }));
   const [rangeError, setRangeError] = useState(false);
@@ -96,20 +92,6 @@ export function TimelinePanel({ resource, withResourceFilter, observations, note
   return (
     <div>
       <div className="filters">
-        {withResourceFilter && (
-          <div className="field">
-            <label htmlFor="tl-resource">{s.timeline.resource}</label>
-            <select id="tl-resource" value={picked} onChange={(e) => update((next) => (e.target.value ? next.set("resource", e.target.value) : next.delete("resource")))}>
-              <option value="">{s.timeline.allResources}</option>
-              {picked && !(resources.data ?? []).some((x) => x.name === picked) && <option value={picked}>{picked}</option>}
-              {(resources.data ?? []).map((x) => (
-                <option key={x.name} value={x.name}>
-                  {x.name} ({s.resourceType[x.type]})
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
         <Field label={s.timeline.from} htmlFor="tl-from">
           <input id="tl-from" type="datetime-local" value={range.from} onChange={(e) => setTime("from", e.target.value)} />
         </Field>

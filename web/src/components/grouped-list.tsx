@@ -20,13 +20,14 @@ export function GroupedList({ groups }: { groups: readonly FoldedGroup[] }) {
             <span className="title">{g.title}</span>
           </>
         );
+        // A single deployment that came from a run still opens, to link to it.
         return (
           <li key={g.key}>
-            {g.entries.length > 1 ? (
+            {g.entries.length > 1 || g.runId ? (
               <details>
                 <summary title={s.overview.today.details}>
                   {head}
-                  <span className="count">{g.entries.length}</span>
+                  <span className="count">{g.entries.length > 1 ? g.entries.length : ""}</span>
                 </summary>
                 <TimelineEvents entries={g.entries} showResource />
               </details>

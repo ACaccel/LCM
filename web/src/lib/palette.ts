@@ -1,5 +1,4 @@
-import type { ActionName, PolicySummary, ResourceDetail } from "../api/types";
-import { s } from "../strings";
+import type { ActionName, ResourceDetail } from "../api/types";
 import { actionLabel } from "./actions";
 
 /** Lifecycle actions the palette offers for a resource, in the order they are listed. */
@@ -67,12 +66,4 @@ export function actionChoices(detail: Pick<ResourceDetail, "name" | "actions">, 
     if (!verbs.every((v) => namesAction(v, action))) return [];
     return [{ resource: detail.name, action, direct: runsDirectly(action) }];
   });
-}
-
-/** The first trigger of a policy in plain words, such as "on Git push". */
-export function triggerText(triggers: PolicySummary["triggers"]): string {
-  const first = triggers[0];
-  if (!first) return s.palette.triggers.none;
-  const known = s.palette.triggers.byType[first.type];
-  return known ?? first.type;
 }

@@ -1,23 +1,17 @@
-import { useQuery } from "@tanstack/react-query";
+import type { UseQueryResult } from "@tanstack/react-query";
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
-import { policiesQuery } from "../api/queries";
-import type { PolicySummary } from "../api/types";
-import { ManagedBadges } from "../components/badges";
+import { Link, useNavigate } from "react-router";
+import type { PolicySummary, RunSummary } from "../api/types";
 import { Dialog } from "../components/dialog";
-import { SortTh, useSort } from "../components/sort-header";
-import { Async, Empty, Field, PageHead, Pill, Tag } from "../components/ui";
-import { formatTime } from "../lib/format";
-import { nameMatches, sortRows } from "../lib/list";
-import type { SortValue } from "../lib/list";
-import { policyStateView, runStatusView } from "../lib/status";
+import { Async, Empty, ErrorBox, Field } from "../components/ui";
+import { isFailedRun, triggersText, weekCells, whenLabel } from "../lib/automation";
+import type { DayCell } from "../lib/automation";
 import { s } from "../strings";
-import { TemplateDialog } from "./template-dialog";
 
 const NAME_RE = /^[a-z]([a-z0-9-]*[a-z0-9])?$/;
 
-function CreateDialog({ existing, onClose }: { existing: Set<string>; onClose: () => void }) {
+export function CreateDialog({ existing, onClose }: { existing: Set<string>; onClose: () => void }) {
   const [name, setName] = useState("");
   const navigate = useNavigate();
   const problem = name && !NAME_RE.test(name) ? s.policies.newNameHelp : existing.has(name) ? s.policies.exists : "";
@@ -47,117 +41,78 @@ function CreateDialog({ existing, onClose }: { existing: Set<string>; onClose: (
   );
 }
 
-const policySortKeys = ["name", "version", "state", "lastRun"] as const;
-type PolicySortKey = (typeof policySortKeys)[number];
-const policySort: Record<PolicySortKey, (p: PolicySummary) => SortValue> = {
-  name: (p) => p.name,
-  version: (p) => p.deployedVersion,
-  // Running policies first, then paused, then those not deployed.
-  state: (p) => (!p.deployed ? 2 : p.paused ? 1 : 0),
-  lastRun: (p) => (p.lastRun ? Date.parse(p.lastRun.createdAt) : null),
-};
+/** Failing policies first, then the ones that are running (newest run first), then those not enabled. */
+function rank(p: PolicySummary): number {
+  if (p.lastRun && isFailedRun(p.lastRun.status)) return 0;
+  return p.deployed ? 1 : 2;
+}
 
-export function PoliciesPage() {
-  const q = useQuery(policiesQuery());
-  const [params, setParams] = useSearchParams();
-  const search = params.get("q") ?? "";
-  const { sort, toggle } = useSort(policySortKeys, { key: "name", dir: "asc" });
-  const [creating, setCreating] = useState(false);
-  const [fromTemplate, setFromTemplate] = useState(false);
-  function setSearch(value: string) {
-    const next = new URLSearchParams(params);
-    if (value) next.set("q", value);
-    else next.delete("q");
-    setParams(next, { replace: true });
-  }
-  const th = (key: PolicySortKey, label: string, num?: boolean) => <SortTh sortKey={key} label={label} sort={sort} onSort={toggle} num={num} />;
+function byAttention(a: PolicySummary, b: PolicySummary): number {
+  const r = rank(a) - rank(b);
+  if (r !== 0) return r;
+  const ta = a.lastRun ? Date.parse(a.lastRun.createdAt) : -Infinity;
+  const tb = b.lastRun ? Date.parse(b.lastRun.createdAt) : -Infinity;
+  return tb - ta || a.name.localeCompare(b.name);
+}
+
+function WeekStrip({ cells }: { cells: readonly DayCell[] }) {
   return (
-    <div className="page">
-      <PageHead title={s.policies.title}>
-        <button type="button" className="btn" onClick={() => setFromTemplate(true)}>
-          {s.templates.fromTemplate}
-        </button>
-        <button type="button" className="btn primary" onClick={() => setCreating(true)}>
-          {s.policies.create}
-        </button>
-      </PageHead>
-      <div className="filters">
-        <div className="field">
-          <label htmlFor="p-search">{s.policies.search}</label>
-          <input id="p-search" type="search" value={search} onChange={(e) => setSearch(e.target.value)} />
-        </div>
+    <span className="week" role="img" aria-label={s.automation.week.label}>
+      {cells.map((c) => (
+        <i key={c.day} className={c.failed > 0 ? "bad" : c.succeeded > 0 ? "ok" : "none"} title={s.automation.week.day(c.day, c.succeeded, c.failed)} />
+      ))}
+    </span>
+  );
+}
+
+function PolicyRow({ policy: p, runs }: { policy: PolicySummary; runs: readonly RunSummary[] }) {
+  const failed = !!p.lastRun && isFailedRun(p.lastRun.status);
+  const tone = failed ? "bad" : !p.deployed ? "idle" : p.paused ? "warn" : "ok";
+  const last = p.lastRun ? s.automation.lastRun(whenLabel(p.lastRun.createdAt), s.runStatus[p.lastRun.status]) : s.automation.neverRun;
+  const parts = !p.deployed
+    ? [s.automation.notEnabled(p.latestVersion)]
+    : [triggersText(p.triggers), ...(p.paused ? [s.policies.paused] : []), last, ...(runs.length > 0 ? [s.automation.weekRuns(runs.length)] : [])];
+  return (
+    <li className={`policy-row${failed ? " crit" : ""}`}>
+      <span className={`dot d-${tone}`} aria-hidden="true" />
+      <div className="main">
+        <Link className="name" to={`/automation/policies/${encodeURIComponent(p.name)}`}>
+          {p.name}
+        </Link>
+        <div className="meta sub">{parts.join(" · ")}</div>
       </div>
-      <Async q={q}>
-        {(all) => {
-          const items = sortRows(
-            all.filter((p) => nameMatches(p.name, search)),
-            sort,
-            policySort,
-          );
-          return all.length === 0 ? (
+      {p.deployed && <WeekStrip cells={weekCells(runs)} />}
+      {failed && p.lastRun && (
+        <Link className="btn small" to={`/automation/runs/${encodeURIComponent(p.lastRun.id)}`}>
+          {s.automation.viewFailure}
+        </Link>
+      )}
+    </li>
+  );
+}
+
+/**
+ * One row per policy: what starts it, how its last run went and a strip of
+ * the last seven days. The strip and the weekly count come from the newest
+ * runs, grouped by policy here.
+ */
+export function PolicyList({ query, recent }: { query: UseQueryResult<PolicySummary[]>; recent: { runs: readonly RunSummary[]; error: unknown; refetch: () => void } }) {
+  return (
+    <>
+      <ErrorBox error={recent.error} onRetry={recent.refetch} />
+      <Async q={query}>
+        {(all) =>
+          all.length === 0 ? (
             <Empty>{s.policies.empty}</Empty>
-          ) : items.length === 0 ? (
-            <Empty>{s.policies.noMatch}</Empty>
           ) : (
-            <div className="table-wrap">
-              <table className="table">
-                <thead>
-                  <tr>
-                    {th("name", s.policies.columns.name)}
-                    {th("version", s.policies.columns.version, true)}
-                    {th("state", s.policies.columns.state)}
-                    <th>{s.policies.columns.triggers}</th>
-                    {th("lastRun", s.policies.columns.lastRun)}
-                    <th>{s.policies.columns.managed}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((p) => (
-                    <tr key={p.name}>
-                      <td>
-                        <Link to={`/automation/policies/${encodeURIComponent(p.name)}`}>{p.name}</Link>
-                      </td>
-                      <td className="num">
-                        {p.deployedVersion ?? "-"}
-                        {p.deployedVersion !== p.latestVersion && <span className="meta"> / {p.latestVersion}</span>}
-                      </td>
-                      <td>
-                        <Pill view={policyStateView(p)} />
-                      </td>
-                      <td>
-                        <div className="row tight">
-                          {p.triggers.map((t) => (
-                            <Tag key={t.id} title={t.id}>
-                              {t.type}
-                            </Tag>
-                          ))}
-                        </div>
-                      </td>
-                      <td>
-                        {p.lastRun ? (
-                          <span className="row snug">
-                            <Pill view={runStatusView(p.lastRun.status)} />
-                            <Link to={`/automation/runs/${encodeURIComponent(p.lastRun.id)}`}>{formatTime(p.lastRun.createdAt)}</Link>
-                          </span>
-                        ) : (
-                          <span className="meta">{s.policies.noRun}</span>
-                        )}
-                      </td>
-                      <td>
-                        <div className="row tight">
-                          <ManagedBadges managedBy={p.managedBy} />
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          );
-        }}
+            <ul className="policy-list">
+              {[...all].sort(byAttention).map((p) => (
+                <PolicyRow key={p.name} policy={p} runs={recent.runs.filter((r) => r.policy === p.name)} />
+              ))}
+            </ul>
+          )
+        }
       </Async>
-      {fromTemplate && <TemplateDialog onClose={() => setFromTemplate(false)} />}
-      {creating && <CreateDialog existing={new Set((q.data ?? []).map((p) => p.name))} onClose={() => setCreating(false)} />}
-    </div>
+    </>
   );
 }

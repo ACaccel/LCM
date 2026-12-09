@@ -741,3 +741,299 @@ input.head-search {
     display: flex;
   }
 }
+
+/* Automation, run detail and history (console redesign, stage 5) */
+
+.d-idle {
+  background: var(--muted-foreground);
+  opacity: 0.6;
+}
+
+.policy-list,
+.run-list,
+.audit-list,
+.step-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.policy-list > li,
+.run-list > li,
+.audit-list > li,
+.step-list > li {
+  border-top: 1px solid var(--border);
+}
+
+.policy-list > li:first-child,
+.run-list > li:first-child,
+.audit-list > li:first-child,
+.step-list > li:first-child {
+  border-top: 0;
+}
+
+.policy-row,
+.run-row > .main,
+.audit-row {
+  min-width: 0;
+}
+
+.policy-row,
+.audit-row,
+.run-row summary,
+.run-row.single {
+  display: grid;
+  gap: 4px 10px;
+  align-items: start;
+  padding: 10px 12px;
+}
+
+.policy-row {
+  grid-template-columns: 12px minmax(0, 1fr) auto auto;
+  align-items: center;
+}
+
+.policy-row.crit {
+  border-left: 3px solid var(--destructive);
+  padding-left: 9px;
+}
+
+.audit-row,
+.run-row.single {
+  grid-template-columns: 12px minmax(0, 1fr);
+}
+
+.run-row summary {
+  grid-template-columns: 12px minmax(0, 1fr) auto;
+  cursor: pointer;
+  list-style: none;
+}
+
+.run-row summary::-webkit-details-marker {
+  display: none;
+}
+
+.run-row summary .count {
+  display: inline-block;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.run-row summary .count::after {
+  content: " ▸";
+}
+
+.run-row details[open] summary .count::after {
+  content: " ▾";
+}
+
+.policy-row .name,
+.run-row .name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.policy-row .sub,
+.run-row .sub,
+.audit-row .sub {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.run-row .run-error {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--destructive);
+  font-size: 12px;
+}
+
+.run-sub {
+  list-style: none;
+  margin: 0;
+  padding: 0 12px 10px 34px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+}
+
+.audit-row .main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.audit-details > summary {
+  cursor: pointer;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+/* Squares of the last seven days: success, failure, no run. */
+.week {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.week i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--muted);
+}
+
+.week i.ok {
+  background: var(--success);
+}
+
+.week i.bad {
+  background: var(--destructive);
+}
+
+/* Run steps */
+
+.step-row summary {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.step-row summary::-webkit-details-marker {
+  display: none;
+}
+
+.step-row.neutral .step-name {
+  color: var(--muted-foreground);
+}
+
+.step-name {
+  overflow-wrap: anywhere;
+}
+
+.step-ic {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.step-ic.ok {
+  background: var(--success);
+  color: var(--background);
+}
+
+.step-ic.bad {
+  background: var(--destructive);
+  color: var(--background);
+}
+
+.step-ic.warn {
+  background: var(--warning);
+  color: var(--background);
+}
+
+.step-ic.info {
+  background: var(--info);
+  color: var(--background);
+}
+
+.step-body {
+  padding: 0 12px 12px 38px;
+}
+
+.step-skipped {
+  margin-top: 8px;
+  color: var(--muted-foreground);
+}
+
+.step-skipped > summary {
+  cursor: pointer;
+}
+
+.step-skipped ul {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* History range switch and custom range inputs */
+
+.range-switch .chip-filter {
+  margin-bottom: 0;
+}
+
+.range-custom {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-top: 8px;
+}
+
+.page-head .chip-row {
+  align-self: center;
+}
+
+.ev small a {
+  font-size: 12px;
+}
+
+.chip-trailing select {
+  max-width: 100%;
+}
+
+/* The filter popover spans the filter row on narrow screens, so it never reaches past the page edge. */
+@media (max-width: 650px) {
+  .chip-filter {
+    position: relative;
+  }
+
+  .chip-more {
+    position: static;
+  }
+
+  .chip-popover {
+    left: 0;
+    right: 0;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .policy-row {
+    grid-template-columns: 12px minmax(0, 1fr);
+  }
+
+  .policy-row .week,
+  .policy-row .btn {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .range-switch .range-custom .field {
+    width: 100%;
+  }
+}
