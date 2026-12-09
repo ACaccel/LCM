@@ -6,7 +6,7 @@ Basic monitoring uses Linux `/proc`, `/sys` and filesystem calls, with bounded `
 
 ## Registration and configuration
 
-Create it from the console's *資源* page or apply a document:
+Create it from the console's *Resources* page or apply a document:
 
 ```yaml
 apiVersion: lcm/v2
@@ -75,7 +75,7 @@ Identity reads `changed` when the machine-id hash of a sample differs from the o
 lcm resource rebind-identity workstation --reason 'Host moved' --confirm workstation
 ```
 
-`POST /api/v1/resources/{resource}/identity/rebind` (`If-Match`, `{reason, confirm}`) and the console action on the machine's *維護* tab do the same. The request is a direct administrator request (policies are refused) and is refused unless the machine is managed, its identity reads `changed` in a fresh observation and `confirm` is the exact machine name. It then takes a new sample and, in the transaction that stores it, makes that sample's device hash the expected one. An incomplete sample (probe failure, missing identity or boot ID) or one that matches the old identity again is refused and not stored.
+`POST /api/v1/resources/{resource}/identity/rebind` (`If-Match`, `{reason, confirm}`) and the console action on the machine's *Maintenance* tab do the same. The request is a direct administrator request (policies are refused) and is refused unless the machine is managed, its identity reads `changed` in a fresh observation and `confirm` is the exact machine name. It then takes a new sample and, in the transaction that stores it, makes that sample's device hash the expected one. An incomplete sample (probe failure, missing identity or boot ID) or one that matches the old identity again is refused and not stored.
 
 What it keeps and records:
 
