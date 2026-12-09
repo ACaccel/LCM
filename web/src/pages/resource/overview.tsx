@@ -11,7 +11,7 @@ import { RANGE_MS } from "../../components/chart";
 import { STRIP_CELLS, UptimeStrip } from "../../components/charts";
 import { Disclosure } from "../../components/disclosure";
 import { Tag } from "../../components/ui";
-import { formatDateTime, formatUptime, shortVersion } from "../../lib/format";
+import { formatDateTime, formatUptime } from "../../lib/format";
 import { bucketUptime, mergeSeries } from "../../lib/series";
 import { s } from "../../strings";
 import { ActionDialog } from "./action-dialog";
@@ -177,6 +177,7 @@ function TechnicalDetails({ detail }: { detail: ResourceDetail }) {
         <dt>{s.resource.id}</dt>
         <dd>
           <code>{detail.id}</code>
+          <div className="meta">{s.resource.hints.id}</div>
         </dd>
         {detail.connection && (
           <>
@@ -186,39 +187,52 @@ function TechnicalDetails({ detail }: { detail: ResourceDetail }) {
             </dd>
           </>
         )}
-        <dt>{s.resource.labels}</dt>
-        <dd>
-          <div className="row tight">
-            {Object.entries(detail.labels).map(([k, v]) => (
-              <Tag key={k}>{`${k}=${v}`}</Tag>
-            ))}
-            {Object.keys(detail.labels).length === 0 && s.common.none}
-          </div>
-        </dd>
+        {Object.keys(detail.labels).length > 0 && (
+          <>
+            <dt>{s.resource.labels}</dt>
+            <dd>
+              <div className="row tight">
+                {Object.entries(detail.labels).map(([k, v]) => (
+                  <Tag key={k}>{`${k}=${v}`}</Tag>
+                ))}
+              </div>
+              <div className="meta">{s.resource.hints.labels}</div>
+            </dd>
+          </>
+        )}
         <dt>{s.resource.configVersion}</dt>
         <dd>
           {s.config.version(detail.version)} · {formatDateTime(detail.updatedAt)} · {detail.updatedBy.name}
+          <div className="meta">{s.resource.hints.configVersion}</div>
         </dd>
         <dt>{s.resource.created}</dt>
-        <dd>{formatDateTime(detail.createdAt)}</dd>
+        <dd>
+          {formatDateTime(detail.createdAt)}
+          <div className="meta">{s.resource.hints.created}</div>
+        </dd>
         <dt>{s.resource.managedBy}</dt>
         <dd>
           <div className="row tight">
             <ManagedBadges managedBy={detail.managedBy} />
           </div>
+          <div className="meta">{s.resource.hints.managedBy}</div>
         </dd>
-        {detail.service && (
-          <>
-            <dt>{s.resource.deployedVersion}</dt>
-            <dd>
-              <code>{shortVersion(detail.service.deployedVersion)}</code>
-            </dd>
-          </>
-        )}
         {detail.stateSince && (
           <>
             <dt>{s.resource.stateSince}</dt>
-            <dd>{formatDateTime(detail.stateSince)}</dd>
+            <dd>
+              {formatDateTime(detail.stateSince)}
+              <div className="meta">{s.resource.hints.stateSince}</div>
+            </dd>
+          </>
+        )}
+        {detail.service?.route?.siteSha256 && (
+          <>
+            <dt>{s.resource.siteSha256}</dt>
+            <dd>
+              <code>{detail.service.route.siteSha256}</code>
+              <div className="meta">{s.resource.hints.siteSha256}</div>
+            </dd>
           </>
         )}
       </dl>

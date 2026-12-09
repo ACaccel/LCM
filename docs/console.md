@@ -146,7 +146,7 @@ What shows depends on the type.
 | Open operation | Machine, router, service | A card for an operation that is still open, with its state. |
 | *Health* | Service | A 24-hour availability strip and one line such as "N checks all passing"; it opens the checks with their latency, and starts open if a check fails. |
 | *Instances* | Service with `config.instances` | One row per instance; the row menu starts, stops or restarts that instance. A stopped instance shows *Disabled (stopped by an operator)*. |
-| *Route* | Service with a route | The result of the last apply, the site's SHA-256, changes and dropped settings; when it was not applied, send it again with *Reapply route*. |
+| *Route* | Service with a route | The result of the last apply, the changes it made on the host and dropped settings; when it was not applied, send it again with *Reapply route*. Below, the proxy, static file, redirect and header settings in plain words, each group with one line on what it does; the full CSP text stays closed. |
 | *Resource usage* | Machine | CPU, memory and disk bars with threshold marks. |
 | *CPU and memory usage trend* | Machine, router | A chart with a 24 hours, 7 days or 30 days switch. |
 | *Key status* | Router | Model, firmware, CPU, memory, uptime, temperature, clients and WAN; charts for CPU and memory, WAN rate, clients and temperature. |
@@ -154,7 +154,7 @@ What shows depends on the type.
 
 There is no per-sample list; the chart tooltip shows the values. Each range choice is one history request for that range, not a filter over loaded samples, and gaps are not filled in (see [events, gaps and history](machines.md#events-gaps-and-history)).
 
-Below these panels the tab shows firing alerts for the resource, a *Related* line (*Auto-deploy*, *Backup*, *Policy*, *Watched by*, *Depends on*) and a closed *Technical details* section with the ID, connection, labels, config version, creation time, who manages it, the deployed version and when the state last changed.
+Below these panels the tab shows firing alerts for the resource, a *Related* line (*Auto-deploy*, *Backup*, *Policy*, *Watched by*, *Depends on*) and a closed *Technical details* section with the ID, connection, labels (only when there are any), config version, creation time, who manages it, when the state last changed and, for a service with a route, the hash of the route file. Each field has one line on what it means. The deployed version is in the status sentence of the head.
 
 On a machine, a banner reads "The helper files on the host differ from this LCM version" when the installed helper files are `outdated` or `missing`. It names the update command, `make build && sudo bin/lcm host apply`, and warns not to run `sudo lcm host apply`. Components that are not installed, and root-only files the `lcm` account cannot read, stay silent; see [component status](operations.md#component-status). The data comes from `GET /api/v1/host/components`, cached for 30 seconds.
 

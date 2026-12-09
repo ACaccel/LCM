@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { ResourceDetail, ServiceRoute, ServiceRouteStatus } from "../../api/types";
-import { RoutePanel, routeLines } from "./route";
+import { RoutePanel, routeDuration, routeLines, routeSize } from "./route";
 import { resourceFixture } from "./test-fixtures";
 
 const route: ServiceRoute = {
@@ -40,10 +40,20 @@ describe("routeLines", () => {
   it("lists the locations relative to the prefix", () => {
     const groups = routeLines(route);
     expect(groups.map((g) => g.group)).toEqual(["反向代理", "靜態檔案", "轉址", "回應標頭"]);
-    expect(groups[0]?.lines[0]).toBe("前綴 + api/ → /api/ · 上限 3m · cookie path · 類別 api");
-    expect(groups[0]?.lines[1]).toContain("WebSocket");
+    expect(groups[0]?.lines[0]).toBe("前綴 + api/ → 服務的 /api/ · 請求內容上限 3 MB · 服務設定的 cookie 路徑改成網址前綴 · 資安流量分類 api");
+    expect(groups[0]?.lines[1]).toBe("前綴 + socket.io/ → 服務的 /socket.io/ · 支援 WebSocket · 等待服務回應最多 75 秒");
     expect(groups[2]?.lines).toEqual(["前綴 + en/ → 前綴 + /（301）"]);
-    expect(groups[3]?.lines[0]).toBe("CSP（僅回報）: default-src 'self'");
+    // The CSP is named in words; its full text stays closed.
+    expect(groups[3]?.lines[0]).toContain("僅回報模式");
+    expect(groups[3]?.detail).toBe("default-src 'self'");
+  });
+
+  it("puts sizes and timeouts in words", () => {
+    expect(routeSize("512k")).toBe("512 KB");
+    expect(routeSize("10")).toBe("10 位元組");
+    expect(routeDuration("5m")).toBe("5 分鐘");
+    expect(routeDuration("30")).toBe("30 秒");
+    expect(routeDuration("1h")).toBe("1 小時");
   });
 });
 
@@ -52,8 +62,19 @@ describe("RoutePanel", () => {
     render(<RoutePanel detail={detailWith(status())} />);
     expect(screen.getByRole("heading", { name: "路由" })).toBeTruthy();
     expect(screen.getByText("已套用")).toBeTruthy();
-    expect(screen.getByText(/前綴 \+ socket.io\/ → \/socket.io\//)).toBeTruthy();
+    expect(screen.getByText(/前綴 \+ socket.io\/ → 服務的 \/socket.io\//)).toBeTruthy();
+    expect(screen.getByText("由 nginx 直接回傳建置好的前端檔案，不經過服務的程式。")).toBeTruthy();
+    expect(screen.getByText("完整內容").closest("details")?.textContent).toContain("default-src 'self'");
+    // The site hash is a technical detail of the overview, not of this panel.
+    expect(screen.queryByText("c".repeat(64))).toBeNull();
     expect(screen.queryByText(/重新套用路由/)).toBeNull();
+  });
+
+  it("lists each change once", () => {
+    const change = "update /etc/nginx/sites-available/lcm-ingress.conf";
+    render(<RoutePanel detail={detailWith(status({ message: change, changes: [change] }))} />);
+    expect(screen.getAllByText(change)).toHaveLength(1);
+    expect(screen.getByText("主機上的變更")).toBeTruthy();
   });
 
   it("shows a refusal with the host's message and how to retry", () => {
