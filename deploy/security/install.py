@@ -115,7 +115,10 @@ WATCHES = {
 }
 # Binaries whose integrity matters beyond the watched directories.
 CRITICAL = ('/usr/bin/sudo', '/usr/sbin/sshd', '/usr/sbin/nginx', str(LIB))
-AUDIT_OPTIONS = {'max_log_file': '32', 'num_logs': '8', 'max_log_file_action': 'ROTATE',
+# 32 files of 64 MiB: the deploy watches record every file a release writes,
+# so one deployment of a large service fills about 130 MiB in a minute, and
+# smaller limits rotated a day's records away with each deployment.
+AUDIT_OPTIONS = {'max_log_file': '64', 'num_logs': '32', 'max_log_file_action': 'ROTATE',
                  'space_left': '512', 'space_left_action': 'SYSLOG', 'admin_space_left': '128',
                  'admin_space_left_action': 'SYSLOG', 'disk_full_action': 'SYSLOG',
                  'disk_error_action': 'SYSLOG', 'log_group': USER}

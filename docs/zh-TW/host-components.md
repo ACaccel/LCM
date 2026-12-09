@@ -589,7 +589,7 @@ Revert 不會等待 `legacyLock`，因此鎖被持有時仍可以退回。下一
 `apply` 還會：
 
 - 在缺少時以 `apt-get` 安裝 `auditd` 與 `aide`，並建立系統帳號 `workstation-security`（沒有登入 shell）；
-- 在 `/etc/audit/auditd.conf` 設定 `max_log_file`、`num_logs`、輪替與 `SYSLOG` 動作以及 `log_group`，並在 `/etc/default/aide` 設定 `CRON_DAILY_RUN=no`，保留其他每一行；
+- 在 `/etc/audit/auditd.conf` 設定 `max_log_file = 64` 與 `num_logs = 32`（audit log 共 2 GiB，因為 deploy 監看會記錄部署寫入的每個檔案）、輪替與 `SYSLOG` 動作以及 `log_group`，並在 `/etc/default/aide` 設定 `CRON_DAILY_RUN=no`，保留其他每一行；
 - 記錄後停用供應商的 AIDE timer（`vendor-timers.json`）；
 - 記錄後把 `/var/log/audit` 設為 root:workstation-security 0750、它的日誌設為 0640，並保留 auditd 給已輪替日誌的唯讀 0440（`audit-dir.json`）；
 - 只載入受管理的 audit watch：它絕不會清除其他 runtime 規則，產生開機規則時也不使用 `augenrules --load`；

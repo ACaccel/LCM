@@ -256,7 +256,8 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(self.mode(I.AUDIT_LOG_DIR), 0o750)
         self.assertEqual(self.mode('/var/log/audit/audit.log'), 0o640)
         auditd = self.read(I.AUDITD_CONF).decode()
-        self.assertIn('num_logs = 8', auditd)
+        self.assertIn('num_logs = 32', auditd)
+        self.assertIn('max_log_file = 64', auditd)
         self.assertNotIn('num_logs = 5', auditd)
 
     def test_rotated_read_only_audit_logs_need_no_change(self):
