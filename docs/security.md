@@ -89,7 +89,7 @@ Every incident is recorded and listed. Its tier, fixed when it opens, decides wh
 
 - Under `important`, an ongoing incident notifies again only for the recovery of an announced episode or a rise in severity. A sustained condition that recovers within its grace period sends nothing.
 - The `all` preset notifies for every incident at or above the minimum severity. Updates are coalesced to once per cooldown (default 15 minutes); recovery and rising severity bypass the cooldown.
-- Audited changes and the collector's one-shot gaps never report a recovery. Their incidents end after a day without a new report: the state becomes `ended`, and a later report opens a new incident.
+- Audited changes and the collector's one-shot gaps never report a recovery. Their incidents end after a day without a new report: the state becomes `ended`, and a later report opens a new incident. The collector's own status lists a gap as a problem only until it has not recurred for 10 minutes.
 - An unacknowledged `immediate` incident stays on the home page's attention list after it ends, until someone acknowledges it ([Console](console.md#home)).
 - The console groups incidents per condition (`GET /api/v1/security/incident-groups`), so a backlog that cleared 40 times in a week is one row with counts.
 - Incident titles and details are message codes that the console translates. The collector's English summary stays available.

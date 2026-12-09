@@ -368,6 +368,27 @@ class CollectorTests(unittest.TestCase):
         events = [row['event'] for row in self.collector.state['queue'] if row.get('event', {}).get('source') == 'nginx']
         self.assertEqual([e['fingerprint'] for e in events], ['server-error:web:api'])
 
+    def test_a_gap_is_over_once_it_stops_recurring(self):
+        self.collector.health('rotation:audit', True, 'gap')
+        self.collector.health('input:audit', True, 'unreadable')
+        self.collector.now += runtime.GAP_QUIET - 1
+        self.collector.health('rotation:audit', True, 'gap again')
+        self.collector.now += runtime.GAP_QUIET - 1
+        self.collector.settle_gaps()
+        self.assertTrue(self.collector.state['health']['rotation:audit']['problem'])
+        self.collector.now += 1
+        self.collector.settle_gaps()
+        health = self.collector.state['health']
+        self.assertFalse(health['rotation:audit']['problem'])
+        # A lasting condition is cleared only by its own check.
+        self.assertTrue(health['input:audit']['problem'])
+        # The server ends one-shot incidents itself, so settling sends nothing.
+        events = [row['event'] for row in self.collector.state['queue'] if row.get('event', {}).get('fingerprint') == 'rotation:audit']
+        self.assertEqual([e['status'] for e in events], ['firing'])
+        # A later gap fires again.
+        self.collector.health('rotation:audit', True, 'new gap')
+        self.assertTrue(health['rotation:audit']['problem'])
+
     def test_a_bad_nginx_batch_is_checkpointed(self):
         log = self.root / 'nginx.jsonl'
         log.write_bytes(b'')

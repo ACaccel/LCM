@@ -50,6 +50,13 @@ PERMANENT_REJECTIONS = {400, 409, 413, 422}
 # executable does not say who drove them.
 LCM_PROGRAMS = frozenset({"/usr/local/libexec/lcm-deploy-helper"})
 UNSET_AUID = 4294967295
+# Health keys that report a one-time gap rather than a lasting condition: the
+# data is already lost when they fire, and nothing else ever clears them. The
+# server treats their events as one-shot (it ends the incident after a quiet
+# day), so a gap that has not recurred for GAP_QUIET seconds leaves the status
+# without an event of its own.
+GAP_KINDS = ("rotation:", "truncate:", "oversize:", "partial:", "parse:", "capacity:", "traffic:")
+GAP_QUIET = 600
 
 
 def stamp(value: float | None = None) -> str:
@@ -324,10 +331,22 @@ class Collector:
             self.state["health"][key] = {"problem": False, "changed": self.now}
             return
         if current and current["problem"] == problem:
+            if problem:
+                current["last"] = self.now
             return
         self.state["health"][key] = {"problem": problem, "changed": self.now}
+        if problem:
+            self.state["health"][key]["last"] = self.now
         self.enqueue(event(self.config, "collector", key, summary, identity=f"{key}:{self.now}",
                            status="firing" if problem else "resolved"))
+
+    def settle_gaps(self) -> None:
+        """Drop one-time gaps from the status once they stop recurring."""
+        for key, entry in list(self.state["health"].items()):
+            if not key.startswith(GAP_KINDS) or not entry.get("problem"):
+                continue
+            if self.now - entry.get("last", entry.get("changed", 0)) >= GAP_QUIET:
+                self.state["health"][key] = {"problem": False, "changed": self.now}
 
     def lines(self, name: str, path: Path) -> list[bytes]:
         """Drain a retained predecessor before a new inode; checkpoint complete lines only."""
@@ -721,6 +740,7 @@ class Collector:
         self.audit(self.lines("audit", Path(self.config["auditLog"])))
         atomic_json(self.path, self.state)
         self.reports(Path(self.config["reportsDir"]))
+        self.settle_gaps()
         # Checkpoint queue and cursors before network I/O. Stable event IDs make retries safe.
         atomic_json(self.path, self.state)
         self.delivery()

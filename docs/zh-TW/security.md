@@ -89,7 +89,7 @@ LCM_SECURITY_TOKEN_SECRET=konata-key
 
 - 在 `important` 下，進行中的 incident 只有在已通知 episode 恢復，或嚴重度上升時才會再次通知。在寬限期內就恢復的 sustained 條件，不會送出任何通知。
 - `all` 預設組合會為每個達到最低嚴重度的 incident 通知。更新會合併為每個冷卻期一次（預設 15 分鐘）；恢復與嚴重度上升不受冷卻期限制。
-- 稽核變更與 collector 的一次性缺口從不回報恢復。它們的 incident 在一天沒有新回報後結束：狀態變成 `ended`，之後再有回報會開啟新的 incident。
+- 稽核變更與 collector 的一次性缺口從不回報恢復。它們的 incident 在一天沒有新回報後結束：狀態變成 `ended`，之後再有回報會開啟新的 incident。缺口發生後，collector 自己的狀態會把它列為問題，直到連續 10 分鐘沒有再發生為止。
 - 未確認的 `immediate` incident 在結束後，仍留在首頁的需要處理清單，直到有人確認（[主控台](console.md#首頁)）。
 - 主控台依條件把 incident 分組（`GET /api/v1/security/incident-groups`），所以一週內恢復了 40 次的積壓只顯示為一列，附上次數。
 - incident 的標題與細節是由主控台翻譯的訊息代號。collector 的英文摘要仍然可用。
