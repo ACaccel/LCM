@@ -2416,12 +2416,17 @@ paths:
             - critical
         - name: state
           in: query
+          description: "`ended`: one-shot conditions closed after a quiet day; `resolved`: recovered."
           schema:
             type: string
             enum:
             - firing
             - resolved
+            - ended
             - retired
+        - name: tier
+          in: query
+          schema: { $ref: '#/components/schemas/SecurityTier' }
         - name: from
           in: query
           schema:
@@ -2636,6 +2641,39 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /security/incident-groups:
+    get:
+      tags: [Monitoring]
+      operationId: listSecurityIncidentGroups
+      summary: Incidents of each condition in a window, most recently observed first
+      description: At most 200 groups. Counts use the latest observation time of each incident.
+      parameters:
+        - name: tier
+          in: query
+          schema: { $ref: '#/components/schemas/SecurityTier' }
+        - name: from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Groups
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/SecurityIncidentGroup' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /security/incidents/{id}:
     get:
       tags:
@@ -3430,8 +3468,12 @@ components:
       - notificationsEnabled
       - cooldownSeconds
       - minimumSeverity
+      - preset
+      - graceSeconds
       additionalProperties: false
       properties:
+        preset: { $ref: '#/components/schemas/SecurityPreset' }
+        graceSeconds: { type: integer }
         version:
           type: integer
         actor:
@@ -3541,6 +3583,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/SecurityHandlingHistory'
+    SecurityPreset:
+      type: string
+      enum: [important, all]
+      description: "`important` notifies by tier; `all` notifies every incident at or above minimumSeverity and again after the cooldown. Keeps the stored value when omitted from an update."
     SecuritySettings:
       type: object
       additionalProperties: false
@@ -3552,9 +3598,15 @@ components:
       - rootEnabled
       - notificationConfigured
       - maxSilenceSeconds
+      - preset
+      - graceSeconds
       properties:
         version:
           type: integer
+        preset: { $ref: '#/components/schemas/SecurityPreset' }
+        graceSeconds:
+          type: integer
+          description: How long a sustained condition must keep firing before the important preset notifies.
         notificationsEnabled:
           type: boolean
         cooldownSeconds:
@@ -3580,6 +3632,12 @@ components:
       - minimumSeverity
       - reason
       properties:
+        preset: { $ref: '#/components/schemas/SecurityPreset' }
+        graceSeconds:
+          type: integer
+          minimum: 60
+          maximum: 86400
+          description: Keeps the stored value when omitted.
         notificationsEnabled:
           type: boolean
         cooldownSeconds:
@@ -4152,18 +4210,46 @@ components:
         expired: { type: integer, minimum: 0 }
         lastError: { type: string }
         lastPollAt: { type: [string, 'null'], format: date-time }
+    SecurityTier:
+      type: string
+      enum: [immediate, sustained, record]
+      description: |
+        Whether an incident notifies under the `important` preset: `immediate` when it opens,
+        `sustained` when still firing after the grace period, `record` never.
+    SecurityIncidentGroup:
+      type: object
+      additionalProperties: false
+      required: [source, fingerprint, service, tier, count, recent, firing, latest, title]
+      properties:
+        source: { type: string }
+        fingerprint: { type: string }
+        service: { type: string }
+        tier: { $ref: '#/components/schemas/SecurityTier' }
+        count: { type: integer, description: Incidents in the window }
+        recent: { type: integer, description: Of those, observed in the last 24 hours }
+        firing: { type: integer }
+        latest:
+          $ref: '#/components/schemas/SecurityIncident'
+          description: The newest incident of the group.
+        title: { $ref: '#/components/schemas/Message' }
     SecurityIncident:
       type: object
-      required: [seq, id, machineId, service, source, fingerprint, state, severity, summary, openedAt, observedAt, updatedAt, occurrences, revision, delivery, lastError, handling]
+      required: [seq, id, machineId, service, source, fingerprint, state, severity, summary, openedAt, observedAt, updatedAt, occurrences, revision, delivery, lastError, handling, tier, endedAt, title, detail]
       properties:
         handling: { $ref: '#/components/schemas/SecurityHandling' }
+        tier: { $ref: '#/components/schemas/SecurityTier' }
+        endedAt: { type: [string, 'null'], format: date-time }
+        title: { $ref: '#/components/schemas/Message' }
+        detail:
+          $ref: '#/components/schemas/Message'
+          description: Empty code and text when the title says everything.
         seq: { type: integer }
         id: { type: string }
         machineId: { type: string }
         service: { type: string }
         source: { type: string, enum: [nginx, auditd, aide, collector, machine, service] }
         fingerprint: { type: string }
-        state: { type: string, enum: [firing, resolved, retired] }
+        state: { type: string, enum: [firing, resolved, ended, retired] }
         severity: { type: string, enum: [info, warning, critical] }
         summary: { type: string }
         openedAt: { type: string, format: date-time }

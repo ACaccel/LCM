@@ -53,7 +53,7 @@ const item = (over: Partial<AttentionItem>): AttentionItem => ({
   ref: "i1",
   subject: "",
   severity: "warning",
-  title: { code: "attention.security", params: { source: "aide" }, message: "Security incident from aide" },
+  title: { code: "security.aideChanged", params: {}, message: "File integrity changes (AIDE)" },
   detail: { code: "", params: {}, message: "AIDE result=changed" },
   since: "2026-11-01T09:00:00Z",
   count: 3,
@@ -119,7 +119,7 @@ describe("home page", () => {
     const list = await screen.findByRole("list", { name: s.overview.attention.title });
     const rows = within(list).getAllByRole("listitem");
     expect(rows).toHaveLength(2);
-    expect(rows[0]?.textContent).toContain("AIDE 完整性偵測到資安事件");
+    expect(rows[0]?.textContent).toContain("檔案完整性有變更（AIDE）");
     expect(rows[0]?.textContent).toContain(s.overview.attention.times(3));
     expect(within(rows[0] as HTMLElement).getByRole("link", { name: s.overview.attention.view }).getAttribute("href")).toBe(
       "/security/incidents?incident=i1",

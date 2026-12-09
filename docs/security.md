@@ -55,9 +55,38 @@ immutable Machine ids allow comparison with their existing monitoring history.
 A condition is `(machineId, service, source, fingerprint)`. The first live firing
 opens an immutable incident id; repeated events update that episode, and recovery
 updates the same message. A later firing after recovery opens a new episode and
-message. Updates are coalesced and normally limited to once per fifteen minutes;
-recovery and increasing severity bypass that cooldown. Pending updates retain the
-latest revision even when ingestion races a delivery attempt.
+message. Pending updates retain the latest revision even when ingestion races a
+delivery attempt.
+
+### Notification tiers
+
+Every incident is recorded and listed; its tier, fixed when it opens, decides
+whether it notifies under the default `important` preset:
+
+| Tier | Notifies | Conditions |
+|---|---|---|
+| `immediate` | when it opens | audited changes to accounts, ssh, sudoers or cron; deploy, systemd and nginx changes not attributed to LCM (`change:<category>:lcm`); AIDE changes or errors; audit records lost, audit disabled or rules missing; collector queue loss |
+| `sustained` | only if still firing after the grace period (default 15 minutes) | collector backlogs, overdue or missing reports, unreadable inputs; Machine resource pressure and observation gaps; Nginx server errors |
+| `record` | never | LCM's own changes (`change:<category>:lcm`), probes, short collection gaps (truncation, rotation, capacity, parse, oversize, partial, traffic metrics), a clean AIDE check, Service health (monitor alerts already report it) |
+
+Under `important`, an ongoing incident notifies again only for a recovery of an
+announced episode or a rise in severity; a sustained condition that recovers
+within its grace period sends nothing. The `all` preset keeps the earlier
+behavior: every incident at or above the minimum severity notifies, updates are
+coalesced to once per cooldown (default fifteen minutes), and recovery and
+increasing severity bypass the cooldown. Collector conditions this server does
+not know yet are `sustained`.
+
+Audited changes and the collector's one-shot gaps never report a recovery. Their
+incidents end after a day without a new report: the state becomes `ended`, shown
+apart from `resolved` (recovered), and a later report opens a new incident. An
+unacknowledged `immediate` incident stays on the home page's attention list after
+it ends, until someone acknowledges it.
+
+The console groups incidents per condition (`GET /api/v1/security/incident-groups`),
+so a backlog that cleared 40 times in a week is one row with counts. Incident
+titles and details are message codes the console translates; the collector's
+English summary stays available.
 
 When a Service resource is unmanaged, reconciliation retires its existing
 episodes for the configured Machine, cancels pending delivery and releases active
@@ -192,8 +221,11 @@ preserves intake/history and defers the latest pending notification until expiry
 Acknowledgement never asserts recovery. Each incident retains 100 handling entries;
 notification settings retain 100 effective versions atomically with their reasons.
 
-Persisted notification preferences provide enablement, a 60–86400 second cooldown
-and minimum severity. Immutable root enablement and relay configuration take
+Persisted notification preferences provide enablement, the preset (`important`,
+the default, or `all`; see [notification tiers](#notification-tiers)), the grace
+period of sustained conditions (60–86400 seconds), and for the `all` preset a
+60–86400 second cooldown and minimum severity. An update that omits the preset or
+grace period keeps the stored values. Immutable root enablement and relay configuration take
 precedence. Disabling delivery cancels the queue; enabling it does not replay that
 cancelled history. Recovery updates remain eligible for previously delivered
 incidents even below the minimum firing severity.

@@ -10,14 +10,25 @@ import (
 	"github.com/ACaccel/lcm/internal/audit"
 )
 
-const incidentColumns = `seq,id,machine_id,service,source,fingerprint,state,severity,summary,opened_at,observed_at,updated_at,occurrences,revision,delivery,last_error`
+const incidentColumns = `seq,id,machine_id,service,source,fingerprint,state,severity,summary,opened_at,observed_at,updated_at,occurrences,revision,delivery,last_error,tier,ended_at`
 
 type scanner interface{ Scan(...any) error }
 
 func scanIncident(row scanner) (Incident, error) {
 	var i Incident
 	var opened, observed, updated int64
-	err := row.Scan(&i.Seq, &i.ID, &i.MachineID, &i.Service, &i.Source, &i.Fingerprint, &i.State, &i.Severity, &i.Summary, &opened, &observed, &updated, &i.Occurrences, &i.Revision, &i.Delivery, &i.LastError)
+	var ended sql.NullInt64
+	var tier string
+	err := row.Scan(&i.Seq, &i.ID, &i.MachineID, &i.Service, &i.Source, &i.Fingerprint, &i.State, &i.Severity, &i.Summary, &opened, &observed, &updated, &i.Occurrences, &i.Revision, &i.Delivery, &i.LastError, &tier, &ended)
+	i.Tier = Tier(tier)
+	if i.Tier == "" {
+		i.Tier = Classify(i.Source, i.Fingerprint, i.Severity)
+	}
+	if ended.Valid {
+		at := time.UnixMilli(ended.Int64).UTC()
+		i.EndedAt = &at
+		i.State = "ended"
+	}
 	i.OpenedAt = time.UnixMilli(opened).UTC()
 	i.ObservedAt = time.UnixMilli(observed).UTC()
 	i.UpdatedAt = time.UnixMilli(updated).UTC()

@@ -1,0 +1,294 @@
+package security
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+)
+
+func TestClassify(t *testing.T) {
+	for _, c := range []struct {
+		source, fingerprint, severity string
+		want                          Tier
+	}{
+		{"auditd", "change:accounts", "warning", TierImmediate},
+		{"auditd", "change:accounts:lcm", "warning", TierImmediate},
+		{"auditd", "change:ssh", "warning", TierImmediate},
+		{"auditd", "change:deploy", "warning", TierImmediate},
+		{"auditd", "change:deploy:lcm", "warning", TierRecord},
+		{"auditd", "change:systemd:lcm", "warning", TierRecord},
+		{"auditd", "change:nginx:lcm", "warning", TierRecord},
+		{"auditd", "change:probe", "info", TierRecord},
+		{"auditd", "something-new", "warning", TierImmediate},
+		{"aide", "integrity", "warning", TierImmediate},
+		{"aide", "integrity", "critical", TierImmediate},
+		{"aide", "integrity", "info", TierRecord},
+		{"collector", "audit:loss", "warning", TierImmediate},
+		{"collector", "audit:disabled", "warning", TierImmediate},
+		{"collector", "queue:loss", "warning", TierImmediate},
+		{"collector", "backlog:audit", "warning", TierSustained},
+		{"collector", "stale:audit-status", "warning", TierSustained},
+		{"collector", "audit:backlog", "warning", TierSustained},
+		{"collector", "truncate:audit", "warning", TierRecord},
+		{"collector", "rotation:audit", "warning", TierRecord},
+		{"collector", "traffic:late", "warning", TierRecord},
+		{"collector", "notification-test:x", "info", TierSustained},
+		{"nginx", "server-error:card-together:api", "info", TierSustained},
+		{"nginx", "limit-observation:auth", "info", TierRecord},
+		{"machine", "resource-pressure", "warning", TierSustained},
+		{"service", "health", "warning", TierRecord},
+	} {
+		if got := Classify(c.source, c.fingerprint, c.severity); got != c.want {
+			t.Errorf("Classify(%s, %s, %s) = %s, want %s", c.source, c.fingerprint, c.severity, got, c.want)
+		}
+	}
+}
+
+func TestTitleAndDetail(t *testing.T) {
+	title := Title("auditd", "change:sudoers", "", "warning", "")
+	if title.Code != "security.change" || title.Params["category"] != "sudoers" {
+		t.Errorf("change title = %+v", title)
+	}
+	if got := Title("auditd", "change:deploy:lcm", "", "warning", ""); got.Code != "security.changeByLcm" {
+		t.Errorf("lcm change title = %+v", got)
+	}
+	d := Detail("auditd", "change:accounts", "Sensitive change: category=accounts, origin=other, loginUid=1000, effectiveUid=0, result=yes, records=20 in one minute; details remain in protected local audit log.")
+	if d.Code != "security.changeDetail" || d.Params["loginUid"] != "1000" || d.Params["effectiveUid"] != "0" || d.Params["records"] != "20" {
+		t.Errorf("change detail = %+v", d)
+	}
+	if got := Title("collector", "backlog:audit", "", "warning", ""); got.Code != "security.collector.backlog" || got.Params["input"] != "audit" {
+		t.Errorf("collector title = %+v", got)
+	}
+	if got := Title("nginx", "server-error:card-together:api", "", "info", ""); got.Code != "security.nginxErrors" || got.Params["service"] != "card-together" || got.Params["route"] != "api" {
+		t.Errorf("nginx title = %+v", got)
+	}
+	if got := Title("aide", "integrity", "", "warning", "AIDE result=changed; additionsDetected=True, removalsDetected=False, changesDetected=True; review"); got.Code != "security.aideChanged" {
+		t.Errorf("aide title = %+v", got)
+	}
+	ad := Detail("aide", "integrity", "AIDE result=changed; additionsDetected=True, removalsDetected=False, changesDetected=True; review")
+	if ad.Params["added"] != "true" || ad.Params["removed"] != "false" || ad.Params["changed"] != "true" {
+		t.Errorf("aide detail = %+v", ad)
+	}
+	if got := Detail("collector", "backlog:audit", "Security input backlog cleared: audit."); got.Code != "" || got.Message != "" {
+		t.Errorf("collector detail should be empty: %+v", got)
+	}
+}
+
+func countingSetup(t *testing.T) (*fixture, map[string]int) {
+	t.Helper()
+	sent := map[string]int{}
+	f := setup(t, func(c *Config) {
+		c.Send = func(_ context.Context, i Incident) error { sent[i.ID]++; return nil }
+	})
+	return f, sent
+}
+
+func TestSustainedConditionNotifiesOnlyAfterGrace(t *testing.T) {
+	f, sent := countingSetup(t)
+	e := Event{EventID: "b1", MachineID: "machine-a", Source: "collector", Fingerprint: "backlog:audit", Status: "firing", Severity: "warning", Summary: "Security input backlog: audit.", ObservedAt: f.clk.Now()}
+	short := f.ingest(t, e).IncidentID
+	f.clk.Advance(3 * time.Minute)
+	if err := f.m.Deliver(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.EventID, e.Status, e.ObservedAt = "b2", "resolved", f.clk.Now()
+	f.ingest(t, e)
+	if err := f.m.Deliver(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if sent[short] != 0 {
+		t.Fatalf("a backlog that cleared within the grace period notified %d times", sent[short])
+	}
+
+	f.clk.Advance(time.Minute)
+	e.EventID, e.Status, e.ObservedAt = "b3", "firing", f.clk.Now()
+	long := f.ingest(t, e).IncidentID
+	f.clk.Advance(14 * time.Minute)
+	if err := f.m.Deliver(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if sent[long] != 0 {
+		t.Fatal("notified before the grace period ended")
+	}
+	f.clk.Advance(time.Minute)
+	if err := f.m.Deliver(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if sent[long] != 1 {
+		t.Fatalf("lasting backlog notified %d times, want 1", sent[long])
+	}
+	f.clk.Advance(time.Minute)
+	e.EventID, e.Status, e.ObservedAt = "b4", "resolved", f.clk.Now()
+	f.ingest(t, e)
+	if err := f.m.Deliver(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if sent[long] != 2 {
+		t.Fatalf("recovery of an announced backlog was not sent: %d", sent[long])
+	}
+}
+
+func TestRecordTierNeverNotifiesUnlessAllPreset(t *testing.T) {
+	f, sent := countingSetup(t)
+	e := Event{EventID: "d1", MachineID: "machine-a", Source: "auditd", Fingerprint: "change:deploy:lcm", Status: "firing", Severity: "warning", Summary: "Sensitive change: category=deploy, origin=lcm", ObservedAt: f.clk.Now()}
+	id := f.ingest(t, e).IncidentID
+	if err := f.m.Deliver(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if sent[id] != 0 || f.incidents(t)[0].Delivery != "filtered" || f.incidents(t)[0].Tier != TierRecord {
+		t.Fatalf("LCM's own change notified: %d %+v", sent[id], f.incidents(t)[0])
+	}
+	if _, err := f.m.UpdateSettings(f.ctx, 0, SettingsUpdate{NotificationsEnabled: true, CooldownSeconds: 900, MinimumSeverity: "info", Preset: PresetAll, Reason: "Everything"}); err != nil {
+		t.Fatal(err)
+	}
+	f.clk.Advance(time.Minute)
+	e.EventID, e.ObservedAt = "d2", f.clk.Now()
+	f.ingest(t, e)
+	if err := f.m.Deliver(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if sent[id] != 1 {
+		t.Fatalf("the all preset did not notify: %d", sent[id])
+	}
+}
+
+func TestOneShotIncidentsEndAfterAQuietDay(t *testing.T) {
+	f, _ := countingSetup(t)
+	e := f.event("c1")
+	first := f.ingest(t, e).IncidentID
+	nginx := f.ingest(t, Event{EventID: "n1", MachineID: "machine-a", Source: "nginx", Fingerprint: "server-error:api", Status: "firing", Severity: "info", Summary: "Nginx server-error: category=api, records=3 in one minute", ObservedAt: f.clk.Now()}).IncidentID
+	f.clk.Advance(23 * time.Hour)
+	if err := f.m.EndQuiet(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if i, _ := f.m.IncidentByID(f.ctx, first); i.State != "firing" {
+		t.Fatalf("ended before a quiet day: %s", i.State)
+	}
+	f.clk.Advance(2 * time.Hour)
+	if err := f.m.EndQuiet(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	i, err := f.m.IncidentByID(f.ctx, first)
+	if err != nil || i.State != "ended" || i.EndedAt == nil {
+		t.Fatalf("not ended after a quiet day: %+v %v", i, err)
+	}
+	if n, _ := f.m.IncidentByID(f.ctx, nginx); n.State != "firing" {
+		t.Fatalf("a condition with recoveries was ended: %s", n.State)
+	}
+	ended, err := f.m.ListFiltered(f.ctx, IncidentFilter{State: "ended"}, 0, 10)
+	if err != nil || len(ended) != 1 || ended[0].ID != first {
+		t.Fatalf("ended filter = %+v %v", ended, err)
+	}
+	if resolved, _ := f.m.ListFiltered(f.ctx, IncidentFilter{State: "resolved"}, 0, 10); len(resolved) != 0 {
+		t.Fatalf("ended incidents listed as resolved: %+v", resolved)
+	}
+	e.EventID, e.ObservedAt = "c2", f.clk.Now()
+	if again := f.ingest(t, e).IncidentID; again == first {
+		t.Fatal("a new report reopened the ended incident")
+	}
+}
+
+func TestGroupsCountIncidentsPerCondition(t *testing.T) {
+	f, _ := countingSetup(t)
+	start := f.clk.Now()
+	for n := range 3 {
+		for _, status := range []string{"firing", "resolved"} {
+			f.ingest(t, Event{EventID: fmt.Sprintf("g%d%s", n, status), MachineID: "machine-a", Source: "collector", Fingerprint: "backlog:audit", Status: status, Severity: "warning", Summary: "backlog", ObservedAt: f.clk.Now()})
+			f.clk.Advance(time.Minute)
+		}
+		f.clk.Advance(12 * time.Hour)
+	}
+	f.ingest(t, f.event("acct"))
+	groups, err := f.m.Groups(f.ctx, start, f.clk.Now().Add(time.Minute), "")
+	if err != nil || len(groups) != 2 {
+		t.Fatalf("groups = %+v %v", groups, err)
+	}
+	if g := groups[0]; g.Fingerprint != "change:accounts" || g.Count != 1 || g.Firing != 1 || g.Tier != TierImmediate {
+		t.Errorf("newest group = %+v", g)
+	}
+	if g := groups[1]; g.Fingerprint != "backlog:audit" || g.Count != 3 || g.Recent != 1 || g.Firing != 0 || g.Latest.State != "resolved" {
+		t.Errorf("backlog group = %+v", g)
+	}
+	if only, _ := f.m.Groups(f.ctx, start, time.Time{}, string(TierSustained)); len(only) != 1 || only[0].Fingerprint != "backlog:audit" {
+		t.Errorf("tier filter = %+v", only)
+	}
+	if _, err = f.m.Groups(f.ctx, time.Time{}, time.Time{}, "loud"); err == nil {
+		t.Error("unknown tier accepted")
+	}
+}
+
+// TestReplayOfAMonth replays the mix of incidents recorded on the first
+// installation from 11/01 to 12/09, when 280 notifications went out, and
+// expects the important preset to notify about ten of them.
+func TestReplayOfAMonth(t *testing.T) {
+	f, sent := countingSetup(t)
+	seq := 0
+	episode := func(source, fingerprint, severity string, lasts time.Duration) {
+		seq++
+		e := Event{EventID: fmt.Sprintf("r%d", seq), MachineID: "machine-a", Source: source, Fingerprint: fingerprint, Status: "firing", Severity: severity, Summary: "replayed", ObservedAt: f.clk.Now()}
+		// Machine and service conditions come from LCM's own observations.
+		native := source == "machine" || source == "service"
+		ingest := func(e Event) {
+			if _, err := f.m.ingest(f.ctx, e, native); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ingest(e)
+		for step := time.Duration(0); step < lasts; step += time.Minute {
+			f.clk.Advance(time.Minute)
+			if err := f.m.Deliver(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if lasts > 0 {
+			e.EventID, e.Status, e.Severity, e.ObservedAt = e.EventID+"r", "resolved", "info", f.clk.Now()
+			ingest(e)
+		}
+		f.clk.Advance(time.Minute)
+		if err := f.m.Deliver(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+		f.clk.Advance(30 * time.Minute)
+	}
+	for range 160 {
+		episode("collector", "backlog:audit", "warning", 3*time.Minute)
+	}
+	for range 4 {
+		episode("collector", "backlog:audit", "warning", 20*time.Minute)
+	}
+	for range 58 {
+		episode("machine", "resource-pressure", "warning", 5*time.Minute)
+	}
+	for range 2 {
+		episode("machine", "resource-pressure", "warning", 25*time.Minute)
+	}
+	for range 22 {
+		episode("nginx", "server-error:card-together:api", "info", 2*time.Minute)
+	}
+	for range 16 {
+		episode("service", "health", "warning", 10*time.Minute)
+	}
+	for range 3 {
+		episode("collector", "truncate:audit", "warning", 0)
+	}
+	episode("collector", "parse:nginx", "warning", 0)
+	episode("auditd", "change:probe", "info", 0)
+	// LCM's deploys, mostly through its helper.
+	for range 40 {
+		episode("auditd", "change:deploy:lcm", "warning", 0)
+		episode("auditd", "change:systemd:lcm", "warning", 0)
+	}
+	for _, category := range []string{"accounts", "sudoers", "cron", "ssh"} {
+		episode("auditd", "change:"+category, "warning", 0)
+	}
+	for range 3 {
+		episode("aide", "integrity", "warning", 0)
+	}
+
+	incidents := len(sent)
+	t.Logf("replayed month notified about %d incidents", incidents)
+	if incidents < 6 || incidents > 12 {
+		t.Fatalf("the replayed month notified about %d incidents, want about ten", incidents)
+	}
+}

@@ -1,0 +1,222 @@
+package security
+
+import (
+	"regexp"
+	"strings"
+
+	"github.com/ACaccel/lcm/internal/message"
+)
+
+// Tier says whether an incident notifies. Every incident is recorded; the
+// tier only decides delivery under the "important" preset.
+type Tier string
+
+const (
+	// TierImmediate notifies as soon as the incident opens: changes to
+	// accounts, ssh, sudoers or cron, deploy/systemd/nginx changes LCM did
+	// not make, unexplained file integrity changes and loss of audit evidence.
+	TierImmediate Tier = "immediate"
+	// TierSustained notifies only when the condition is still firing after
+	// the grace period: collector delays, resource pressure, Nginx errors.
+	TierSustained Tier = "sustained"
+	// TierRecord never notifies: LCM's own expected changes, probes, short
+	// collection gaps and service health, which has its own alerting.
+	TierRecord Tier = "record"
+)
+
+// Notification presets of the settings.
+const (
+	PresetImportant = "important"
+	PresetAll       = "all"
+)
+
+// DefaultGrace is how long a sustained condition must keep firing before it notifies.
+const DefaultGrace = 15 * 60
+
+// EndAfter is how long a one-shot condition stays quiet before its incident ends.
+const EndAfter = 24 * 60 * 60
+
+// changeFingerprint matches audited changes, with the ":lcm" suffix the
+// collector adds when LCM's own installed programs made every change.
+var changeFingerprint = regexp.MustCompile(`^change:([a-z]+)(:lcm)?$`)
+
+// lcmManaged are the watched categories LCM itself writes while deploying.
+var lcmManaged = map[string]bool{"deploy": true, "systemd": true, "nginx": true}
+
+// Classify returns the tier of a condition. It depends only on what the
+// detector reported, never on operator handling, so it is fixed when an
+// incident opens.
+func Classify(source, fingerprint, severity string) Tier {
+	switch source {
+	case "auditd":
+		m := changeFingerprint.FindStringSubmatch(fingerprint)
+		switch {
+		case m == nil:
+			return TierImmediate
+		case m[1] == "probe":
+			return TierRecord
+		case m[2] != "" && lcmManaged[m[1]]:
+			return TierRecord
+		}
+		return TierImmediate
+	case "aide":
+		if severity == "info" {
+			return TierRecord
+		}
+		return TierImmediate
+	case "collector":
+		kind, _, _ := strings.Cut(fingerprint, ":")
+		switch {
+		// Operator notification tests are recognized by their own table,
+		// never by a fingerprint the collector could send.
+		case fingerprint == "audit:loss", fingerprint == "audit:disabled", fingerprint == "queue:loss":
+			return TierImmediate
+		case kind == "truncate" || kind == "rotation" || kind == "capacity" || kind == "parse" ||
+			kind == "oversize" || kind == "partial" || kind == "traffic":
+			return TierRecord
+		}
+		// Backlogs, stale or missing reports and unreadable inputs, and any
+		// collector condition this server does not know yet.
+		return TierSustained
+	case "nginx":
+		if strings.HasPrefix(fingerprint, "limit-observation") {
+			return TierRecord
+		}
+		return TierSustained
+	case "machine":
+		return TierSustained
+	case "service":
+		// Service health already reaches people through monitor alerts.
+		return TierRecord
+	}
+	return TierSustained
+}
+
+// oneShotSQL selects the conditions the detector never resolves: audited
+// changes and the collector's one-shot gaps. Each report is a single
+// happening, so their incidents end after EndAfter of quiet instead.
+const oneShotSQL = `(source='auditd' OR (source='collector' AND (fingerprint LIKE 'truncate:%' OR fingerprint LIKE 'rotation:%' OR fingerprint LIKE 'capacity:%' OR fingerprint LIKE 'parse:%' OR fingerprint LIKE 'oversize:%' OR fingerprint LIKE 'partial:%' OR fingerprint LIKE 'traffic:%')))`
+
+var (
+	summaryField = regexp.MustCompile(`\b(loginUid|effectiveUid|records|origin|result)=([A-Za-z0-9_-]+)`)
+	aideFlags    = regexp.MustCompile(`\b(additionsDetected|removalsDetected|changesDetected)=(True|False)`)
+	aideResult   = regexp.MustCompile(`\bAIDE result=([a-z-]+)`)
+	nginxRecords = regexp.MustCompile(`\brecords=(\d+)`)
+)
+
+// collectorKinds name the collector's condition kinds that have their own
+// message; the part after the first colon is the input they concern.
+var collectorKinds = map[string]string{
+	"backlog":  "Security input reading fell behind: %s",
+	"stale":    "Security report overdue: %s",
+	"missing":  "Security report missing: %s",
+	"input":    "Security input unavailable: %s",
+	"read":     "Security input could not be read: %s",
+	"truncate": "Security input truncated: %s",
+	"rotation": "Security log rotation gap: %s",
+	"oversize": "Oversized security records skipped: %s",
+	"partial":  "Partial security records skipped: %s",
+	"capacity": "Security collection capacity exceeded: %s",
+	"parse":    "Malformed security records discarded: %s",
+	"traffic":  "Traffic metrics gap: %s",
+}
+
+// Title is the translatable one-line name of an incident's condition.
+func Title(source, fingerprint, service, severity, summary string) message.Message {
+	switch source {
+	case "auditd":
+		if m := changeFingerprint.FindStringSubmatch(fingerprint); m != nil {
+			if m[2] != "" {
+				return message.New("security.changeByLcm", "LCM changed "+m[1]+" files while deploying", "category", m[1])
+			}
+			return message.New("security.change", "Sensitive files changed: "+m[1], "category", m[1])
+		}
+	case "aide":
+		switch r := aideResult.FindStringSubmatch(summary); {
+		case r != nil && r[1] == "error":
+			return message.New("security.aideError", "File integrity check failed")
+		case r != nil && r[1] == "baseline-missing":
+			return message.New("security.aideBaselineMissing", "File integrity baseline missing")
+		case severity == "info":
+			return message.New("security.aideClean", "File integrity check clean")
+		}
+		return message.New("security.aideChanged", "File integrity changes detected (AIDE)")
+	case "collector":
+		switch fingerprint {
+		case "audit:loss":
+			return message.New("security.auditLoss", "Audit records were lost")
+		case "audit:disabled":
+			return message.New("security.auditDisabled", "Audit is disabled or its rules are missing")
+		case "audit:backlog":
+			return message.New("security.auditBacklog", "Audit backlog near capacity")
+		case "queue:loss":
+			return message.New("security.queueLoss", "Security events were dropped before delivery")
+		}
+		if strings.HasPrefix(fingerprint, "notification-test:") {
+			return message.New("security.test", "Security notification test")
+		}
+		kind, input, _ := strings.Cut(fingerprint, ":")
+		if text, ok := collectorKinds[kind]; ok {
+			return message.New("security.collector."+kind, strings.Replace(text, "%s", input, 1), "input", input)
+		}
+	case "nginx":
+		reason, rest, _ := strings.Cut(fingerprint, ":")
+		route := rest
+		svc := ""
+		if a, b, ok := strings.Cut(rest, ":"); ok {
+			svc, route = a, b
+		}
+		if reason == "server-error" {
+			return message.New("security.nginxErrors", "Server errors on "+route+" requests", "service", svc, "route", route)
+		}
+		return message.New("security.nginxLimit", "Request rate over the limit on "+route+" requests", "service", svc, "route", route)
+	case "machine":
+		if fingerprint == "resource-pressure" {
+			return message.New("security.resourcePressure", "Machine resource pressure")
+		}
+		return message.New("security.machineGap", "Machine observations unavailable")
+	case "service":
+		if fingerprint == "observation-gap" {
+			return message.New("security.serviceGap", "Service health observations missing", "service", service)
+		}
+		return message.New("security.serviceHealth", "Service health changed", "service", service)
+	}
+	return message.Text(summary)
+}
+
+// Detail is the translatable explanation of an incident's latest report.
+// It is empty when the title says everything; clients then show nothing.
+func Detail(source, fingerprint, summary string) message.Message {
+	switch source {
+	case "auditd":
+		f := map[string]string{"loginUid": "unset", "effectiveUid": "unknown", "records": "1", "result": "unknown"}
+		for _, m := range summaryField.FindAllStringSubmatch(summary, -1) {
+			f[m[1]] = m[2]
+		}
+		return message.New("security.changeDetail",
+			"records="+f["records"]+", loginUid="+f["loginUid"]+", effectiveUid="+f["effectiveUid"]+", result="+f["result"],
+			"records", f["records"], "loginUid", f["loginUid"], "effectiveUid", f["effectiveUid"], "result", f["result"])
+	case "aide":
+		f := map[string]string{"additionsDetected": "False", "removalsDetected": "False", "changesDetected": "False"}
+		for _, m := range aideFlags.FindAllStringSubmatch(summary, -1) {
+			f[m[1]] = m[2]
+		}
+		if r := aideResult.FindStringSubmatch(summary); r == nil || r[1] != "changed" {
+			return message.Message{Params: map[string]string{}}
+		}
+		yes := func(k string) string { return strings.ToLower(f[k]) }
+		return message.New("security.aideDetail", "additions="+yes("additionsDetected")+", removals="+yes("removalsDetected")+", changes="+yes("changesDetected"),
+			"added", yes("additionsDetected"), "removed", yes("removalsDetected"), "changed", yes("changesDetected"))
+	case "nginx":
+		if m := nginxRecords.FindStringSubmatch(summary); m != nil {
+			return message.New("security.nginxDetail", m[1]+" requests in one minute; observation only", "records", m[1])
+		}
+	case "machine":
+		if fingerprint == "resource-pressure" {
+			if _, reasons, ok := strings.Cut(summary, ": "); ok {
+				return message.New("security.pressureDetail", reasons, "reasons", reasons)
+			}
+		}
+	}
+	return message.Message{Params: map[string]string{}}
+}

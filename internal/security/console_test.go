@@ -87,7 +87,7 @@ func TestSettingsFilteringRecoveryAndDisable(t *testing.T) {
 	f := setup(t, func(c *Config) {
 		c.Send = func(_ context.Context, i Incident) error { sent = append(sent, i); return nil }
 	})
-	_, err := f.m.UpdateSettings(f.ctx, 0, SettingsUpdate{NotificationsEnabled: true, CooldownSeconds: 60, MinimumSeverity: "critical", Reason: "Critical only"})
+	_, err := f.m.UpdateSettings(f.ctx, 0, SettingsUpdate{NotificationsEnabled: true, CooldownSeconds: 60, MinimumSeverity: "critical", Preset: PresetAll, Reason: "Critical only"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,6 +195,7 @@ func TestNotificationTestDurableTwoRevisionFlow(t *testing.T) {
 	}
 	// Collector-controlled identifiers never authorize a severity bypass.
 	e := f.event("spoof-test")
+	e.Source = "collector"
 	e.Fingerprint = "notification-test:spoof"
 	e.Severity = "info"
 	f.ingest(t, e)

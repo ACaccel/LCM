@@ -8,12 +8,57 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ACaccel/lcm/internal/message"
 	"github.com/ACaccel/lcm/internal/security"
 )
 
 type securityIncident struct {
 	security.Incident
 	Handling security.Handling `json:"handling"`
+	// Title and Detail translate the detector's English summary.
+	Title  message.Message `json:"title"`
+	Detail message.Message `json:"detail"`
+}
+
+func newSecurityIncident(i security.Incident, h security.Handling) securityIncident {
+	return securityIncident{
+		Incident: i, Handling: h,
+		Title:  security.Title(i.Source, i.Fingerprint, i.Service, i.Severity, i.Summary),
+		Detail: security.Detail(i.Source, i.Fingerprint, i.Summary),
+	}
+}
+
+type securityGroup struct {
+	security.IncidentGroup
+	// Latest replaces the embedded incident with its handling and translations.
+	Latest securityIncident `json:"latest"`
+	Title  message.Message  `json:"title"`
+}
+
+func (s *Server) handleSecurityGroups(w http.ResponseWriter, r *http.Request) {
+	if !s.securityAvailable(w) || !validSecurityQuery(w, r, "tier|from|to") {
+		return
+	}
+	from, to, ok := securityTimes(w, r)
+	if !ok {
+		return
+	}
+	groups, err := s.security.Groups(r.Context(), from, to, r.URL.Query().Get("tier"))
+	if err != nil {
+		s.fail(w, r, err, nil)
+		return
+	}
+	items := make([]securityGroup, 0, len(groups))
+	for _, g := range groups {
+		l := g.Latest
+		h, err := s.security.Handling(r.Context(), l.ID)
+		if err != nil {
+			s.securityFail(w, r, err)
+			return
+		}
+		items = append(items, securityGroup{IncidentGroup: g, Latest: newSecurityIncident(l, h), Title: security.Title(l.Source, l.Fingerprint, l.Service, l.Severity, l.Summary)})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func (s *Server) securityFail(w http.ResponseWriter, r *http.Request, err error) {
@@ -77,7 +122,7 @@ func (s *Server) handleSecurityIncident(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	w.Header().Set("ETag", `"`+strconv.FormatInt(h.Version, 10)+`"`)
-	writeJSON(w, 200, map[string]any{"incident": securityIncident{Incident: i, Handling: h}, "history": history})
+	writeJSON(w, 200, map[string]any{"incident": newSecurityIncident(i, h), "history": history})
 }
 func (s *Server) handleSecurityHandling(w http.ResponseWriter, r *http.Request) {
 	if !s.securityAvailable(w) {

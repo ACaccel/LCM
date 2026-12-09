@@ -89,7 +89,7 @@ func TestAttention(t *testing.T) {
 	if s := byKind["sync"]; s["ref"] != "infra" || s["title"].(map[string]any)["code"] != "attention.syncFailed" {
 		t.Errorf("sync item = %v", s)
 	}
-	if s := byKind["security"]; s["severity"] != "warning" || s["title"].(map[string]any)["params"].(map[string]any)["source"] != "auditd" || s["count"] != float64(1) {
+	if s := byKind["security"]; s["severity"] != "warning" || s["title"].(map[string]any)["code"] != "security.change" || s["count"] != float64(1) {
 		t.Errorf("security item = %v", s)
 	}
 

@@ -89,6 +89,11 @@ type Incident struct {
 	Revision    int       `json:"revision"`
 	Delivery    string    `json:"delivery"`
 	LastError   string    `json:"lastError"`
+	// Tier decides notification under the "important" preset.
+	Tier Tier `json:"tier"`
+	// EndedAt is set when a one-shot condition stayed quiet for a day;
+	// State is then "ended".
+	EndedAt *time.Time `json:"endedAt"`
 }
 
 // SendFunc must use Incident.ID as the stable relay key, not a run id.
@@ -150,6 +155,9 @@ func New(cfg Config) (*Manager, error) {
 		return nil, errors.New("security: durations and capacities must be positive")
 	}
 	m := &Manager{cfg: cfg}
+	if err := m.classifyStored(context.Background()); err != nil {
+		return nil, err
+	}
 	if !cfg.Enabled || cfg.Send == nil {
 		ctx := auth.WithActor(context.Background(), auth.Actor{Kind: auth.KindSystem, ID: "security", Name: "security"})
 		if err := m.cancelDisabledDelivery(ctx); err != nil {
@@ -276,7 +284,7 @@ func (m *Manager) ingest(ctx context.Context, e Event, native bool) (Receipt, er
 					return err
 				}
 				active = newID()
-				_, err = tx.ExecContext(ctx, `INSERT INTO security_incidents(id,condition_key,machine_id,service,source,fingerprint,state,severity,summary,opened_at,observed_at,updated_at,occurrences,revision) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,1,1)`, active, key, e.MachineID, e.Service, e.Source, e.Fingerprint, e.Status, e.Severity, e.Summary, e.ObservedAt.UnixMilli(), e.ObservedAt.UnixMilli(), now.UnixMilli())
+				_, err = tx.ExecContext(ctx, `INSERT INTO security_incidents(id,condition_key,machine_id,service,source,fingerprint,state,severity,summary,opened_at,observed_at,updated_at,occurrences,revision,tier) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,1,1,?)`, active, key, e.MachineID, e.Service, e.Source, e.Fingerprint, e.Status, e.Severity, e.Summary, e.ObservedAt.UnixMilli(), e.ObservedAt.UnixMilli(), now.UnixMilli(), string(Classify(e.Source, e.Fingerprint, e.Severity)))
 				if err != nil {
 					return err
 				}
@@ -303,7 +311,11 @@ func (m *Manager) ingest(ctx context.Context, e Event, native bool) (Receipt, er
 				if err != nil {
 					return err
 				}
-				if e.Status == "resolved" || severityRank(e.Severity) > severityRank(sev) || pending > 0 || now.Sub(time.UnixMilli(last)) >= time.Duration(settings.CooldownSeconds)*time.Second {
+				// Under the "important" preset an ongoing condition does not
+				// notify again after the cooldown: only a recovery, a rise in
+				// severity or an update to a still queued message does.
+				cooled := settings.Preset == PresetAll && now.Sub(time.UnixMilli(last)) >= time.Duration(settings.CooldownSeconds)*time.Second
+				if e.Status == "resolved" || severityRank(e.Severity) > severityRank(sev) || pending > 0 || cooled {
 					if err = m.enqueue(ctx, tx, active, rev, now); err != nil {
 						return err
 					}

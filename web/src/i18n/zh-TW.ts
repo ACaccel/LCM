@@ -1331,7 +1331,7 @@ const sec = {
   summary: "摘要", opened: "首次發生", updated: "最近更新", occurrences: "次數", delivery: "投遞", handling: "人工處理", saveHandling: "儲存事件處理", acknowledged: "已確認", notAcknowledged: "未確認",
   reason: "原因／註記", reasonHelp: "必填，1～500 字元。人工確認不會將偵測狀態改為恢復。", acknowledge: "確認已讀", note: "儲存註記", silence: "限時靜音", unsilence: "解除靜音", silenceMinutes: "靜音分鐘數", silenceUntil: "靜音至", history: "處理紀錄", settingsHistory: "通知設定版本紀錄（最近 100 筆）", actor: "操作者", version: "版本", noHistory: "尚無人工處理紀錄。", emptyIncidents: "此條件下沒有事件。", close: "關閉", more: "載入更多", invalidReason: "請填寫 1～500 字元的原因。", conflict: "資料已由其他操作者更新，請重新載入後確認，系統不會自動覆寫。", saved: "已儲存", detectionHelp: "已讀與靜音只影響人工處理／通知，不停止偵測或收集。", noDetail: "選擇事件以查閱詳情。",
   window: "時間區間", oneHour: "最近 1 小時", day: "最近 24 小時", week: "最近 7 天", category: "路由分類", requests: "請求數", rate: "觀測每秒請求", status429: "HTTP 429", status5xx: "HTTP 5xx", dryRun: "dry-run 命中", average: "平均耗時（ms）", maximum: "最大耗時（ms）", requestBytes: "HTTP 接收位元組", responseBytes: "HTTP 傳送位元組", noTraffic: "此區間沒有觀測資料，無法判定為零流量。", gaps: "缺少觀測的區間保持空白。平均耗時按請求數加權，HTTP 位元組不代表整機網路頻寬。", observedWindows: "觀測窗口數", chartTable: "逐區間數據", chartHelp: "圖表支援左右方向鍵查看已觀測區間；空白表示沒有觀測。", chartPoint: "觀測值", observedSeconds: "觀測秒數", rateHelp: "每秒速率以實際觀測秒數計算；觀測窗口跨越分桶邊界時完整歸入起始桶，不能把窗口數當成完整覆蓋率。", auditLocked: "啟用（稽核規則已鎖定）", updatedWindow: "更新時間區間",
-  notificationHelp: "沿用既有 Konata 私人頻道；頁面不顯示或接受通知目的地與憑證。", cooldown: "冷卻秒數", minimumSeverity: "最低通知級別", notificationsEnabled: "啟用資安通知", rootDisabled: "root 設定已停用資安模組，網頁不能覆寫。", notConfigured: "尚未設定受保護的通知管道。", saveSettings: "儲存通知設定", test: "發送標示為測試的通知", testHelp: "會實際發送 Discord 訊息並更新恢復狀態。重複查詢不會新增測試事件。", confirmedTest: "我確認要發送測試通知", testState: "測試狀態", queryTest: "查詢既有測試", uncertain: "要求可能已被接受；請先查詢原操作，勿建立新要求。", testReceipt: "測試事件", severityLabels: { info: "資訊", warning: "警告", critical: "嚴重" }, stateLabels: { firing: "異常中", resolved: "已恢復", retired: "已退役" },
+  notificationHelp: "沿用既有 Konata 私人頻道；頁面不顯示或接受通知目的地與憑證。", cooldown: "冷卻秒數", minimumSeverity: "最低通知級別", notificationsEnabled: "啟用資安通知", rootDisabled: "root 設定已停用資安模組，網頁不能覆寫。", notConfigured: "尚未設定受保護的通知管道。", saveSettings: "儲存通知設定", test: "發送標示為測試的通知", testHelp: "會實際發送 Discord 訊息並更新恢復狀態。重複查詢不會新增測試事件。", confirmedTest: "我確認要發送測試通知", testState: "測試狀態", queryTest: "查詢既有測試", uncertain: "要求可能已被接受；請先查詢原操作，勿建立新要求。", testReceipt: "測試事件", severityLabels: { info: "資訊", warning: "警告", critical: "嚴重" }, stateLabels: { firing: "異常中", resolved: "已恢復", ended: "已結束", retired: "已退役" },
   aide: "AIDE 完整性", audit: "auditd 稽核", nginx: "Nginx 入口", collector: "收集器", lastRun: "上次檢查", nextRun: "下次檢查", baseline: "基線建立", digest: "生效版本", baselineDigest: "基線版本", report: "受限檢查摘要", targets: "比對目標", queue: "收集器待送", dropped: "收集器丟棄", lost: "稽核遺失", backlog: "稽核積壓", rulesLoaded: "規則已載入",
   profiles: "核准監控範本", required: "必要，不能移除", auditProfiles: "auditd 範本", aideProfiles: "AIDE 範本", profileHelp: "只可切換 root 預先核准的選用範本。AIDE 範圍變更不會接受既有差異或自動重建基線。", noProfiles: "未回報核准範本。", hostScope: "以下控制作用於本機 Machine", schedule: "每日檢查時段", hour: "小時", minute: "分鐘", scheduleHelp: "主機當地時間，每日一次；保留 systemd timer 的執行抖動與低優先權。", scheduleAction: "預覽排程變更", scan: "手動執行 AIDE 比對", baselineRequest: "申請更新基線", baselineHelp: "本頁只建立更新申請；實際接受差異仍需本機 sudo 核准。完整原始報告與檔案內容不透過網頁公開。", nginxHelp: "僅調整已核准分類。觀察模式不會阻擋請求；本頁不能略過 R11 的資料與門檻審閱。", nginxMode: "入口模式", r11: "R11 本機核准", burst: "Burst", connections: "連線上限", preview: "預覽變更", previewTitle: "確認主機變更", previewExpires: "預覽到期", localApproval: "此操作需要後續本機 sudo 核准。", confirmHost: "我已審閱差異、作用範圍與原因", applyHost: "套用已預覽的變更", cancel: "取消", operation: "主機操作", operations: "操作紀錄", operationEmpty: "尚無主機操作紀錄。", queryOperation: "查詢操作", operationId: "操作編號", machineLink: "機器設定", collectionHealth: "收集來源健康摘要", serviceLink: "服務設定", stale: "資料超過 5 分鐘未更新", previewStale: "生效版本已變更或預覽已到期，請重新預覽。", invalidNumber: "請確認數值範圍。", retainAttempt: "原要求已保留在此瀏覽器，重新整理後可繼續查詢。", storageError: "無法保存操作編號，未送出變更。請允許此網站使用瀏覽器儲存空間。", operationStates: { prepared: "已準備", running: "執行中", succeeded: "已驗證成功", failed: "失敗", indeterminate: "結果未確定", "awaiting-local-approval": "等待本機核准" },
 } as const;
@@ -1406,6 +1406,8 @@ const conflictEnd: Record<string, string> = {
  * Server messages by code (see lib/messages.ts). A code missing here shows
  * the server's English text; parameters keep the server's values.
  */
+const changeCategory: Record<string, string> = { accounts: "帳號檔案", ssh: "ssh 設定", sudoers: "sudo 權限設定", cron: "排程（cron）", systemd: "systemd 設定", deploy: "部署目錄", nginx: "Nginx 設定", probe: "測試用 probe" };
+const routeName = (p: Params) => (p.service ? `${p.service} 的 ${p.route}` : p.route);
 const msg: Record<string, (p: Params) => string> = {
   "health.stale": () => "觀測資料過期或缺少",
   "health.notObserved": () => "目前的設定版本尚未觀測",
@@ -1548,12 +1550,46 @@ const msg: Record<string, (p: Params) => string> = {
   "timeline.configInvalid": (p) => `來源 ${p.source} 的 commit ${p.commit} 中，${p.path} 的文件無效：${p.issues}；保留先前的設定`,
   "timeline.route": (p) => `路由${label(s.route.states, p.state)}${p.message ? `：${p.message}` : ""}`,
   "timeline.configResolved": (p) => `來源 ${p.source} 的設定衝突已結束：${label(conflictEnd, p.reason)}`,
-  "attention.security": (p) => `${label(secLabels.source, p.source)}偵測到資安事件`,
   "attention.runFailed": (p) => `${p.policy} 最近一次執行失敗`,
   "attention.alert": (p) => (p.resource ? `${p.resource} 的告警 ${p.alert} 觸發中` : `告警 ${p.alert} 觸發中`),
   "attention.conflict": (p) => `${label(docKind, p.kind)} ${p.name} 在網頁上改過，git 又有新版本`,
   "attention.conflictDetail": (p) => `來源 ${p.source} 的 commit ${p.commit} 修改了它；同步已略過`,
   "attention.syncFailed": (p) => `設定來源 ${p.source} 同步失敗`,
+  "security.change": (p) => `${label(changeCategory, p.category)}被修改`,
+  "security.changeByLcm": (p) => `LCM 部署時修改了${label(changeCategory, p.category)}`,
+  "security.changeDetail": (p) =>
+    `${p.loginUid === "unset" ? "由系統程序" : `由登入帳號 UID ${p.loginUid}`}${p.effectiveUid === "0" ? "以 root 權限" : ""}修改，${p.records} 筆紀錄${p.result === "no" ? "，操作未成功" : ""}`,
+  "security.aideChanged": () => "檔案完整性有變更（AIDE）",
+  "security.aideError": () => "檔案完整性檢查失敗（AIDE）",
+  "security.aideBaselineMissing": () => "缺少檔案完整性基準（AIDE）",
+  "security.aideClean": () => "檔案完整性檢查正常（AIDE）",
+  "security.aideDetail": (p) =>
+    [p.added === "true" && "有新增檔案", p.removed === "true" && "有刪除檔案", p.changed === "true" && "有修改檔案"].filter(Boolean).join("、") || "沒有檔案變更",
+  "security.auditLoss": () => "稽核紀錄有遺失",
+  "security.auditDisabled": () => "稽核已停用或規則遺失",
+  "security.auditBacklog": () => "稽核積壓接近上限",
+  "security.queueLoss": () => "部分資安事件在送出前被丟棄",
+  "security.test": () => "資安通知測試",
+  "security.collector.backlog": (p) => `收集器讀取 ${p.input} 延遲`,
+  "security.collector.stale": (p) => `${p.input} 報告逾時`,
+  "security.collector.missing": (p) => `${p.input} 報告遺失`,
+  "security.collector.input": (p) => `無法取得資安輸入 ${p.input}`,
+  "security.collector.read": (p) => `讀取資安輸入 ${p.input} 失敗`,
+  "security.collector.truncate": (p) => `資安輸入 ${p.input} 被截斷`,
+  "security.collector.rotation": (p) => `${p.input} 日誌輪替造成收集缺口`,
+  "security.collector.oversize": (p) => `略過 ${p.input} 過大的紀錄`,
+  "security.collector.partial": (p) => `略過 ${p.input} 不完整的紀錄`,
+  "security.collector.capacity": (p) => `${p.input} 收集容量不足`,
+  "security.collector.parse": (p) => `捨棄 ${p.input} 格式錯誤的紀錄`,
+  "security.collector.traffic": (p) => `流量統計缺口（${p.input}）`,
+  "security.nginxErrors": (p) => `${routeName(p)} 請求出現伺服器錯誤`,
+  "security.nginxLimit": (p) => `${routeName(p)} 請求超過流量上限`,
+  "security.nginxDetail": (p) => `一分鐘 ${p.records} 筆，僅供觀察，不代表遭受攻擊`,
+  "security.resourcePressure": () => "主機資源壓力偏高",
+  "security.pressureDetail": (p) => p.reasons ?? "",
+  "security.machineGap": () => "機器觀測資料中斷",
+  "security.serviceGap": (p) => `${p.service} 的健康觀測資料遺失`,
+  "security.serviceHealth": (p) => `${p.service} 健康狀態改變`,
 };
 
 export const zhTW = { s, sec, secLabels, coverageSource, msg };

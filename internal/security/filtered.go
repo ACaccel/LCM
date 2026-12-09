@@ -13,8 +13,8 @@ import (
 // IncidentFilter selects immutable detector state, independently of operator handling.
 // Observation timestamps use the half-open interval [From, To).
 type IncidentFilter struct {
-	MachineID, Service, Source, Severity, State string
-	From, To                                    time.Time
+	MachineID, Service, Source, Severity, State, Tier string
+	From, To                                          time.Time
 }
 
 // TrafficFilter selects only complete observations contained in [From, To].
@@ -69,8 +69,11 @@ func (f IncidentFilter) validate() error {
 	if f.Severity != "" && f.Severity != "info" && f.Severity != "warning" && f.Severity != "critical" {
 		return filterIssue("severity", "unsupported security severity")
 	}
-	if f.State != "" && f.State != "firing" && f.State != "resolved" && f.State != "retired" {
+	if f.State != "" && f.State != "firing" && f.State != "resolved" && f.State != "ended" && f.State != "retired" {
 		return filterIssue("state", "unsupported incident state")
+	}
+	if f.Tier != "" && f.Tier != string(TierImmediate) && f.Tier != string(TierSustained) && f.Tier != string(TierRecord) {
+		return filterIssue("tier", "unsupported notification tier")
 	}
 	return nil
 }
@@ -108,10 +111,19 @@ func (m *Manager) ListFiltered(ctx context.Context, f IncidentFilter, before int
 		return nil, err
 	}
 	where, args := appendScopeFilter([]string{"(?=0 OR seq<?)"}, []any{before, before}, f.MachineID, f.Service)
-	for _, field := range []struct{ column, value string }{{"source", f.Source}, {"severity", f.Severity}, {"state", f.State}} {
+	for _, field := range []struct{ column, value string }{{"source", f.Source}, {"severity", f.Severity}, {"tier", f.Tier}} {
 		if field.value != "" {
 			where, args = append(where, field.column+"=?"), append(args, field.value)
 		}
+	}
+	switch f.State {
+	case "":
+	case "ended":
+		where = append(where, "state='resolved' AND ended_at IS NOT NULL")
+	case "resolved":
+		where = append(where, "state='resolved' AND ended_at IS NULL")
+	default:
+		where, args = append(where, "state=?"), append(args, f.State)
 	}
 	if !f.From.IsZero() {
 		where, args = append(where, "observed_at>=?"), append(args, f.From.UnixMilli())

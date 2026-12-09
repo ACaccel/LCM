@@ -113,14 +113,30 @@ func (s *Server) attentionSecurity(ctx context.Context, now time.Time) ([]attent
 	if s.security == nil {
 		return nil, nil
 	}
+	settings, err := s.security.Settings(ctx)
+	if err != nil {
+		return nil, err
+	}
 	firing, err := s.security.ListFiltered(ctx, security.IncidentFilter{State: "firing"}, 0, incidentPage)
 	if err != nil {
 		return nil, err
 	}
+	// An ended one-shot change still needs a look until someone confirms it.
+	ended, err := s.security.ListFiltered(ctx, security.IncidentFilter{State: "ended", Tier: string(security.TierImmediate)}, 0, incidentPage)
+	if err != nil {
+		return nil, err
+	}
+	grace := time.Duration(settings.GraceSeconds) * time.Second
 	var out []attentionItemDTO
-	for _, inc := range firing {
-		if inc.Severity == "info" {
+	for _, inc := range append(firing, ended...) {
+		switch inc.Tier {
+		case security.TierRecord:
 			continue
+		case security.TierSustained:
+			// Like notification: only once it outlasted the grace period.
+			if now.Sub(inc.OpenedAt) < grace {
+				continue
+			}
 		}
 		h, err := s.security.Handling(ctx, inc.ID)
 		if err != nil {
@@ -132,8 +148,8 @@ func (s *Server) attentionSecurity(ctx context.Context, now time.Time) ([]attent
 		out = append(out, attentionItemDTO{
 			ID: attentionSecurity + ":" + inc.ID, Kind: attentionSecurity, Ref: inc.ID, Subject: inc.Service,
 			Severity: attentionSeverity(inc.Severity),
-			Title:    message.New("attention.security", "Security incident from "+inc.Source, "source", inc.Source),
-			Detail:   message.Text(inc.Summary),
+			Title:    security.Title(inc.Source, inc.Fingerprint, inc.Service, inc.Severity, inc.Summary),
+			Detail:   security.Detail(inc.Source, inc.Fingerprint, inc.Summary),
 			Since:    inc.OpenedAt, Count: max(inc.Occurrences, 1),
 		})
 	}

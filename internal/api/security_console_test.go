@@ -57,6 +57,19 @@ func TestSecurityConsoleFiltersHandlingAndVersion(t *testing.T) {
 	x.call("GET", v1+"/security/incidents?state=firing&state=resolved", nil).wantError(400, "bad_request")
 	x.call("GET", v1+"/security/incidents?from=bad", nil).wantError(400, "bad_request")
 	x.call("GET", v1+"/security/incidents/missing", nil).wantError(404, "not_found")
+
+	if incident["tier"] != "immediate" || incident["title"].(map[string]any)["code"] != "security.aideChanged" {
+		t.Fatalf("tier or title missing: %v", incident)
+	}
+	if rows := x.call("GET", v1+"/security/incidents?tier=record", nil).want(200).items(); len(rows) != 0 {
+		t.Fatalf("tier filter ignored: %v", rows)
+	}
+	x.call("GET", v1+"/security/incidents?tier=loud", nil).wantError(422, "validation_failed")
+	groups := x.call("GET", v1+"/security/incident-groups?tier=immediate", nil).want(200).obj()["items"].([]any)
+	if len(groups) != 1 || groups[0].(map[string]any)["count"] != float64(1) || groups[0].(map[string]any)["title"].(map[string]any)["code"] != "security.aideChanged" {
+		t.Fatalf("groups = %v", groups)
+	}
+	x.call("GET", v1+"/security/incident-groups?state=firing", nil).wantError(400, "bad_request")
 }
 func TestSecuritySettingsPersistenceOriginAndSecretExclusion(t *testing.T) {
 	x := securitySite(t)
@@ -68,6 +81,17 @@ func TestSecuritySettingsPersistenceOriginAndSecretExclusion(t *testing.T) {
 		t.Fatal("settings expose private relay configuration")
 	}
 	x.call("PUT", v1+"/security/settings", map[string]any{"notificationsEnabled": true, "cooldownSeconds": 1, "minimumSeverity": "critical", "reason": "Check"}, ifMatch(`"1"`)).wantError(422, "validation_failed")
+	if got := settings.obj(); got["preset"] != "important" || got["graceSeconds"] != float64(900) {
+		t.Fatalf("update without preset reset it: %v", got)
+	}
+	x.call("PUT", v1+"/security/settings", map[string]any{"notificationsEnabled": true, "cooldownSeconds": 120, "minimumSeverity": "info", "preset": "all", "graceSeconds": 600, "reason": "Everything"}, ifMatch(`"1"`)).want(200)
+	if got := x.call("GET", v1+"/security/settings", nil).want(200).obj(); got["preset"] != "all" || got["graceSeconds"] != float64(600) {
+		t.Fatalf("preset not stored: %v", got)
+	}
+	x.call("PUT", v1+"/security/settings", map[string]any{"notificationsEnabled": true, "cooldownSeconds": 120, "minimumSeverity": "info", "preset": "loud", "reason": "Check"}, ifMatch(`"2"`)).wantError(422, "validation_failed")
+	if h := x.call("GET", v1+"/security/settings/history", nil).want(200).items(); len(h) != 2 || h[0]["preset"] != "all" {
+		t.Fatalf("history = %v", h)
+	}
 	x.call("POST", v1+"/security/test-notification", security.TestRequest{RequestID: "test", Reason: "Acceptance"}).wantError(503, "unavailable")
 	x.call("GET", v1+"/security/tests/missing", nil).wantError(404, "not_found")
 }

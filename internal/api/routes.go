@@ -96,6 +96,7 @@ func (s *Server) routes() http.Handler {
 	handle("GET", v1+"/security/traffic", admin(s.handleSecurityTraffic))
 	handle("GET", v1+"/security/status", admin(s.handleSecurityStatus))
 	handle("GET", v1+"/security/incidents", admin(s.handleSecurityIncidents))
+	handle("GET", v1+"/security/incident-groups", admin(s.handleSecurityGroups))
 	handle("GET", v1+"/security/incidents/{id}", admin(s.handleSecurityIncident))
 	handle("PUT", v1+"/security/incidents/{id}/handling", admin(s.handleSecurityHandling))
 	handle("GET", v1+"/security/traffic/series", admin(s.handleSecuritySeries))

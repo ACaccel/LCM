@@ -56,7 +56,7 @@ func (s *Server) handleSecurityIncidents(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	if !validSecurityQuery(w, r, "machineId|service|source|severity|state|from|to|limit|cursor") {
+	if !validSecurityQuery(w, r, "machineId|service|source|severity|state|tier|from|to|limit|cursor") {
 		return
 	}
 	from, to, ok := securityTimes(w, r)
@@ -64,7 +64,7 @@ func (s *Server) handleSecurityIncidents(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	q := r.URL.Query()
-	items, err := s.security.ListFiltered(r.Context(), security.IncidentFilter{MachineID: q.Get("machineId"), Service: q.Get("service"), Source: q.Get("source"), Severity: q.Get("severity"), State: q.Get("state"), From: from, To: to}, before, p.limit+1)
+	items, err := s.security.ListFiltered(r.Context(), security.IncidentFilter{MachineID: q.Get("machineId"), Service: q.Get("service"), Source: q.Get("source"), Severity: q.Get("severity"), State: q.Get("state"), Tier: q.Get("tier"), From: from, To: to}, before, p.limit+1)
 	if err != nil {
 		s.fail(w, r, err, nil)
 		return
@@ -81,7 +81,7 @@ func (s *Server) handleSecurityIncidents(w http.ResponseWriter, r *http.Request)
 			s.securityFail(w, r, e)
 			return
 		}
-		enriched = append(enriched, securityIncident{Incident: i, Handling: h})
+		enriched = append(enriched, newSecurityIncident(i, h))
 	}
 	writeList(w, enriched, next)
 }

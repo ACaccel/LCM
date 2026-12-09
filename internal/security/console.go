@@ -22,13 +22,19 @@ const MaxSilence = 24 * time.Hour
 
 // Settings combines persisted operator preferences and immutable bootstrap limits.
 type Settings struct {
-	Version                int64  `json:"version"`
-	NotificationsEnabled   bool   `json:"notificationsEnabled"`
-	CooldownSeconds        int    `json:"cooldownSeconds"`
-	MinimumSeverity        string `json:"minimumSeverity"`
-	RootEnabled            bool   `json:"rootEnabled"`
-	NotificationConfigured bool   `json:"notificationConfigured"`
-	MaxSilenceSeconds      int    `json:"maxSilenceSeconds"`
+	Version              int64  `json:"version"`
+	NotificationsEnabled bool   `json:"notificationsEnabled"`
+	CooldownSeconds      int    `json:"cooldownSeconds"`
+	MinimumSeverity      string `json:"minimumSeverity"`
+	// Preset is "important" (notify by tier) or "all" (every incident at
+	// or above MinimumSeverity, re-notifying after the cooldown).
+	Preset string `json:"preset"`
+	// GraceSeconds is how long a sustained condition must keep firing
+	// before the "important" preset notifies.
+	GraceSeconds           int  `json:"graceSeconds"`
+	RootEnabled            bool `json:"rootEnabled"`
+	NotificationConfigured bool `json:"notificationConfigured"`
+	MaxSilenceSeconds      int  `json:"maxSilenceSeconds"`
 }
 
 type rowQuerier interface {
@@ -36,8 +42,8 @@ type rowQuerier interface {
 }
 
 func (m *Manager) settings(ctx context.Context, db rowQuerier) (Settings, error) {
-	s := Settings{NotificationsEnabled: true, CooldownSeconds: int(m.cfg.Cooldown / time.Second), MinimumSeverity: "info", RootEnabled: m.cfg.Enabled, NotificationConfigured: m.cfg.Send != nil, MaxSilenceSeconds: int(MaxSilence / time.Second)}
-	err := db.QueryRowContext(ctx, `SELECT version,notifications_enabled,cooldown_seconds,minimum_severity FROM security_settings WHERE singleton=1`).Scan(&s.Version, &s.NotificationsEnabled, &s.CooldownSeconds, &s.MinimumSeverity)
+	s := Settings{NotificationsEnabled: true, CooldownSeconds: int(m.cfg.Cooldown / time.Second), MinimumSeverity: "info", Preset: PresetImportant, GraceSeconds: DefaultGrace, RootEnabled: m.cfg.Enabled, NotificationConfigured: m.cfg.Send != nil, MaxSilenceSeconds: int(MaxSilence / time.Second)}
+	err := db.QueryRowContext(ctx, `SELECT version,notifications_enabled,cooldown_seconds,minimum_severity,preset,grace_seconds FROM security_settings WHERE singleton=1`).Scan(&s.Version, &s.NotificationsEnabled, &s.CooldownSeconds, &s.MinimumSeverity, &s.Preset, &s.GraceSeconds)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 	}
@@ -52,7 +58,11 @@ type SettingsUpdate struct {
 	NotificationsEnabled bool   `json:"notificationsEnabled"`
 	CooldownSeconds      int    `json:"cooldownSeconds"`
 	MinimumSeverity      string `json:"minimumSeverity"`
-	Reason               string `json:"reason"`
+	// Preset and GraceSeconds keep their stored values when empty or zero,
+	// so clients that predate them do not reset them.
+	Preset       string `json:"preset,omitempty"`
+	GraceSeconds int    `json:"graceSeconds,omitempty"`
+	Reason       string `json:"reason"`
 }
 
 func validReason(s string) bool {
@@ -76,6 +86,12 @@ func (m *Manager) UpdateSettings(ctx context.Context, version int64, u SettingsU
 	if u.MinimumSeverity != "info" && u.MinimumSeverity != "warning" && u.MinimumSeverity != "critical" {
 		return Settings{}, invalidField("minimumSeverity", "unsupported severity")
 	}
+	if u.Preset != "" && u.Preset != PresetImportant && u.Preset != PresetAll {
+		return Settings{}, invalidField("preset", "must be important or all")
+	}
+	if u.GraceSeconds != 0 && (u.GraceSeconds < 60 || u.GraceSeconds > 86400) {
+		return Settings{}, invalidField("graceSeconds", "must be between 60 and 86400")
+	}
 	if _, err := operator(ctx); err != nil {
 		return Settings{}, err
 	}
@@ -90,12 +106,18 @@ func (m *Manager) UpdateSettings(ctx context.Context, version int64, u SettingsU
 		if version != current.Version {
 			return ErrVersionConflict
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO security_settings(singleton,version,notifications_enabled,cooldown_seconds,minimum_severity) VALUES(1,?,?,?,?) ON CONFLICT(singleton) DO UPDATE SET version=excluded.version,notifications_enabled=excluded.notifications_enabled,cooldown_seconds=excluded.cooldown_seconds,minimum_severity=excluded.minimum_severity`, version+1, u.NotificationsEnabled, u.CooldownSeconds, u.MinimumSeverity)
+		if u.Preset == "" {
+			u.Preset = current.Preset
+		}
+		if u.GraceSeconds == 0 {
+			u.GraceSeconds = current.GraceSeconds
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO security_settings(singleton,version,notifications_enabled,cooldown_seconds,minimum_severity,preset,grace_seconds) VALUES(1,?,?,?,?,?,?) ON CONFLICT(singleton) DO UPDATE SET version=excluded.version,notifications_enabled=excluded.notifications_enabled,cooldown_seconds=excluded.cooldown_seconds,minimum_severity=excluded.minimum_severity,preset=excluded.preset,grace_seconds=excluded.grace_seconds`, version+1, u.NotificationsEnabled, u.CooldownSeconds, u.MinimumSeverity, u.Preset, u.GraceSeconds)
 		if err != nil {
 			return err
 		}
 		actor, _ := operator(ctx)
-		if _, err = tx.ExecContext(ctx, `INSERT INTO security_settings_history(version,actor,at,reason,notifications_enabled,cooldown_seconds,minimum_severity) VALUES(?,?,?,?,?,?,?)`, version+1, actor, m.cfg.Clock.Now().UnixMilli(), u.Reason, u.NotificationsEnabled, u.CooldownSeconds, u.MinimumSeverity); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO security_settings_history(version,actor,at,reason,notifications_enabled,cooldown_seconds,minimum_severity,preset,grace_seconds) VALUES(?,?,?,?,?,?,?,?,?)`, version+1, actor, m.cfg.Clock.Now().UnixMilli(), u.Reason, u.NotificationsEnabled, u.CooldownSeconds, u.MinimumSeverity, u.Preset, u.GraceSeconds); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, `DELETE FROM security_settings_history WHERE version IN (SELECT version FROM security_settings_history ORDER BY version DESC LIMIT -1 OFFSET 100)`); err != nil {
@@ -270,6 +292,8 @@ func (m *Manager) UpdateHandling(ctx context.Context, id string, version int64, 
 }
 
 // queuePolicy is re-evaluated both on intake and immediately before delivery.
+// until is the earliest delivery time: the end of a silence or, for a
+// sustained condition, of its grace period.
 func (m *Manager) queuePolicy(ctx context.Context, db rowQuerier, id string) (state string, until int64, err error) {
 	settings, err := m.settings(ctx, db)
 	if err != nil {
@@ -278,14 +302,38 @@ func (m *Manager) queuePolicy(ctx context.Context, db rowQuerier, id string) (st
 	if !m.cfg.Enabled || m.cfg.Send == nil || !settings.NotificationsEnabled {
 		return "disabled", 0, nil
 	}
-	var severity, status string
+	var severity, status, source, fingerprint, tier string
 	var sent, synthetic int
-	err = db.QueryRowContext(ctx, `SELECT severity,state,last_sent_revision,EXISTS(SELECT 1 FROM security_notification_tests WHERE incident_id=security_incidents.id),COALESCE((SELECT silence_until FROM security_handling WHERE incident_id=security_incidents.id),0) FROM security_incidents WHERE id=?`, id).Scan(&severity, &status, &sent, &synthetic, &until)
+	var opened int64
+	err = db.QueryRowContext(ctx, `SELECT severity,state,last_sent_revision,EXISTS(SELECT 1 FROM security_notification_tests WHERE incident_id=security_incidents.id),COALESCE((SELECT silence_until FROM security_handling WHERE incident_id=security_incidents.id),0),source,fingerprint,tier,opened_at FROM security_incidents WHERE id=?`, id).Scan(&severity, &status, &sent, &synthetic, &until, &source, &fingerprint, &tier, &opened)
 	if err != nil {
 		return "", 0, err
 	}
-	if synthetic == 0 && severityRank(severity) < severityRank(settings.MinimumSeverity) && (status != "resolved" || sent <= 0) {
+	if synthetic != 0 {
+		return "pending", until, nil
+	}
+	// A recovery is worth a message only when the episode was announced.
+	unannouncedEnd := status != "firing" && sent <= 0
+	if settings.Preset == PresetAll {
+		// Below the minimum only the recovery of an announced episode is sent.
+		if severityRank(severity) < severityRank(settings.MinimumSeverity) && (status == "firing" || sent <= 0) {
+			return "filtered", 0, nil
+		}
+		return "pending", until, nil
+	}
+	if tier == "" {
+		tier = string(Classify(source, fingerprint, severity))
+	}
+	switch Tier(tier) {
+	case TierRecord:
 		return "filtered", 0, nil
+	case TierSustained:
+		if unannouncedEnd {
+			return "filtered", 0, nil
+		}
+		if status == "firing" {
+			until = max(until, opened+int64(settings.GraceSeconds)*1000)
+		}
 	}
 	return "pending", until, nil
 }
@@ -299,10 +347,12 @@ type SettingsHistory struct {
 	NotificationsEnabled bool      `json:"notificationsEnabled"`
 	CooldownSeconds      int       `json:"cooldownSeconds"`
 	MinimumSeverity      string    `json:"minimumSeverity"`
+	Preset               string    `json:"preset"`
+	GraceSeconds         int       `json:"graceSeconds"`
 }
 
 func (m *Manager) SettingsHistory(ctx context.Context) ([]SettingsHistory, error) {
-	rows, err := m.cfg.DB.Reader().QueryContext(ctx, `SELECT version,actor,at,reason,notifications_enabled,cooldown_seconds,minimum_severity FROM security_settings_history ORDER BY version DESC LIMIT 100`)
+	rows, err := m.cfg.DB.Reader().QueryContext(ctx, `SELECT version,actor,at,reason,notifications_enabled,cooldown_seconds,minimum_severity,preset,grace_seconds FROM security_settings_history ORDER BY version DESC LIMIT 100`)
 	if err != nil {
 		return nil, err
 	}
@@ -311,7 +361,7 @@ func (m *Manager) SettingsHistory(ctx context.Context) ([]SettingsHistory, error
 	for rows.Next() {
 		var h SettingsHistory
 		var at int64
-		if err = rows.Scan(&h.Version, &h.Actor, &at, &h.Reason, &h.NotificationsEnabled, &h.CooldownSeconds, &h.MinimumSeverity); err != nil {
+		if err = rows.Scan(&h.Version, &h.Actor, &at, &h.Reason, &h.NotificationsEnabled, &h.CooldownSeconds, &h.MinimumSeverity, &h.Preset, &h.GraceSeconds); err != nil {
 			return nil, err
 		}
 		h.At = time.UnixMilli(at).UTC()

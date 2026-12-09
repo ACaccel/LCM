@@ -45,7 +45,9 @@ func setup(t *testing.T, opts ...func(*Config)) *fixture {
 	return &fixture{m: m, cfg: cfg, clk: clk, ctx: ctx}
 }
 func (f *fixture) event(id string) Event {
-	return Event{EventID: id, MachineID: "machine-a", Source: "nginx", Fingerprint: "abuse.auth", Status: "firing", Severity: "warning", Summary: "Synthetic authentication traffic anomaly", ObservedAt: f.clk.Now()}
+	// An immediate-tier condition, so delivery mechanics are not delayed
+	// by the grace period of sustained ones.
+	return Event{EventID: id, MachineID: "machine-a", Source: "auditd", Fingerprint: "change:accounts", Status: "firing", Severity: "warning", Summary: "Synthetic account change", ObservedAt: f.clk.Now()}
 }
 func (f *fixture) ingest(t *testing.T, e Event) Receipt {
 	t.Helper()

@@ -1821,6 +1821,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/security/incident-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Incidents of each condition in a window, most recently observed first
+         * @description At most 200 groups. Counts use the latest observation time of each incident.
+         */
+        get: operations["listSecurityIncidentGroups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/security/incidents/{id}": {
         parameters: {
             query?: never;
@@ -2098,6 +2118,8 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         SecuritySettingsHistory: {
+            preset: components["schemas"]["SecurityPreset"];
+            graceSeconds: number;
             version: number;
             actor: string;
             /** Format: date-time */
@@ -2139,8 +2161,16 @@ export interface components {
             incident: components["schemas"]["SecurityIncident"];
             history: components["schemas"]["SecurityHandlingHistory"][];
         };
+        /**
+         * @description `important` notifies by tier; `all` notifies every incident at or above minimumSeverity and again after the cooldown. Keeps the stored value when omitted from an update.
+         * @enum {string}
+         */
+        SecurityPreset: "important" | "all";
         SecuritySettings: {
             version: number;
+            preset: components["schemas"]["SecurityPreset"];
+            /** @description How long a sustained condition must keep firing before the important preset notifies. */
+            graceSeconds: number;
             notificationsEnabled: boolean;
             cooldownSeconds: number;
             /** @enum {string} */
@@ -2150,6 +2180,9 @@ export interface components {
             maxSilenceSeconds: number;
         };
         SecuritySettingsUpdate: {
+            preset?: components["schemas"]["SecurityPreset"];
+            /** @description Keeps the stored value when omitted. */
+            graceSeconds?: number;
             notificationsEnabled: boolean;
             cooldownSeconds: number;
             /** @enum {string} */
@@ -2362,8 +2395,34 @@ export interface components {
             /** Format: date-time */
             lastPollAt: string | null;
         };
+        /**
+         * @description Whether an incident notifies under the `important` preset: `immediate` when it opens,
+         *     `sustained` when still firing after the grace period, `record` never.
+         * @enum {string}
+         */
+        SecurityTier: "immediate" | "sustained" | "record";
+        SecurityIncidentGroup: {
+            source: string;
+            fingerprint: string;
+            service: string;
+            tier: components["schemas"]["SecurityTier"];
+            /** @description Incidents in the window */
+            count: number;
+            /** @description Of those */
+            recent: number;
+            firing: number;
+            /** @description The newest incident of the group. */
+            latest: components["schemas"]["SecurityIncident"];
+            title: components["schemas"]["Message"];
+        };
         SecurityIncident: {
             handling: components["schemas"]["SecurityHandling"];
+            tier: components["schemas"]["SecurityTier"];
+            /** Format: date-time */
+            endedAt: string | null;
+            title: components["schemas"]["Message"];
+            /** @description Empty code and text when the title says everything. */
+            detail: components["schemas"]["Message"];
             seq: number;
             id: string;
             machineId: string;
@@ -2372,7 +2431,7 @@ export interface components {
             source: "nginx" | "auditd" | "aide" | "collector" | "machine" | "service";
             fingerprint: string;
             /** @enum {string} */
-            state: "firing" | "resolved" | "retired";
+            state: "firing" | "resolved" | "ended" | "retired";
             /** @enum {string} */
             severity: "info" | "warning" | "critical";
             summary: string;
@@ -7081,7 +7140,9 @@ export interface operations {
                 service?: string;
                 source?: "machine" | "service" | "nginx" | "auditd" | "aide" | "collector";
                 severity?: "info" | "warning" | "critical";
-                state?: "firing" | "resolved" | "retired";
+                /** @description `ended`: one-shot conditions closed after a quiet day; `resolved`: recovered. */
+                state?: "firing" | "resolved" | "ended" | "retired";
+                tier?: components["schemas"]["SecurityTier"];
                 from?: string;
                 to?: string;
             };
@@ -7239,6 +7300,36 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    listSecurityIncidentGroups: {
+        parameters: {
+            query?: {
+                tier?: components["schemas"]["SecurityTier"];
+                from?: string;
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Groups */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["SecurityIncidentGroup"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
         };
     };
     getSecurityIncident: {

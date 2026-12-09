@@ -1333,7 +1333,7 @@ const sec = {
   summary: "Summary", opened: "First seen", updated: "Last updated", occurrences: "Occurrences", delivery: "Delivery", handling: "Manual handling", saveHandling: "Save incident handling", acknowledged: "Acknowledged", notAcknowledged: "Not acknowledged",
   reason: "Reason / note", reasonHelp: "Required, 1 to 500 characters. Acknowledging by hand does not change the detection state to recovered.", acknowledge: "Acknowledge", note: "Save note", silence: "Silence for a while", unsilence: "Remove silence", silenceMinutes: "Silence minutes", silenceUntil: "Silenced until", history: "Handling history", settingsHistory: "Notification settings history (latest 100)", actor: "Actor", version: "Version", noHistory: "No manual handling yet.", emptyIncidents: "No incidents match these conditions.", close: "Close", more: "Load more", invalidReason: "Enter a reason of 1 to 500 characters.", conflict: "Another operator has updated this data. Reload and review it; the system never overwrites automatically.", saved: "Saved", detectionHelp: "Acknowledging and silencing only affect manual handling and notifications. They do not stop detection or collection.", noDetail: "Select an incident to see its details.",
   window: "Time range", oneHour: "Last hour", day: "Last 24 hours", week: "Last 7 days", category: "Route category", requests: "Requests", rate: "Observed requests per second", status429: "HTTP 429", status5xx: "HTTP 5xx", dryRun: "dry-run hits", average: "Average duration (ms)", maximum: "Maximum duration (ms)", requestBytes: "HTTP bytes received", responseBytes: "HTTP bytes sent", noTraffic: "There are no observations in this range, so zero traffic cannot be concluded.", gaps: "Periods without observation stay blank. Average duration is weighted by request count, and HTTP bytes do not represent the machine's total network bandwidth.", observedWindows: "Observed windows", chartTable: "Per-interval data", chartHelp: "The chart supports the left and right arrow keys to step through observed intervals; blank means no observation.", chartPoint: "Observed value", observedSeconds: "Observed seconds", rateHelp: "Rates per second are computed from the actual observed seconds. A window that crosses a bucket boundary is counted entirely in its starting bucket, so the number of windows must not be read as full coverage.", auditLocked: "Enabled (audit rules locked)", updatedWindow: "Update time range",
-  notificationHelp: "Uses the existing private Konata channel. This page never shows or accepts notification destinations or credentials.", cooldown: "Cooldown seconds", minimumSeverity: "Minimum notification level", notificationsEnabled: "Enable security notifications", rootDisabled: "The root configuration disabled the security module, and the console cannot override it.", notConfigured: "No protected notification channel is configured.", saveSettings: "Save notification settings", test: "Send a notification marked as a test", testHelp: "Sends a real Discord message and updates the recovery state. Repeating the query does not add a test event.", confirmedTest: "I confirm sending a test notification", testState: "Test state", queryTest: "Query the existing test", uncertain: "The request may have been accepted. Query the original operation first; do not create a new request.", testReceipt: "Test event", severityLabels: { info: "Info", warning: "Warning", critical: "Critical" }, stateLabels: { firing: "Firing", resolved: "Recovered", retired: "Retired" },
+  notificationHelp: "Uses the existing private Konata channel. This page never shows or accepts notification destinations or credentials.", cooldown: "Cooldown seconds", minimumSeverity: "Minimum notification level", notificationsEnabled: "Enable security notifications", rootDisabled: "The root configuration disabled the security module, and the console cannot override it.", notConfigured: "No protected notification channel is configured.", saveSettings: "Save notification settings", test: "Send a notification marked as a test", testHelp: "Sends a real Discord message and updates the recovery state. Repeating the query does not add a test event.", confirmedTest: "I confirm sending a test notification", testState: "Test state", queryTest: "Query the existing test", uncertain: "The request may have been accepted. Query the original operation first; do not create a new request.", testReceipt: "Test event", severityLabels: { info: "Info", warning: "Warning", critical: "Critical" }, stateLabels: { firing: "Firing", resolved: "Recovered", ended: "Ended", retired: "Retired" },
   aide: "AIDE integrity", audit: "auditd audit", nginx: "Nginx ingress", collector: "Collector", lastRun: "Last check", nextRun: "Next check", baseline: "Baseline created", digest: "Active version", baselineDigest: "Baseline version", report: "Restricted check summary", targets: "Compared targets", queue: "Collector queue", dropped: "Collector dropped", lost: "Audit lost", backlog: "Audit backlog", rulesLoaded: "Rules loaded",
   profiles: "Approved monitoring profiles", required: "Required, cannot be removed", auditProfiles: "auditd profiles", aideProfiles: "AIDE profiles", profileHelp: "You can only switch optional profiles that root approved in advance. Changing the AIDE scope neither accepts existing differences nor rebuilds the baseline automatically.", noProfiles: "No approved profiles reported.", hostScope: "The controls below act on the local machine", schedule: "Daily check time", hour: "Hour", minute: "Minute", scheduleHelp: "Host local time, once a day. The systemd timer's run jitter and low priority are kept.", scheduleAction: "Preview schedule change", scan: "Run AIDE comparison manually", baselineRequest: "Request a baseline update", baselineHelp: "This page only creates an update request. Actually accepting the differences still needs local sudo approval. The full raw report and file contents are not exposed through the console.", nginxHelp: "Adjusts approved categories only. Observe mode does not block requests, and this page cannot skip the R11 data and threshold review.", nginxMode: "Ingress mode", r11: "R11 local approval", burst: "Burst", connections: "Connection limit", preview: "Preview changes", previewTitle: "Confirm the host change", previewExpires: "Preview expires", localApproval: "This operation needs a later local sudo approval.", confirmHost: "I reviewed the differences, the scope and the reason", applyHost: "Apply the previewed change", cancel: "Cancel", operation: "Host operation", operations: "Operation history", operationEmpty: "No host operations yet.", queryOperation: "Query operation", operationId: "Operation ID", machineLink: "Machine settings", collectionHealth: "Collection source health summary", serviceLink: "Service settings", stale: "Data has not been updated for over 5 minutes", previewStale: "The active version changed or the preview expired. Preview again.", invalidNumber: "Check the value range.", retainAttempt: "The original request is kept in this browser, so you can keep querying it after a refresh.", storageError: "The operation ID could not be stored, so nothing was sent. Allow this site to use browser storage.", operationStates: { prepared: "Prepared", running: "Running", succeeded: "Verified successful", failed: "Failed", indeterminate: "Result undetermined", "awaiting-local-approval": "Awaiting local approval" },
 } as const;
@@ -1408,6 +1408,9 @@ const conflictEnd: Record<string, string> = {
  * Server messages by code (see lib/messages.ts). A code missing here shows
  * the server's English text; parameters keep the server's values.
  */
+const changeCategory: Record<string, string> = { accounts: "Account files", ssh: "ssh configuration", sudoers: "sudo rules", cron: "Scheduled jobs (cron)", systemd: "systemd configuration", deploy: "Deploy directories", nginx: "Nginx configuration", probe: "Test probe" };
+const lower = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
+const routeName = (p: Params) => (p.service ? `${p.service} ${p.route}` : p.route);
 const msg: Record<string, (p: Params) => string> = {
   "health.stale": () => "Observation data is stale or missing",
   "health.notObserved": () => "The current config version has not been observed yet",
@@ -1550,12 +1553,46 @@ const msg: Record<string, (p: Params) => string> = {
   "timeline.configInvalid": (p) => `In commit ${p.commit} of source ${p.source}, the document ${p.path} is invalid: ${p.issues}; the previous config is kept`,
   "timeline.route": (p) => `Route ${label(s.route.states, p.state).toLowerCase()}${p.message ? `: ${p.message}` : ""}`,
   "timeline.configResolved": (p) => `The config conflict of source ${p.source} ended: ${label(conflictEnd, p.reason)}`,
-  "attention.security": (p) => `Security incident from ${label(secLabels.source, p.source)}`,
   "attention.runFailed": (p) => `The latest run of ${p.policy} failed`,
   "attention.alert": (p) => (p.resource ? `Alert ${p.alert} is firing on ${p.resource}` : `Alert ${p.alert} is firing`),
   "attention.conflict": (p) => `${label(docKind, p.kind)} ${p.name} was edited here and git has a newer version`,
   "attention.conflictDetail": (p) => `Commit ${p.commit} of source ${p.source} changed it; sync skipped it`,
   "attention.syncFailed": (p) => `Config source ${p.source} failed to sync`,
+  "security.change": (p) => `${label(changeCategory, p.category)} changed`,
+  "security.changeByLcm": (p) => `LCM changed ${lower(label(changeCategory, p.category))} while deploying`,
+  "security.changeDetail": (p) =>
+    `Changed ${p.loginUid === "unset" ? "by a system process" : `by login UID ${p.loginUid}`}${p.effectiveUid === "0" ? " as root" : ""}, ${p.records} records${p.result === "no" ? ", unsuccessful" : ""}`,
+  "security.aideChanged": () => "File integrity changes (AIDE)",
+  "security.aideError": () => "File integrity check failed (AIDE)",
+  "security.aideBaselineMissing": () => "File integrity baseline missing (AIDE)",
+  "security.aideClean": () => "File integrity check clean (AIDE)",
+  "security.aideDetail": (p) =>
+    [p.added === "true" && "files added", p.removed === "true" && "files removed", p.changed === "true" && "files modified"].filter(Boolean).join(", ") || "no file changes",
+  "security.auditLoss": () => "Audit records were lost",
+  "security.auditDisabled": () => "Audit is disabled or its rules are missing",
+  "security.auditBacklog": () => "Audit backlog near capacity",
+  "security.queueLoss": () => "Security events were dropped before delivery",
+  "security.test": () => "Security notification test",
+  "security.collector.backlog": (p) => `Collector fell behind reading ${p.input}`,
+  "security.collector.stale": (p) => `${p.input} report overdue`,
+  "security.collector.missing": (p) => `${p.input} report missing`,
+  "security.collector.input": (p) => `Security input ${p.input} unavailable`,
+  "security.collector.read": (p) => `Security input ${p.input} could not be read`,
+  "security.collector.truncate": (p) => `Security input ${p.input} truncated`,
+  "security.collector.rotation": (p) => `Collection gap at ${p.input} log rotation`,
+  "security.collector.oversize": (p) => `Oversized ${p.input} records skipped`,
+  "security.collector.partial": (p) => `Partial ${p.input} records skipped`,
+  "security.collector.capacity": (p) => `${p.input} collection capacity exceeded`,
+  "security.collector.parse": (p) => `Malformed ${p.input} records discarded`,
+  "security.collector.traffic": (p) => `Traffic metrics gap (${p.input})`,
+  "security.nginxErrors": (p) => `Server errors on ${routeName(p)} requests`,
+  "security.nginxLimit": (p) => `${routeName(p)} requests over the rate limit`,
+  "security.nginxDetail": (p) => `${p.records} requests in one minute; observed only, not proof of an attack`,
+  "security.resourcePressure": () => "High resource pressure on the machine",
+  "security.pressureDetail": (p) => p.reasons ?? "",
+  "security.machineGap": () => "Machine observations interrupted",
+  "security.serviceGap": (p) => `Health observations of ${p.service} missing`,
+  "security.serviceHealth": (p) => `${p.service} health changed`,
 };
 
 export const en = { s, sec, secLabels, coverageSource, msg } satisfies Strings;

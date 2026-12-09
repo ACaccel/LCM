@@ -53,7 +53,7 @@ func TestFilteredIncidentQueriesAndStableCursor(t *testing.T) {
 		"unassigned":        {IncidentFilter{Service: "__unassigned__"}, []string{third, first}},
 		"unknown machine":   {IncidentFilter{MachineID: "missing"}, nil},
 		"SQL literal":       {IncidentFilter{MachineID: "machine-a' OR 1=1--"}, nil},
-		"mismatched source": {IncidentFilter{Source: "auditd"}, nil},
+		"mismatched source": {IncidentFilter{Source: "nginx"}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := f.m.ListFiltered(f.ctx, test.filter, 0, 50)

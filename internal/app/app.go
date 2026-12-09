@@ -442,11 +442,11 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err er
 	if cfg.SecurityEnabled && cfg.SecurityKonataURL != "" {
 		securityCfg.Send = func(ctx context.Context, i security.Incident) error {
 			status := "failed"
-			if i.State == "resolved" {
+			if i.State == "resolved" || i.State == "ended" {
 				status = "succeeded"
 			}
 			_, sendErr := notify.SendKonata(ctx, notify.Deps{Client: o.client, Secrets: a.Secrets}, clk, cfg.SecurityKonataURL, cfg.SecurityTokenSecret, i.ID, notify.KonataMessage{
-				Title:   "LCM security: " + i.Source + " / " + i.Severity,
+				Title:   "LCM security: " + security.Title(i.Source, i.Fingerprint, i.Service, i.Severity, i.Summary).Message,
 				Summary: i.State + " | Machine " + i.MachineID + " | " + i.Service + " | " + i.Summary,
 				Status:  status, OccurredAt: i.ObservedAt,
 			})
@@ -686,6 +686,9 @@ func (a *App) Run(ctx context.Context) error {
 				actorCtx := auth.WithActor(ctx, auth.Actor{Kind: auth.KindSystem, ID: "security", Name: "security"})
 				if err := a.Security.Poll(actorCtx, a.Machines, a.Monitor); err != nil && ctx.Err() == nil {
 					a.log.Warn("security observation reconciliation failed", "error", err)
+				}
+				if err := a.Security.EndQuiet(actorCtx); err != nil && ctx.Err() == nil {
+					a.log.Warn("ending quiet security incidents failed", "error", err)
 				}
 			})
 		})
