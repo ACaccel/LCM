@@ -38,7 +38,7 @@ const router = createBrowserRouter([
     ErrorBoundary: RouteError,
     HydrateFallback: Spinner,
     children: [
-      { index: true, ...lazyPage(() => import("./pages/overview"), "OverviewPage") },
+      { index: true, ...lazyPage(() => import("./pages/home"), "HomePage") },
       { path: "resources", ...lazyPage(() => import("./pages/resources"), "ResourcesPage") },
       { path: "resources/:name/:tab?", ...lazyPage(() => import("./pages/resource-detail"), "ResourceDetailPage") },
       { path: "topology", ...lazyPage(() => import("./pages/topology"), "TopologyPage") },

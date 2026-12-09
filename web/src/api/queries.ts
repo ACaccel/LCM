@@ -35,6 +35,8 @@ export const qk = {
   timelineAll: () => ["timeline"] as const,
   overview: (since: string) => ["overview", since] as const,
   overviewAll: () => ["overview"] as const,
+  // Under "overview", so every event that refreshes the overview refreshes it too.
+  attention: () => ["overview", "attention"] as const,
   policies: () => ["policies"] as const,
   policiesFor: (resource: string) => ["policies", "resource", resource] as const,
   policy: (name: string) => ["policy", name] as const,
@@ -229,6 +231,17 @@ export const overviewQuery = (since: Date) =>
   queryOptions({
     queryKey: qk.overview(since.toISOString().slice(0, 10)),
     queryFn: () => unwrap(client.GET("/overview", { params: { query: { since: since.toISOString() } } })),
+  });
+
+/**
+ * What needs an operator across components. Security incidents and config
+ * sync results arrive without an event, so it also polls.
+ */
+export const attentionQuery = () =>
+  queryOptions({
+    queryKey: qk.attention(),
+    queryFn: ({ signal }) => unwrap(client.GET("/attention", { signal })),
+    refetchInterval: 30_000,
   });
 
 export const policiesQuery = () =>

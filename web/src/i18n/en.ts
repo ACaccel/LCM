@@ -151,30 +151,45 @@ const s = {
   runMode: { live: "Live", dry: "Simulated (dry-run)" } as Record<string, string>,
   overview: {
     title: "Home",
-    healthy: "Healthy",
-    degraded: "Degraded",
-    down: "Unhealthy",
-    unknownHealth: "Unknown",
-    runningRuns: "Running runs",
-    deploysToday: "Deployments today",
-    firingAlerts: "Firing alerts",
-    byType: "By type",
-    resources: "Resources",
-    total: "Total",
-    retired: "Retired",
-    recentEvents: "Recent events",
+    updated: (time: string) => `Updated ${time}`,
     noResources: "No resources yet.",
     createFirst: "Create the first resource",
-    lastDeploy: "Last deployment",
     noDeploy: "Not deployed yet",
     uptime24h: "24-hour uptime",
-    noUptimeData: "No check data yet",
-    viewAll: "View all",
-    stats: "Summary",
-    needsAttention: "Needs attention",
-    allClear: "No resources need attention.",
-    otherResources: "Other resources",
-    alertCount: (n: number) => `${n} firing`,
+    status: {
+      allClear: "All clear",
+      needs: (n: number) => (n === 1 ? "1 thing needs your attention" : `${n} things need your attention`),
+      resources: (n: number, bad: number) => (bad === 0 ? (n === 1 ? "1 resource, healthy" : `${n} resources, all healthy`) : `${bad} of ${n} resources unhealthy`),
+      deploys: (n: number) => (n === 0 ? "no deployments today" : n === 1 ? "1 deployment today" : `${n} deployments today`),
+      running: (n: number) => (n === 1 ? "1 run in progress" : `${n} runs in progress`),
+    },
+    attention: {
+      title: "Needs attention",
+      empty: "Nothing needs your attention.",
+      view: "View",
+      acknowledge: "Acknowledge",
+      dismiss: "Dismiss",
+      dismissHelp: "Hidden in this browser only; it comes back if the same thing happens again.",
+      more: (n: number) => `Show ${n} more`,
+      less: "Show less",
+      truncated: "Too many items; only the first 200 are listed.",
+      kinds: { security: "Security", run: "Automation", alert: "External alert", conflict: "Config conflict", sync: "Config sync" } as Record<string, string>,
+      times: (n: number) => (n === 1 ? "once" : `${n} times`),
+      ackTitle: "Acknowledge security incident",
+      ackReason: "Reason",
+      ackHelp: "Acknowledging removes it from Needs attention; detection and records are not affected.",
+    },
+    resources: {
+      title: "Resources",
+      all: "All resources",
+      unhealthyFirst: "Unhealthy resources",
+    },
+    today: {
+      title: "Today",
+      empty: "Nothing has happened today yet.",
+      all: "Full history",
+      details: "Show details",
+    },
   },
   ownership: {
     gui: "Managed in the web console",
@@ -454,6 +469,20 @@ const s = {
     from: "From",
     to: "To",
     rangeInvalid: "Enter a valid time range, earliest first.",
+    fold: {
+      deploys: (resource: string, ok: number, failed: number) =>
+        failed === 0
+          ? `${resource} deployed ${ok === 1 ? "once" : `${ok} times`}`
+          : ok === 0
+            ? `${resource} failed to deploy ${failed === 1 ? "once" : `${failed} times`}`
+            : `${resource} deployed ${ok + failed} times, ${failed} failed`,
+      version: (v: string) => `now at ${v}`,
+      backups: (names: string) => `Backups done: ${names}`,
+      backupsFailed: (names: string) => `Backups failed: ${names}`,
+      recovered: (resource: string, health: string, duration: string) => `${resource} was ${health.toLowerCase()} for ${duration}, then recovered`,
+      flapping: (resource: string, n: number, health: string) => `${resource} changed health ${n} times, now ${health.toLowerCase()}`,
+      now: (resource: string, health: string) => `${resource} is ${health.toLowerCase()}`,
+    },
     today: "Today",
     yesterday: "Yesterday",
   },
@@ -1206,6 +1235,7 @@ const secLabels = {
 type Params = Record<string, string>;
 
 const label = (map: Record<string, string>, key: string | undefined) => (key ? (map[key] ?? key) : "");
+const docKind: Record<string, string> = { Resource: "Resource", Policy: "Policy", Module: "Module" };
 const arrow = (from: string, to: string) => (from ? `${from} → ${to}` : to);
 const typeName = (type: string | undefined) => label(s.resourceType, type).toLowerCase();
 const metricName = (p: Params) => {
@@ -1401,6 +1431,12 @@ const msg: Record<string, (p: Params) => string> = {
   "timeline.configInvalid": (p) => `In commit ${p.commit} of source ${p.source}, the document ${p.path} is invalid: ${p.issues}; the previous config is kept`,
   "timeline.route": (p) => `Route ${label(s.route.states, p.state).toLowerCase()}${p.message ? `: ${p.message}` : ""}`,
   "timeline.configResolved": (p) => `The config conflict of source ${p.source} ended: ${label(conflictEnd, p.reason)}`,
+  "attention.security": (p) => `Security incident from ${label(secLabels.source, p.source)}`,
+  "attention.runFailed": (p) => `The latest run of ${p.policy} failed`,
+  "attention.alert": (p) => (p.resource ? `Alert ${p.alert} is firing on ${p.resource}` : `Alert ${p.alert} is firing`),
+  "attention.conflict": (p) => `${label(docKind, p.kind)} ${p.name} was edited here and git has a newer version`,
+  "attention.conflictDetail": (p) => `Commit ${p.commit} of source ${p.source} changed it; sync skipped it`,
+  "attention.syncFailed": (p) => `Config source ${p.source} failed to sync`,
 };
 
 export const en = { s, sec, secLabels, coverageSource, msg } satisfies Strings;

@@ -151,30 +151,45 @@ const s = {
   runMode: { live: "實際執行", dry: "模擬 (dry-run)" } as Record<string, string>,
   overview: {
     title: "首頁",
-    healthy: "健康",
-    degraded: "降級",
-    down: "異常",
-    unknownHealth: "未知",
-    runningRuns: "執行中的 run",
-    deploysToday: "今日部署",
-    firingAlerts: "告警中",
-    byType: "依型別",
-    resources: "資源",
-    total: "總數",
-    retired: "已退役",
-    recentEvents: "最近事件",
+    updated: (time: string) => `${time} 更新`,
     noResources: "尚未建立資源。",
     createFirst: "建立第一個資源",
-    lastDeploy: "最後部署",
     noDeploy: "尚未部署",
     uptime24h: "24 小時可用率",
-    noUptimeData: "尚無檢查資料",
-    viewAll: "查看全部",
-    stats: "摘要",
-    needsAttention: "需要處理",
-    allClear: "沒有需要處理的資源。",
-    otherResources: "其他資源",
-    alertCount: (n: number) => `${n} 個告警中`,
+    status: {
+      allClear: "一切正常",
+      needs: (n: number) => `有 ${n} 件事需要你看一下`,
+      resources: (n: number, bad: number) => (bad === 0 ? `${n} 個資源都健康` : `${n} 個資源中有 ${bad} 個不健康`),
+      deploys: (n: number) => (n === 0 ? "今天沒有部署" : `今天部署 ${n} 次`),
+      running: (n: number) => `${n} 個 run 執行中`,
+    },
+    attention: {
+      title: "需要處理",
+      empty: "目前沒有需要處理的事。",
+      view: "查看",
+      acknowledge: "確認",
+      dismiss: "略過",
+      dismissHelp: "只在這個瀏覽器隱藏；同樣的狀況再次發生時會重新出現。",
+      more: (n: number) => `再顯示 ${n} 件`,
+      less: "收起",
+      truncated: "項目太多，只列出前 200 件。",
+      kinds: { security: "資安", run: "自動化", alert: "外部告警", conflict: "設定衝突", sync: "設定同步" } as Record<string, string>,
+      times: (n: number) => `${n} 次`,
+      ackTitle: "確認資安事件",
+      ackReason: "確認原因",
+      ackHelp: "確認後這件事會從「需要處理」移除，偵測和記錄不受影響。",
+    },
+    resources: {
+      title: "資源",
+      all: "全部資源",
+      unhealthyFirst: "不健康的資源",
+    },
+    today: {
+      title: "今天發生的事",
+      empty: "今天還沒有事件。",
+      all: "完整紀錄",
+      details: "展開細節",
+    },
   },
   ownership: {
     gui: "網頁管理",
@@ -454,6 +469,16 @@ const s = {
     from: "開始時間",
     to: "結束時間",
     rangeInvalid: "請輸入有效且由早到晚的時間區間。",
+    fold: {
+      deploys: (resource: string, ok: number, failed: number) =>
+        failed === 0 ? `${resource} 部署成功 ${ok} 次` : ok === 0 ? `${resource} 部署失敗 ${failed} 次` : `${resource} 部署 ${ok + failed} 次，其中 ${failed} 次失敗`,
+      version: (v: string) => `目前版本 ${v}`,
+      backups: (names: string) => `備份完成：${names}`,
+      backupsFailed: (names: string) => `備份失敗：${names}`,
+      recovered: (resource: string, health: string, duration: string) => `${resource} ${health} ${duration} 後恢復`,
+      flapping: (resource: string, n: number, health: string) => `${resource} 健康狀態變動 ${n} 次，目前${health}`,
+      now: (resource: string, health: string) => `${resource} 目前${health}`,
+    },
     today: "今天",
     yesterday: "昨天",
   },
@@ -1205,6 +1230,7 @@ const secLabels = {
 type Params = Record<string, string>;
 
 const label = (map: Record<string, string>, key: string | undefined) => (key ? (map[key] ?? key) : "");
+const docKind: Record<string, string> = { Resource: "資源", Policy: "Policy", Module: "Module" };
 const arrow = (from: string, to: string) => (from ? `${from} → ${to}` : to);
 const typeName = (type: string | undefined) => label(s.resourceType, type);
 const metricName = (p: Params) => {
@@ -1400,6 +1426,12 @@ const msg: Record<string, (p: Params) => string> = {
   "timeline.configInvalid": (p) => `來源 ${p.source} 的 commit ${p.commit} 中，${p.path} 的文件無效：${p.issues}；保留先前的設定`,
   "timeline.route": (p) => `路由${label(s.route.states, p.state)}${p.message ? `：${p.message}` : ""}`,
   "timeline.configResolved": (p) => `來源 ${p.source} 的設定衝突已結束：${label(conflictEnd, p.reason)}`,
+  "attention.security": (p) => `${label(secLabels.source, p.source)}偵測到資安事件`,
+  "attention.runFailed": (p) => `${p.policy} 最近一次執行失敗`,
+  "attention.alert": (p) => (p.resource ? `${p.resource} 的告警 ${p.alert} 觸發中` : `告警 ${p.alert} 觸發中`),
+  "attention.conflict": (p) => `${label(docKind, p.kind)} ${p.name} 在網頁上改過，git 又有新版本`,
+  "attention.conflictDetail": (p) => `來源 ${p.source} 的 commit ${p.commit} 修改了它；同步已略過`,
+  "attention.syncFailed": (p) => `設定來源 ${p.source} 同步失敗`,
 };
 
 export const zhTW = { s, sec, secLabels, coverageSource, msg };
