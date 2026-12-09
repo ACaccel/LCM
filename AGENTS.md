@@ -1,13 +1,13 @@
 # LCM
 
-Self-hosted lifecycle control plane for `lcm/v2` resources (services, the local Linux machine, network routers): a single Go binary with SQLite, a web console and a CLI. Current delivery and validation status is in `README.md`; long-term development is maintained in `docs/roadmap.md`. Temporary implementation and acceptance records stay in ignored `.plan/`. The legacy implementation is at commit `18a24f6`. User documentation: `README.md` (setup, CLI, configuration) and `docs/` (below).
+Self-hosted lifecycle control plane for `lcm/v2` resources (services, the local Linux machine, network routers): a single Go binary with SQLite, a web console and a CLI. What works today is in `README.md`, planned work in `docs/roadmap.md`; user documentation is `docs/` (map below). Working plans stay in ignored `.plan/`. Subsystem rules: [`web/AGENTS.md`](web/AGENTS.md) (console), [`deploy/security/AGENTS.md`](deploy/security/AGENTS.md) (security component).
 
 ## Stack
 
 - Go 1.26+, standard library first: `net/http` with `ServeMux` patterns, `log/slog`, `flag`. No web framework, no ORM, no CLI framework.
 - SQLite via `modernc.org/sqlite` (pure Go; keep `CGO_ENABLED=0` builds working).
-- Optional security component in `deploy/security/` (root installer, collector, restricted helper): Python 3 standard library, run with `python3 -I`; the installer takes its input as JSON on stdin and records every change in a reversible transaction.
-- Web console in `web/`: React 19, TypeScript (strict), Vite, `@xyflow/react`, TanStack Query, React Router, CodeMirror 6, `yaml`; API types generated from OpenAPI (`openapi-typescript`/`openapi-fetch`); plain CSS with variables; Vitest. Built output is embedded through `internal/webui`.
+- Optional security component in `deploy/security/`: Python 3 standard library.
+- Web console in `web/`: React 19, TypeScript, Vite; built output is embedded through `internal/webui`.
 - Hand-written `database/sql` queries; schema changes are new numbered files in `internal/store/migrations/`, applied at startup.
 
 ## Commands
@@ -21,11 +21,10 @@ make check   # fmt-check, vet, lint, test, plus web-check when Node is available
 make web     # npm ci (if needed) + vite build into internal/webui/dist
 make web-check  # in web/: tsc, eslint, vitest, generated API types up to date (npm run check)
 make security-check  # Python unittest fixtures for the security component (fake root, fake commands); included in make check
+go test ./internal/docscheck/  # docs: links and anchors (also from code), translations, headings, no CJK in English, paragraph length
 ```
 
 Opt-in end-to-end scenarios (a real throwaway user-scope systemd unit, git repositories and the real clock; about 90 s): `LCM_IT_E2E=1 go test ./internal/app -run TestRealScenarios -v -count=1`. Diagnosis: `LCM_PPROF_LISTEN=127.0.0.1:6060` serves pprof (off by default).
-
-Web development: Node 24 (`export PATH=$HOME/.local/node/bin:$PATH` here), `cd web && npm run dev` proxies `/api` to a running `lcm serve`. After editing `internal/api/openapi.yaml` run `npm run gen:api` in `web/`.
 
 ## Directory map
 
@@ -77,7 +76,7 @@ Web development: Node 24 (`export PATH=$HOME/.local/node/bin:$PATH` here), `cd w
 | `internal/templates/` | Built-in policy templates: descriptors and the renderer over `examples/templates/*.yaml` (embedded through the data-only `examples` package) |
 | `internal/buildinfo/` | Version metadata |
 | `deploy/` | Host installation files, embedded through the data-only `deploy.go` and installed by `lcm host apply`: `bootstrap.sh` (root wrapper of `lcm host init`/`apply`), `seed.sh`, `uninstall.sh`, `self-install` (the only sudo command of the `lcm` account), unit, env, sudoers, the self-deploy documents and `security/` (the optional security component's installer, collector and helper); tested by `internal/app/deploy_test.go`, opt-in end-to-end `LCM_IT_SELFDEPLOY=1 go test ./internal/app -run TestRealSelfDeploy` |
-| `docs/` | `roadmap.md` (Traditional Chinese long-term priorities/status), `resources.md` (shared Resource model, connections, routers), `services.md` (service behavior), `machines.md` (local machine monitoring/control/recovery), `policies.md` (policies/templates/Git), `architecture.md` (components/security, key decisions), `operations.md` (install, helper readiness, router connections, self-deploy, backup, upgrade), `migration.md` (new machine checklist, moving a host and its services), `security.md` (security component and console); `zh-TW/` holds the Traditional Chinese translations of `README.md` and those pages |
+| `docs/` | English user docs: `install.md`, `operations.md`, `host-components.md`, `migration.md` (operators); `console.md`; `resources.md`, `services.md`, `machines.md`, `routers.md`, `policies.md`, `security.md` (behavior and documents); `cli.md`, `api.md` (reference); `architecture.md` (components, security model, key decisions); `roadmap.md`. `zh-TW/` mirrors README and every page in Traditional Chinese |
 
 See the README status for planned capabilities; export is currently the way back to git.
 
@@ -97,6 +96,5 @@ See the README status for planned capabilities; export is currently the way back
 - Config sync never overwrites a drifted resource and never deletes one; documents carry no privileges (allowlists and unit scopes stay in host config). Git runs only through `execx` with a fixed environment and the repository after `--`.
 - Token and user management stays session-only: an API token must never be able to mint or revoke tokens.
 - LCM never records a state change it did not make: an action the runtime cannot perform is refused (`catalog.ErrUnsupported`), never configured as a no-op command.
-- Behavior visible to users is documented in one place: `README.md` for setup, CLI and configuration, `docs/resources.md`, `docs/services.md`, `docs/machines.md`, `docs/policies.md`, `docs/architecture.md`, `docs/operations.md`, `docs/migration.md` and `docs/security.md` for the rest; update the page that owns a fact and link to it elsewhere. English is the source: `docs/zh-TW/` mirrors `README.md` and every page except `roadmap.md` (Traditional Chinese only), each file starts with the shared language switcher line, and a translation changes in the same commit as its source.
+- Behavior visible to users is documented in exactly one page of `docs/` (the README holds only purpose, status, quick start and the page list); update the page that owns a fact and link to it elsewhere. English is the source: a change to `README.md` or `docs/*.md` updates its `docs/zh-TW/` translation in the same commit. Docs describe the present for other readers: no change history, dates or operator-specific names. `internal/docscheck` enforces structure; code that cites a doc anchor is checked too.
 - Lint findings are fixed, not disabled; a justified `//nolint:<linter> // reason` is the only exception.
-- Web console: UI text only in the `web/src/i18n/` dictionaries, Traditional Chinese (`zh-TW.ts`, technical terms in English) and English (`en.ts`), always both and key for key (types and `dictionaries.test.ts` enforce it); server text reaches the UI as `message.Message` codes translated in both (`server-codes.test.ts` scans the Go sources for codes); no node types or validation rules duplicated from the server (palette and forms come from `/node-types`, validation from `/validate`); the generated `web/src/api/schema.d.ts` is never edited by hand; no UI framework, no chart library.
