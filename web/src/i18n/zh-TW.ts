@@ -1064,7 +1064,7 @@ const s = {
     noPowerOn: "沒有獨立開機管道；關機後必須人工開機。",
     capabilityUnknown: "尚未取得伺服器能力，控制暫不可用。",
     notReady: "需要新鮮、身分已驗證且健康的觀測，目前無法送出。",
-    powerDisclosure: "此操作會讓同機 LCM 與控制台離線。請求被接受不代表 OS 已完成；無獨立證據時，正常關機保留結果不明。取消等待或關閉視窗不會撤銷 OS 動作。",
+    powerDisclosure: "此操作會讓同機 LCM 與主控台離線。請求被接受不代表 OS 已完成；無獨立證據時，正常關機保留結果不明。取消等待或關閉視窗不會撤銷 OS 動作。",
     firstCpu: "CPU 首樣本或來源無效時顯示未知。歷史樣本不代表目前健康。",
     refreshNote: "每 15 秒從 API 更新；重連後重新查詢。",
     identityChanged: "設備身分與 LCM 記錄的不同",

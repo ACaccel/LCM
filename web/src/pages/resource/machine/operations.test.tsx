@@ -135,7 +135,7 @@ describe("MachineControls", () => {
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText(/自動進入維護/)).toBeTruthy();
     expect(await within(dialog).findAllByText("cache")).toHaveLength(1);
-    expect(screen.getAllByText(/此操作會讓同機 LCM 與控制台離線/)).toHaveLength(1);
+    expect(screen.getAllByText(/此操作會讓同機 LCM 與主控台離線/)).toHaveLength(1);
     expect(within(dialog).queryAllByRole("checkbox")).toHaveLength(0);
     const button = await fillConfirmation("workstatio");
     expect(button.disabled).toBe(true);
