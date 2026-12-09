@@ -582,6 +582,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/attention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What needs an operator
+         * @description One list across components of what needs an operator: firing security
+         *     incidents (warning or critical) that nobody acknowledged or silenced,
+         *     deployed policies whose latest run failed, firing external alerts,
+         *     config documents whose repository change was skipped because of local
+         *     edits (unless kept), and enabled config sources whose last sync
+         *     failed. Critical items come first, then the newest. At most 200 items;
+         *     `truncated` reports more. Items disappear when their condition ends:
+         *     an acknowledged incident, a later run, a resolved alert, a resolved
+         *     conflict, a successful sync.
+         */
+        get: operations["getAttention"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/resources/{resource}/checks": {
         parameters: {
             query?: never;
@@ -3602,6 +3630,38 @@ export interface components {
             /** @description The relations the document declares, as in `ResourceDocument.spec.relations`, so a view of the whole fleet needs one request. */
             relations: components["schemas"]["Relation"][];
         };
+        Attention: {
+            /** Format: date-time */
+            generatedAt: string;
+            items: components["schemas"]["AttentionItem"][];
+            /** @description Items beyond the limit were left out. */
+            truncated: boolean;
+        };
+        AttentionItem: {
+            /** @description Unique and stable while the same condition lasts, so a client can remember a dismissal; a new failure gets a new id. */
+            id: string;
+            /** @enum {string} */
+            kind: "security" | "run" | "alert" | "conflict" | "sync";
+            /**
+             * @description What the item is about: the incident id (security), the run id
+             *     (run), the alert fingerprint (alert), `<Kind>/<name>` of the owned
+             *     document (conflict) or the config source name (sync).
+             */
+            ref: string;
+            /** @description The service (security, may be empty), policy (run), resource (alert, may be empty) or config source (conflict, sync). */
+            subject: string;
+            /** @enum {string} */
+            severity: "critical" | "warning";
+            title: components["schemas"]["Message"];
+            detail: components["schemas"]["Message"];
+            /**
+             * Format: date-time
+             * @description When the condition started; for a failed run
+             */
+            since: string;
+            /** @description How many times the source saw the condition. */
+            count: number;
+        };
         Overview: {
             /** Format: date-time */
             generatedAt: string;
@@ -5176,6 +5236,28 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getAttention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Attention"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
         };

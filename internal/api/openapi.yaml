@@ -818,6 +818,29 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /attention:
+    get:
+      tags: [Resources]
+      operationId: getAttention
+      summary: What needs an operator
+      description: |
+        One list across components of what needs an operator: firing security
+        incidents (warning or critical) that nobody acknowledged or silenced,
+        deployed policies whose latest run failed, firing external alerts,
+        config documents whose repository change was skipped because of local
+        edits (unless kept), and enabled config sources whose last sync
+        failed. Critical items come first, then the newest. At most 200 items;
+        `truncated` reports more. Items disappear when their condition ends:
+        an acknowledged incident, a later run, a resolved alert, a resolved
+        conflict, a successful sync.
+      responses:
+        "200":
+          description: The list.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Attention" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /resources/{resource}/checks:
     get:
       tags: [Monitoring]
@@ -5848,6 +5871,41 @@ components:
           type: array
           description: The relations the document declares, as in `ResourceDocument.spec.relations`, so a view of the whole fleet needs one request.
           items: { $ref: "#/components/schemas/Relation" }
+    Attention:
+      type: object
+      additionalProperties: false
+      required: [generatedAt, items, truncated]
+      properties:
+        generatedAt: { type: string, format: date-time }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/AttentionItem" }
+        truncated: { type: boolean, description: Items beyond the limit were left out. }
+    AttentionItem:
+      type: object
+      additionalProperties: false
+      required: [id, kind, ref, subject, severity, title, detail, since, count]
+      properties:
+        id:
+          type: string
+          description: Unique and stable while the same condition lasts, so a client can remember a dismissal; a new failure gets a new id.
+        kind:
+          type: string
+          enum: [security, run, alert, conflict, sync]
+        ref:
+          type: string
+          description: |
+            What the item is about: the incident id (security), the run id
+            (run), the alert fingerprint (alert), `<Kind>/<name>` of the owned
+            document (conflict) or the config source name (sync).
+        subject:
+          type: string
+          description: The service (security, may be empty), policy (run), resource (alert, may be empty) or config source (conflict, sync).
+        severity: { type: string, enum: [critical, warning] }
+        title: { $ref: "#/components/schemas/Message" }
+        detail: { $ref: "#/components/schemas/Message" }
+        since: { type: string, format: date-time, description: When the condition started; for a failed run, when it finished. }
+        count: { type: integer, minimum: 1, description: How many times the source saw the condition. }
     Overview:
       type: object
       required: [generatedAt, types, attention, resources, activeRuns, deploys, firingAlerts]
