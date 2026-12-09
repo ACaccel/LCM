@@ -138,3 +138,24 @@ func TestRecordTxCommitsWithTheChange(t *testing.T) {
 		t.Fatalf("missing actor: err = %v", err)
 	}
 }
+
+func TestSearchExcludesRoutine(t *testing.T) {
+	l := audit.New(storetest.Open(t))
+	ctx := auth.WithActor(context.Background(), auth.CLI)
+	for _, a := range append([]string{"service.deploy", "security.ingest.other"}, audit.RoutineActions...) {
+		if err := l.Record(ctx, a, "x", audit.OutcomeOK, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, err := l.Search(context.Background(), audit.Query{})
+	if err != nil || len(all) != 2+len(audit.RoutineActions) {
+		t.Fatalf("all = %d, %v", len(all), err)
+	}
+	got, err := l.Search(context.Background(), audit.Query{ExcludeRoutine: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Action != "security.ingest.other" || got[1].Action != "service.deploy" {
+		t.Errorf("without routine = %+v", got)
+	}
+}

@@ -226,11 +226,18 @@ func (s *Server) handleListAudit(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, codeBadRequest, "from must be before to", map[string]any{"param": "from"})
 		return
 	}
+	routine := true
+	if r.URL.Query().Has("routine") {
+		if routine, ok = boolParam(w, r, "routine"); !ok {
+			return
+		}
+	}
 	limit := int(limit64)
 	q := r.URL.Query()
 	entries, err := s.audit.Search(r.Context(), audit.Query{
 		Limit: limit, Before: before, From: from, To: to,
 		Actor: q.Get("actor"), Action: q.Get("action"), Target: q.Get("target"),
+		ExcludeRoutine: !routine,
 	})
 	if err != nil {
 		s.internalError(w, r, err)

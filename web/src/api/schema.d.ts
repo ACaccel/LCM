@@ -4516,6 +4516,8 @@ export interface operations {
                 action?: string;
                 /** @description Only entries whose target is exactly this, such as a resource name. */
                 target?: string;
+                /** @description `false` leaves out routine collection entries (the security component's `security.ingest`, `security.observe` and `security.traffic`). Default `true`. */
+                routine?: boolean;
             };
             header?: never;
             path?: never;

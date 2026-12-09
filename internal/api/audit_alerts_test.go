@@ -86,6 +86,10 @@ func TestAuditFilters(t *testing.T) {
 	if got := list("?to=2026-03-01T12:00:00Z"); len(got) != 0 {
 		t.Errorf("window before the epoch returned %v", got)
 	}
+	if got := list("?routine=false"); len(got) != len(all) {
+		t.Errorf("routine=false without routine entries returned %d of %d", len(got), len(all))
+	}
+	x.call("GET", v1+"/audit?routine=maybe", nil).wantError(http.StatusBadRequest, "bad_request")
 	x.call("GET", v1+"/audit?from=yesterday", nil).wantError(http.StatusBadRequest, "bad_request")
 	x.call("GET", v1+"/audit?from=2026-03-02T00:00:00Z&to=2026-03-01T00:00:00Z", nil).wantError(http.StatusBadRequest, "bad_request")
 }

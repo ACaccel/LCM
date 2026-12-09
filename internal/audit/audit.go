@@ -176,7 +176,15 @@ type Query struct {
 	Action string
 	// Target matches the target exactly, such as a resource name.
 	Target string
+	// ExcludeRoutine drops RoutineActions, the machine-to-machine entries
+	// written every minute that bury the changes people look for.
+	ExcludeRoutine bool
 }
+
+// RoutineActions are the audited actions that record routine collection
+// rather than a change: the security component's ingestion of collector
+// events and traffic, and its own periodic observation.
+var RoutineActions = []string{"security.ingest", "security.observe", "security.traffic"}
 
 // List returns entries newest first. before, when positive, restricts the
 // result to entries with a smaller ID, which makes it a stable cursor.
@@ -261,6 +269,12 @@ func (q Query) sql() (string, []any) {
 	if q.Target != "" {
 		where = append(where, `target = ?`)
 		args = append(args, q.Target)
+	}
+	if q.ExcludeRoutine {
+		where = append(where, `action NOT IN (`+strings.Repeat("?, ", len(RoutineActions)-1)+`?)`)
+		for _, a := range RoutineActions {
+			args = append(args, a)
+		}
 	}
 	query := `SELECT id, time, actor_kind, actor_id, actor_name, action, target, details, outcome FROM audit_log`
 	if len(where) > 0 {

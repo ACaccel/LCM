@@ -226,6 +226,10 @@ paths:
           in: query
           description: Only entries whose target is exactly this, such as a resource name.
           schema: { type: string }
+        - name: routine
+          in: query
+          description: "`false` leaves out routine collection entries (the security component's `security.ingest`, `security.observe` and `security.traffic`). Default `true`."
+          schema: { type: boolean }
       responses:
         "200":
           description: Entries, newest first.
