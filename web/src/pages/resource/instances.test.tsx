@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 import type { ServiceInstance } from "../../api/types";
@@ -26,7 +27,7 @@ const instance = (over: Partial<ServiceInstance>): ServiceInstance => ({
 });
 
 describe("InstancesPanel", () => {
-  it("shows each instance's state, port, health and the actions it allows", () => {
+  it("shows each instance as one row with its port and the actions it allows in a menu", async () => {
     const qc = new QueryClient();
     render(
       <QueryClientProvider client={qc}>
@@ -42,18 +43,34 @@ describe("InstancesPanel", () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    const rows = screen.getAllByRole("row");
-    const alpha = within(rows[1]!);
+    const rows = screen.getAllByRole("listitem");
+    const alpha = within(rows[0]!);
     expect(alpha.getByText("alpha")).toBeTruthy();
-    expect(alpha.getByText("4100")).toBeTruthy();
-    expect(alpha.getByText("執行中")).toBeTruthy();
-    const stop = alpha.getByRole("button", { name: "停止" }) as HTMLButtonElement;
+    expect(alpha.getByText(":4100")).toBeTruthy();
+    // The menu holds start, stop and restart; an action that cannot run says why.
+    await userEvent.click(alpha.getByRole("button", { name: "實例 alpha 的動作" }));
+    const stop = within(screen.getByRole("menu")).getByRole("menuitem", { name: /^停止/ }) as HTMLButtonElement;
     expect(stop.disabled).toBe(true);
-    expect(stop.title).toContain("最後一個執行中的實例");
-    const archive = within(rows[2]!);
+    expect(stop.textContent).toContain("最後一個執行中的實例");
+    expect((within(screen.getByRole("menu")).getByRole("menuitem", { name: "重啟" }) as HTMLButtonElement).disabled).toBe(false);
+    const archive = within(rows[1]!);
     expect(archive.getByText("已停用（由操作者停止）")).toBeTruthy();
     expect(archive.getByText("未執行")).toBeTruthy();
     // An instance without a unit yet was not stopped by an operator.
-    expect(within(rows[3]!).queryByText("已停用（由操作者停止）")).toBeNull();
+    expect(within(rows[2]!).queryByText("已停用（由操作者停止）")).toBeNull();
+  });
+
+  it("opens the action dialog of the instance chosen in its menu", async () => {
+    const qc = new QueryClient();
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <InstancesPanel detail={resourceFixture({ name: "bots" })} instances={[instance({})]} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "實例 alpha 的動作" }));
+    await userEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "重啟" }));
+    expect(within(screen.getByRole("dialog")).getByText(/alpha/)).toBeTruthy();
   });
 });

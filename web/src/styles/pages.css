@@ -623,3 +623,121 @@ textarea.autosize {
     justify-content: flex-start;
   }
 }
+
+/* Resources: list and detail */
+
+.d-neutral {
+  background: var(--muted-foreground);
+}
+
+.status-cell {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+}
+
+.status-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.status-item .dot {
+  margin-top: 0;
+  flex: none;
+}
+
+.resource-table .name-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: 8px;
+  vertical-align: middle;
+}
+
+.resource-table td.row-menu {
+  width: 1%;
+  white-space: nowrap;
+  text-align: right;
+}
+
+/* Beats the base input rule, which makes every field full width. */
+input.head-search {
+  width: 220px;
+  max-width: 100%;
+}
+
+.instance-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.instance-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.instance-list li:last-child {
+  border-bottom: 0;
+}
+
+.instance-list .dot {
+  margin-top: 0;
+  flex: none;
+}
+
+.instance-list .action-menu {
+  margin-left: auto;
+}
+
+.panel h2 .count {
+  display: inline-block;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.related-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.related-line .entry {
+  overflow-wrap: anywhere;
+}
+
+.coverage-line > summary,
+.checks-line > summary {
+  cursor: pointer;
+  padding: 2px 0;
+}
+
+.coverage-line .table-wrap,
+.checks-line > .stack {
+  margin-top: 8px;
+}
+
+@media (max-width: 650px) {
+  input.head-search {
+    width: 100%;
+  }
+
+  .resource-table .name-tags {
+    margin-left: 0;
+    display: flex;
+  }
+}

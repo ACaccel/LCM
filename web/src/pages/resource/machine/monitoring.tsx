@@ -172,15 +172,12 @@ export function MachineOverview({ resource, selector }: { resource: ResourceDeta
     <div className="stack">
       {!fresh && <div className="banner warn">{s.machine.staleNote}</div>}
       <section className="panel stack">
-        <h2>{s.machine.usage}</h2>
+        <h2 title={s.machine.firstCpu}>{s.machine.usage}</h2>
         {status.snapshot ? <UsageBars snapshot={status.snapshot} limits={limitsOf(resource)} /> : <p>{s.machine.unknown}</p>}
-        <p className="meta">{s.machine.firstCpu}</p>
       </section>
       <MachineTrendPanel resource={resource} selector={selector} />
-      <section className="panel stack">
-        <h2>{s.machine.coverage}</h2>
-        <p className="meta">{s.machine.optionalCoverage}</p>
-        <CoverageSummary rows={machineCoverageRows(resource)} source={s.machine.source} />
+      <section className="panel">
+        <CoverageSummary rows={machineCoverageRows(resource)} source={s.machine.source} note={s.machine.optionalCoverage} />
       </section>
       {status.snapshot && (
         <details className="panel">

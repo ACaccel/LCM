@@ -98,8 +98,8 @@ function ActionProgress({ id, onClose }: { id: string; onClose: () => void }) {
         </div>
       )}
       <div className="row end">
-        <Link to={`/resources/${encodeURIComponent(a.resource)}/timeline`} onClick={onClose}>
-          {s.resource.tabs.timeline}
+        <Link to={`/resources/${encodeURIComponent(a.resource)}/history`} onClick={onClose}>
+          {s.resource.tabs.history}
         </Link>
       </div>
     </div>

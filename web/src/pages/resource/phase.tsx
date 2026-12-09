@@ -6,7 +6,7 @@ import { qk } from "../../api/queries";
 import type { ResourceAction, ResourceDetail, ResourcePhase } from "../../api/types";
 import { ConfirmDialog } from "../../components/dialog";
 import { useToast } from "../../components/toast";
-import { actionLabel, reasonText } from "../../lib/actions";
+import { actionLabel } from "../../lib/actions";
 import { s } from "../../strings";
 import { confirmLabel, ImpactAcknowledgement, useImpactAck } from "./impact";
 
@@ -92,32 +92,5 @@ export function PhaseDialog({ detail, action, onClose }: { detail: ResourceDetai
         </div>
       }
     />
-  );
-}
-
-/** Buttons for the applicable phase changes; unavailable ones stay visible and explain why. */
-export function PhaseControls({ detail }: { detail: ResourceDetail }) {
-  const [action, setAction] = useState<PhaseAction | null>(null);
-  const actions = phaseActions(detail);
-  if (!actions.length) return null;
-  return (
-    <>
-      {actions.map((a) => {
-        const reason = a.available ? "" : reasonText(a, detail.state) || s.action.unavailable.notOffered;
-        return (
-          <button
-            key={a.name}
-            type="button"
-            className={`btn${a.name === "resume" ? "" : " danger"}`}
-            disabled={!a.available}
-            title={reason || undefined}
-            onClick={() => setAction(a.name)}
-          >
-            {actionLabel(a.name)}
-          </button>
-        );
-      })}
-      {action && <PhaseDialog key={action} detail={detail} action={action} onClose={() => setAction(null)} />}
-    </>
   );
 }

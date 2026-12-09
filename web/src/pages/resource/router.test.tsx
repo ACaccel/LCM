@@ -31,13 +31,12 @@ describe("router snapshot", () => {
     expect(screen.getByText("已連結")).toBeTruthy();
     expect(screen.getByText("↑ 2.0 KiB/s / ↓ 1.0 MiB/s")).toBeTruthy();
     expect(screen.getByText("↑ 1.0 GiB / ↓ 未知")).toBeTruthy();
-    // The source that failed is listed at once; the full list is behind a disclosure.
-    expect(screen.getByText("1/2 可用")).toBeTruthy();
-    const wanRow = screen.getAllByRole("cell", { name: "wan" })[0]!.closest("tr")!;
-    expect(within(wanRow).getByText("wan status request failed")).toBeTruthy();
-    const all = screen.getByText("全部來源").closest("details")!;
+    // One line says how many sources answered; the table behind it starts with the one that failed.
+    const all = screen.getByText("1/2 個觀測來源可用").closest("details")!;
     expect(all.open).toBe(false);
-    expect(within(all).getAllByRole("row")).toHaveLength(3);
+    const rows = within(all).getAllByRole("row");
+    expect(rows).toHaveLength(3);
+    expect(within(rows[1]!).getByText("wan status request failed")).toBeTruthy();
   });
 
   it("names a failed attempt instead of showing measurements as current", () => {
@@ -96,7 +95,7 @@ describe("router overview", () => {
     // The unreachable attempt has no measurements and is not plotted as zero.
     expect(container.querySelectorAll("figure circle.chart-dot")).toHaveLength(2);
     // The only disclosure is the source list; samples are read from the chart.
-    expect([...container.querySelectorAll("summary")].map((x) => x.textContent)).toEqual(["全部來源"]);
+    expect([...container.querySelectorAll("summary")].map((x) => x.textContent)).toEqual(["1/2 個觀測來源可用"]);
   });
 
   it("asks for the range that is picked, thinned to fit one page", async () => {

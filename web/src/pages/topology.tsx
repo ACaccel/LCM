@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Navigate, useLocation, useNavigate } from "react-router";
 import { resourcesQuery } from "../api/queries";
 import { ResourceGraph, TopologyLegend } from "../components/resource-graph";
-import { Empty, ErrorBox, PageHead, Spinner } from "../components/ui";
+import { Empty, ErrorBox, Spinner } from "../components/ui";
 import { buildTopology } from "../lib/topology";
 import type { Topology } from "../lib/topology";
 import { s } from "../strings";
@@ -25,10 +25,10 @@ export function TopologyEdges({ topology }: { topology: Topology }) {
   );
 }
 
-/** Every resource with the relations its document declares; click one to open it. */
-export function TopologyPage() {
+/** Every resource with the relations its document declares, drawn as a graph; click one to open it. */
+export function TopologyView() {
   const navigate = useNavigate();
-  // The list summaries carry the relations, so the whole page is one request.
+  // The list summaries carry the relations, so the whole view is one request.
   const list = useQuery(resourcesQuery());
   const [onlyLinked, setOnlyLinked] = useState(true);
   const open = useCallback((name: string) => void navigate(`/resources/${encodeURIComponent(name)}`), [navigate]);
@@ -37,12 +37,7 @@ export function TopologyPage() {
     return buildTopology(resources, new Map(resources.map((r) => [r.name, r.relations])), { onlyLinked });
   }, [list.data, onlyLinked]);
   return (
-    <div className="page">
-      <PageHead title={s.topology.title}>
-        <Link to="/resources" className="btn">
-          {s.topology.listView}
-        </Link>
-      </PageHead>
+    <div className="stack">
       <p className="meta">{s.topology.help}</p>
       <ErrorBox error={list.error} onRetry={() => void list.refetch()} />
       {list.isPending ? (
@@ -70,4 +65,12 @@ export function TopologyPage() {
       )}
     </div>
   );
+}
+
+/** The topology is a view of the resources page; its old address keeps its query string. */
+export function TopologyRedirect() {
+  const { search, hash } = useLocation();
+  const params = new URLSearchParams(search);
+  params.set("view", "topology");
+  return <Navigate replace to={{ pathname: "/resources", search: `?${params.toString()}`, hash }} />;
 }

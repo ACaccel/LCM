@@ -42,23 +42,19 @@ function CoverageTable({ rows, source }: { rows: readonly CoverageRow[]; source:
 }
 
 /**
- * How many data sources answered, with the ones that did not listed at once
- * and the complete list one click away.
+ * One line saying how many data sources answered; the table behind it lists
+ * the ones that did not first. `note` explains how the sources are judged and
+ * shows as a tooltip.
  */
-export function CoverageSummary({ rows, source }: { rows: readonly CoverageRow[]; source: string }) {
-  const problems = rows.filter((r) => !r.available);
+export function CoverageSummary({ rows, source, note }: { rows: readonly CoverageRow[]; source: string; note?: string }) {
+  const ordered = [...rows.filter((r) => !r.available), ...rows.filter((r) => r.available)];
+  const ok = rows.length - rows.filter((r) => !r.available).length;
   return (
-    <div className="stack">
-      <p>
-        <b>{s.machine.coverageSummary(rows.length - problems.length, rows.length)}</b>
-      </p>
-      {problems.length > 0 ? <CoverageTable rows={problems} source={source} /> : <p className="meta">{s.machine.coverageAllOk}</p>}
-      {rows.length > 0 && (
-        <details>
-          <summary>{s.machine.coverageAll}</summary>
-          <CoverageTable rows={rows} source={source} />
-        </details>
-      )}
-    </div>
+    <details className="coverage-line">
+      <summary title={note}>
+        <b>{s.machine.coverageSummary(ok, rows.length)}</b>
+      </summary>
+      {rows.length > 0 && <CoverageTable rows={ordered} source={source} />}
+    </details>
   );
 }

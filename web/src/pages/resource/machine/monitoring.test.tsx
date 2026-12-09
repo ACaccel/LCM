@@ -35,7 +35,9 @@ describe("machine overview", () => {
     const psi = screen.getAllByRole("row").find((row) => row.textContent?.startsWith("PSI"))!;
     expect(within(psi).getByText("未知", { exact: true })).toBeTruthy();
     expect(screen.getAllByText("journal permission denied").length).toBeGreaterThan(0);
-    expect(screen.getByText(/CPU 首樣本/)).toBeTruthy();
+    // The note on the first CPU sample is a tooltip, not a paragraph.
+    expect(screen.queryByText(/CPU 首樣本/)).toBeNull();
+    expect(screen.getByRole("heading", { name: "資源使用" }).title).toContain("CPU 首樣本");
   });
 
   it("shows CPU, memory and disk usage as bars marked with the configured limit", () => {
@@ -53,20 +55,20 @@ describe("machine overview", () => {
     expect(within(more).getByRole("meter", { name: /^inode/ })).toBeTruthy();
   });
 
-  it("summarizes the coverage, lists the sources that are not available and keeps the full list closed", () => {
+  it("folds the coverage into one line and lists the sources that are not available first in the table behind it", () => {
     stubHistory();
     render(wrap(<MachineOverview resource={freshMachine()} selector="workstation" />));
     // The fixture answers cpu, memory, filesystems and units out of nine sources.
-    expect(screen.getByText("4/9 可用")).toBeTruthy();
-    const all = screen.getByText("全部來源").closest("details")!;
-    expect(all.open).toBe(false);
-    expect(within(all).getAllByRole("row")).toHaveLength(10);
-    const section = screen.getByRole("heading", { name: "來源涵蓋狀態" }).closest("section")!;
-    const listed = within(section).getAllByRole("row").filter((row) => !all.contains(row));
-    const names = listed.slice(1).map((row) => row.querySelector("td")?.textContent ?? "");
-    expect(names.some((n) => n.startsWith("PSI"))).toBe(true);
-    expect(names.some((n) => n.startsWith("CPU"))).toBe(false);
-    expect(listed).toHaveLength(6);
+    const summary = screen.getByText("4/9 個觀測來源可用").closest("summary")!;
+    const details = summary.parentElement as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    expect(summary.title).toContain("選用來源未知不代表整機故障");
+    expect(screen.queryByRole("heading", { name: "來源涵蓋狀態" })).toBeNull();
+    const rows = within(details).getAllByRole("row");
+    expect(rows).toHaveLength(10);
+    // Sources that are not available come first; CPU answered and comes last.
+    const names = rows.slice(1).map((row) => row.querySelector("td")?.textContent ?? "");
+    expect(names.findIndex((n) => n.startsWith("PSI"))).toBeLessThan(names.findIndex((n) => n.startsWith("CPU")));
   });
 
   it("plots the trend of the range that is picked, asking the server for that range", async () => {

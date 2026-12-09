@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Relation } from "../api/types";
 import { stubGraphEnvironment } from "../test-graph-env";
 import { jsonResponse } from "./resource/test-fixtures";
-import { TopologyPage } from "./topology";
+import { TopologyRedirect, TopologyView } from "./topology";
 
 beforeEach(stubGraphEnvironment);
 afterEach(() => vi.unstubAllGlobals());
@@ -29,7 +29,7 @@ const row = (name: string, type: "service" | "machine", health: "healthy" | "dow
 
 const relations: Record<string, Relation[]> = { web: [{ type: "dependsOn", target: "db" }], db: [{ type: "runsOn", target: "host" }], host: [], alone: [] };
 
-function renderPage(list = ["web", "db", "host", "alone"]) {
+function renderPage(list = ["web", "db", "host", "alone"], entry = "/resources") {
   const reads: string[] = [];
   vi.stubGlobal("fetch", async (req: Request) => {
     const path = decodeURIComponent(new URL(req.url).pathname);
@@ -38,10 +38,11 @@ function renderPage(list = ["web", "db", "host", "alone"]) {
   });
   const router = createMemoryRouter(
     [
-      { path: "/topology", element: <TopologyPage /> },
+      { path: "/topology", element: <TopologyRedirect /> },
+      { path: "/resources", element: <TopologyView /> },
       { path: "/resources/:name", element: <p>detail page</p> },
     ],
-    { initialEntries: ["/topology"] },
+    { initialEntries: [entry] },
   );
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -51,7 +52,15 @@ function renderPage(list = ["web", "db", "host", "alone"]) {
   return { router, reads };
 }
 
-describe("topology page", () => {
+describe("topology view", () => {
+  it("keeps the query string of the old address and shows the topology view of the resources page", async () => {
+    const { router } = renderPage(undefined, "/topology?q=web");
+    await screen.findByRole("button", { name: /^開啟資源 web/ });
+    expect(router.state.location.pathname).toBe("/resources");
+    expect(new URLSearchParams(router.state.location.search).get("view")).toBe("topology");
+    expect(new URLSearchParams(router.state.location.search).get("q")).toBe("web");
+  });
+
   it("draws the declared relations built from the resource documents", async () => {
     renderPage();
     expect(await screen.findByRole("button", { name: /^開啟資源 web/ })).toBeTruthy();

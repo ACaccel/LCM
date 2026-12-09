@@ -75,7 +75,7 @@ Identity reads `changed` when the machine-id hash of a sample differs from the o
 lcm resource rebind-identity workstation --reason 'Host moved' --confirm workstation
 ```
 
-`POST /api/v1/resources/{resource}/identity/rebind` (`If-Match`, `{reason, confirm}`) and the console action on the machine's Maintenance and operations tab do the same. The request is a direct administrator request (policies are refused) and is refused unless the machine is managed, its identity reads `changed` in a fresh observation and `confirm` is the exact machine name. It then takes a new sample and, in the transaction that stores it, makes that sample's device hash the expected one. An incomplete sample (probe failure, missing identity or boot ID) or one that matches the old identity again is refused and not stored.
+`POST /api/v1/resources/{resource}/identity/rebind` (`If-Match`, `{reason, confirm}`) and the console action on the machine's *維護* tab do the same. The request is a direct administrator request (policies are refused) and is refused unless the machine is managed, its identity reads `changed` in a fresh observation and `confirm` is the exact machine name. It then takes a new sample and, in the transaction that stores it, makes that sample's device hash the expected one. An incomplete sample (probe failure, missing identity or boot ID) or one that matches the old identity again is refused and not stored.
 
 What it keeps and records:
 
@@ -110,7 +110,7 @@ Query raw history with `GET /api/v1/resources/{resource}/history`; add `?resolut
 
 Newest first means a client that stops early has the recent end of the range, which is what a trend chart needs; it reverses the pages to draw. A cursor belongs to the query that returned it. The range uses the existing `(resource, time, id)` indexes.
 
-**Event order.** `GET /api/v1/resources/{resource}/events` is oldest first by ingestion (IDs) by default. `order=desc` reads newest first by the time the event occurred, ties by ID, so events recovered after a gap sit where they happened; its cursor is opaque and continues before the last event. `from` and `to` bound the occurrence time. The console shows these events in the resource timeline ([detail tabs](resources.md#resource-detail-tabs)); there is no separate events tab.
+**Event order.** `GET /api/v1/resources/{resource}/events` is oldest first by ingestion (IDs) by default. `order=desc` reads newest first by the time the event occurred, ties by ID, so events recovered after a gap sit where they happened; its cursor is opaque and continues before the last event. `from` and `to` bound the occurrence time. The console shows these events in the resource history ([detail page](resources.md#resource-list-and-detail-page)); there is no separate events tab.
 
 ## Maintenance and power requests
 

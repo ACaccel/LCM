@@ -4,7 +4,7 @@ A policy is an `lcm/v2` `Policy` document: a graph of nodes that one trigger sta
 
 Policies are edited in the console's graph editor or as YAML, validated by the server, and take effect when deployed. The editor keeps node positions in the annotation `lcm.dev/layout`, which the engine ignores. Saving a deployed policy deploys it, so the editor first shows the diff against the running version; Ctrl+Z takes back the last deleted nodes or edges while nothing else has changed. Every run is recorded node by node and can be watched live; `lcm run <policy> --dry-run` (or the editor's dry run) plans write nodes instead of acting. Old policy and module versions are pruned by the [retention settings](../README.md#configuration).
 
-A service's *Policy* tab lists the deployed policies that act on it or listen to it. The server resolves the `resource` prop of `lifecycle.*` nodes when it is a literal or uses `params` only (the templates' `{{ params.resource }}`, including static module parameters); a node whose target depends on the trigger event is shown as decided at run time.
+A service's *紀錄* tab lists the deployed policies that act on it or listen to it (its overview names the auto-deploy and backup policies in one line). The server resolves the `resource` prop of `lifecycle.*` nodes when it is a literal or uses `params` only (the templates' `{{ params.resource }}`, including static module parameters); a node whose target depends on the trigger event is shown as decided at run time.
 
 ## Resources in policies
 
@@ -15,7 +15,7 @@ A service's *Policy* tab lists the deployed policies that act on it or listen to
 
 ## Templates
 
-Five built-in templates ([`examples/templates/`](../examples/templates), embedded in the binary) cover the common loops. Pick one from *套用範本* on a service's Policy tab or *從範本建立* on the policy list, or use the API. The target service is the parameter `resource`.
+Five built-in templates ([`examples/templates/`](../examples/templates), embedded in the binary) cover the common loops. Pick one from *套用範本* on a service's *紀錄* tab or *從範本建立* on the policy list, or use the API. The target service is the parameter `resource`.
 
 | Template | What it does |
 |---|---|

@@ -122,20 +122,26 @@ Rebooting `home-router` then lists `workstation` as a control dependent and need
 - Signals carry `resource` and `resourceType`. Kinds: `check.changed`, `health.changed`, `lifecycle.changed`, `alert`, and `resource.config.conflict` / `resource.config.invalid` from config sync.
 - The SSE stream (`GET /api/v1/events`) has the types `signal`, `run`, `node`, `timeline`, `action`, `resource` (document or phase change), `observation` (stored machine and router events) and `catalog` (policy deploy/undeploy), filtered by `resource`, `resourceId`, `policy`, `run` and `types`. SSE is best effort: reload from the API after a reconnect or `overflow`.
 
-## Resource detail tabs
+## Resource list and detail page
 
-The page header holds the name, badges (type, phase, state, health, versions, ownership) and the actions. Tabs below it:
+**List** (`/resources`). One row per resource: name (with a *僅監控* tag for services LCM only observes, i.e. the `external` adapter, and a type tag for machines and routers), one status column, the deployed version (short commit), and the latest activity (the last deployment of a service, CPU and memory of a machine). State and health share the status column: one dot and one word when they agree, both when they disagree (running but degraded). Resources with problems (health `down` or `degraded`, state `failed` or `offline`, managed only) sort first until a column is picked. A row's menu opens the detail page, and for managed services it deep-links the confirmation of deploy, restart, stop or backup (`/resources/<name>/overview?action=<action>`).
 
-| Type | Tabs |
+- A row of chips filters by type and by problems and counts each; the *篩選* popover holds the label filter (`label=key=value`), retired only (`phase=retired`), the archive list (`archived=1`) and the batch switch. Checkboxes and the [group action](#group-actions) bar appear only while batch mode is on. The search box takes `/` as its shortcut, and *建立* opens the create dialog for the chosen type (`create=<type>`; `create=1` keeps working).
+- The topology is another view of the same page (`view=topology`); `/topology` redirects to it with its query string.
+
+**Detail** (`/resources/<name>/<tab>`). The head has the name, one status sentence (state, how many checks pass, and for a service the deployed version, time and deployer), the type's common actions as buttons (service: Deploy, Restart; machine and router: Observe now) and the other actions in *更多*: a service's stop, backup, restore, roll back, run job, start (disabled with the reason, such as already running), then power requests and phase changes, destructive ones last in red. Every confirmation and impact dialog is unchanged. `?action=<name>` on any tab opens that action's dialog once and is then removed from the address; an unknown or unavailable action is ignored. Every type has four tabs:
+
+| Tab | Holds |
 |---|---|
-| service | overview, deployments, checks, timeline, policies, relations, document |
-| machine | overview, maintenance, checks, timeline, policies, relations, document |
-| router | overview, operations, checks, timeline, policies, relations, document |
+| overview | health (24-hour availability strip for a service, one line saying how many checks pass, opening the checks with their latency), instances (a service with `config.instances`; start, stop and restart of one instance in the row's menu), the type's usage and charts, the related policies (auto-deploy, backup with their triggers) and dependencies, and the technical details closed (ID, config version, created, managed by, state changed) |
+| delivery | service: deployments and backups; machine: maintenance and operations; router: operations (named *部署與備份*, *維護* and *操作*) |
+| history | the policies and relations sections (closed) and the timeline |
+| config | the resource document |
 
-- **Overview** does not repeat the header. Service: check summary, 24-hour availability strip over all checks, latest deployment. Machine: CPU, memory and disk usage bars, the CPU/memory trend with a 24 h / 7 d / 30 d switch, and the [source coverage](machines.md#events-gaps-and-history) as a summary (for example `17/19 可用`) with the sources that are not available listed and the full list behind a disclosure. Router: key status, charts (CPU/memory, WAN rate, clients, temperature) with the same range switch and coverage summary. There is no per-sample list; the chart tooltip shows the values.
+- **Overview** of a machine shows CPU, memory and disk usage bars, the CPU/memory trend with a 24 h / 7 d / 30 d switch, and the [source coverage](machines.md#events-gaps-and-history) as one line (for example `24/30 個觀測來源可用`) that opens the table with the sources that are not available first. A router shows its key status, charts (CPU/memory, WAN rate, clients, temperature) with the same range switch and coverage line. There is no per-sample list; the chart tooltip shows the values.
 - **Range switch.** Each range is one `GET .../history` request for that range (minute points, `from` = now minus the range, `step` chosen so the answer fits one page: 8 m, 56 m, 240 m), not a filter over loaded samples. See [history ranges](machines.md#events-gaps-and-history).
-- **Timeline** shows the resource's timeline. For machines and routers the stored observation events (`觀測事件`) are one more kind filter and are merged into the list by the time they occurred. The two sources page separately (`GET .../timeline` and `GET .../events?order=desc`, each with its own cursor); the console loads the stream whose oldest loaded entry is newest, and holds back entries older than that until it has loaded, so loading more never reorders what is shown. Selecting only the observation kind reads only events. The filter is the URL's `kind=observation`.
-- Old links keep working: `/resources/<name>/monitoring` opens the overview and `/resources/<name>/events` opens the timeline filtered to observation events. The security page's incident tab is separate (資安事件).
+- **History** shows the resource's timeline. For machines and routers the stored observation events (`觀測事件`) are one more kind filter and are merged into the list by the time they occurred. The two sources page separately (`GET .../timeline` and `GET .../events?order=desc`, each with its own cursor); the console loads the stream whose oldest loaded entry is newest, and holds back entries older than that until it has loaded, so loading more never reorders what is shown. Selecting only the observation kind reads only events. The filter is the URL's `kind=observation`.
+- Old links keep working and keep their query string: `deployments`, `backups`, `maintenance` and `operations` open *delivery*; `checks` and (machines, routers) `monitoring` open *overview*; `timeline`, `policies` and `relations` open *history*; `events` (machines, routers) opens *history* filtered to observation events. The security page's incident tab is separate (資安事件).
 
 ## Connections
 
