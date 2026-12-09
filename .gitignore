@@ -9,3 +9,4 @@ web/dist/
 # The restricted security helper uses the standard Python test runner.
 __pycache__/
 *.py[cod]
+web/*.tsbuildinfo
