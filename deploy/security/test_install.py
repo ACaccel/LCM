@@ -259,6 +259,16 @@ class InstallerTests(unittest.TestCase):
         self.assertIn('num_logs = 8', auditd)
         self.assertNotIn('num_logs = 5', auditd)
 
+    def test_rotated_read_only_audit_logs_need_no_change(self):
+        self.install()
+        put(self.root, '/var/log/audit/audit.log.1', 'type=DAEMON_ROTATE\n', 0o440)
+        plan = self.run_action('plan')
+        self.assertFalse([change for change in plan['changes'] if str(I.AUDIT_LOG_DIR) in change])
+        self.assertEqual(self.mode('/var/log/audit/audit.log.1'), 0o440)
+        put(self.root, '/var/log/audit/audit.log.2', 'type=DAEMON_ROTATE\n', 0o600)
+        plan = self.run_action('plan')
+        self.assertTrue([change for change in plan['changes'] if str(I.AUDIT_LOG_DIR) in change])
+
     def test_missing_packages_and_account_come_first(self):
         for tool in I.PACKAGE_TOOLS:
             (self.root / tool.lstrip('/')).unlink()

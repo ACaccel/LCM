@@ -386,7 +386,7 @@ from the reviewed checkout. Afterwards verify the component through the LCM acco
 - installs `auditd` and `aide` with `apt-get` when missing, and the system account `workstation-security` (no login shell);
 - sets `max_log_file`, `num_logs`, the rotate and `SYSLOG` actions and `log_group` in `/etc/audit/auditd.conf` and `CRON_DAILY_RUN=no` in `/etc/default/aide`, keeping every other line;
 - records, then disables, the vendor AIDE timers (`vendor-timers.json`);
-- records, then sets, `/var/log/audit` to root:workstation-security 0750 and its logs to 0640 (`audit-dir.json`);
+- records, then sets, `/var/log/audit` to root:workstation-security 0750 and its logs to 0640, leaving the read-only 0440 that auditd gives rotated logs (`audit-dir.json`);
 - loads only the managed watches: it never flushes other runtime rules and generates boot rules without `augenrules --load`;
 - validates (`nginx -t`) and reloads Nginx, and checks that the helper answers a status request.
 

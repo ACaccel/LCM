@@ -1351,8 +1351,10 @@ class Component:
         if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
             raise Blocked('{} is not a directory; review it'.format(AUDIT_LOG_DIR))
         logs = [name for name in self.host.listdir(AUDIT_LOG_DIR) if name.startswith('audit.log')]
+        # auditd makes the logs it rotates read-only (0440): the group still
+        # reads them, so they need no change.
         stale = [name for name in logs if stat.S_ISREG(self.host.info(AUDIT_LOG_DIR / name).st_mode)
-                 and (stat.S_IMODE(self.host.info(AUDIT_LOG_DIR / name).st_mode) != 0o640
+                 and (stat.S_IMODE(self.host.info(AUDIT_LOG_DIR / name).st_mode) not in (0o640, 0o440)
                       or not self.host.owner_ok(self.host.info(AUDIT_LOG_DIR / name), 0, gid))]
         if stat.S_IMODE(info.st_mode) == 0o750 and self.host.owner_ok(info, 0, gid) and not stale:
             return
