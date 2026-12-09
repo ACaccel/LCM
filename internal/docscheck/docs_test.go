@@ -1,6 +1,7 @@
 // Package docscheck checks the Markdown documentation of the repository:
-// relative links and anchors resolve, and every English page has a
-// Traditional Chinese translation with the shared language switcher.
+// relative links and anchors resolve, also from code; every English page has
+// a Traditional Chinese translation with the shared language switcher and
+// the same headings; English pages hold no CJK text; paragraphs stay short.
 package docscheck
 
 import (
@@ -22,6 +23,14 @@ const root = "../.."
 // translations is the directory of the Traditional Chinese translations of
 // README.md and docs/*.md.
 const translations = "docs/zh-TW"
+
+// packageDocs are maintainer documents kept next to their code, in English
+// only.
+var packageDocs = []string{
+	"deploy/security/README.md",
+	"internal/machine/observe/README.md",
+	"internal/machine/power/README.md",
+}
 
 func sources(t *testing.T) []string {
 	t.Helper()
@@ -62,7 +71,7 @@ func markdownFiles(t *testing.T) []string {
 	out = append(out, "README.md")
 	add("docs")
 	add(translations)
-	return out
+	return append(out, packageDocs...)
 }
 
 func read(t *testing.T, rel string) string {
