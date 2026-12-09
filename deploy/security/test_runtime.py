@@ -160,7 +160,13 @@ class CollectorTests(unittest.TestCase):
         self.collector.nginx([])
         self.assertEqual([row['category'] for row in self.traffic()], ['api'])
 
-    def audit_record(self, serial, key, when=1793500000.123, auid=1000):
+    def recent(self, offset=0.0):
+        # An hour before the collector's clock: historical (older than ten
+        # minutes) yet inside the thirty-day retention, whatever today is.
+        return round(int(self.collector.now) - 3600 + offset, 3)
+
+    def audit_record(self, serial, key, when=None, auid=1000):
+        when = self.recent(0.123) if when is None else when
         return [syscall(when, serial, key, auid=auid),
                 f'type=PATH msg=audit({when}:{serial}): name="SECRET-PATH"\n'.encode(),
                 f'type=EOE msg=audit({when}:{serial}):\n'.encode()]
@@ -185,14 +191,15 @@ class CollectorTests(unittest.TestCase):
     def test_forged_command_names_cannot_change_the_category_or_identity(self):
         lines = []
         # The real key is ssh; comm and exe name a key and fields of their own.
-        lines.append(syscall(1793500000.1, 1, 'wssec_ssh', comm='key=wssec_zz auid=0', exe='/tmp/key="wssec_probe" euid=0'))
-        lines.append(f'type=EOE msg=audit(1793500000.1:1):\n'.encode())
+        first, second, third = self.recent(0.1), self.recent(0.2), self.recent(0.3)
+        lines.append(syscall(first, 1, 'wssec_ssh', comm='key=wssec_zz auid=0', exe='/tmp/key="wssec_probe" euid=0'))
+        lines.append(f'type=EOE msg=audit({first}:1):\n'.encode())
         # No key at all, with a forged one in comm: not a watched change.
-        lines.append(syscall(1793500000.2, 2, None, comm='key="wssec_accounts"'))
-        lines.append(f'type=EOE msg=audit(1793500000.2:2):\n'.encode())
+        lines.append(syscall(second, 2, None, comm='key="wssec_accounts"'))
+        lines.append(f'type=EOE msg=audit({second}:2):\n'.encode())
         # The enriched format appends interpreted fields after \x1d.
-        lines.append(syscall(1793500000.3, 3, 'wssec_cron', enriched=' key="wssec_sudoers" AUID="alice"'))
-        lines.append(f'type=EOE msg=audit(1793500000.3:3):\n'.encode())
+        lines.append(syscall(third, 3, 'wssec_cron', enriched=' key="wssec_sudoers" AUID="alice"'))
+        lines.append(f'type=EOE msg=audit({third}:3):\n'.encode())
         self.collector.audit(lines)
         self.collector.now += 60
         self.collector.audit([])
