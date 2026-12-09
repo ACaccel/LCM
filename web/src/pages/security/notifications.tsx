@@ -3,7 +3,8 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { isApiError } from "../../api/client";
 import { notificationTestQuery, saveSettings, securitySettingsQuery, sendTestNotification, settingsHistoryQuery, sk } from "../../api/security";
-import type { SecuritySettings, TestReceipt } from "../../api/security";
+import type { Preset, SecuritySettings, TestReceipt } from "../../api/security";
+import { Disclosure } from "../../components/disclosure";
 import { Async, ErrorBox, Field } from "../../components/ui";
 import { s, sec, secLabels } from "../../strings";
 import { clearAttempt, readAttempt, saveAttempt } from "./attempts";
@@ -29,16 +30,29 @@ export function NotificationSettings() {
   );
 }
 
+const PRESETS = ["important", "all"] as const satisfies readonly Preset[];
+const GRACE_MIN = 60;
+const GRACE_MAX = 86_400;
+
 export function SettingsForm({ settings }: { settings: SecuritySettings }) {
   const [version, setVersion] = useState(settings.version);
   const [enabled, setEnabled] = useState(settings.notificationsEnabled);
+  const [preset, setPreset] = useState<Preset>(settings.preset);
+  const [grace, setGrace] = useState(settings.graceSeconds);
   const [cooldown, setCooldown] = useState(settings.cooldownSeconds);
   const [severity, setSeverity] = useState(settings.minimumSeverity);
   const [reason, setReason] = useState("");
   const qc = useQueryClient();
   const mutation = useMutation({
     mutationFn: () =>
-      saveSettings(version, { notificationsEnabled: enabled, cooldownSeconds: cooldown, minimumSeverity: severity, reason: reason.trim() }),
+      saveSettings(version, {
+        notificationsEnabled: enabled,
+        preset,
+        graceSeconds: grace,
+        cooldownSeconds: cooldown,
+        minimumSeverity: severity,
+        reason: reason.trim(),
+      }),
     onSuccess: (value) => {
       setVersion(value.version);
       setReason("");
@@ -47,9 +61,13 @@ export function SettingsForm({ settings }: { settings: SecuritySettings }) {
   });
   const allowed = settings.rootEnabled && settings.notificationConfigured;
   const outdated = settings.version !== version;
+  const graceValid = Number.isInteger(grace) && grace >= GRACE_MIN && grace <= GRACE_MAX;
+  const t = sec.ui.notify;
   function reload() {
     setVersion(settings.version);
     setEnabled(settings.notificationsEnabled);
+    setPreset(settings.preset);
+    setGrace(settings.graceSeconds);
     setCooldown(settings.cooldownSeconds);
     setSeverity(settings.minimumSeverity);
     setReason("");
@@ -75,26 +93,69 @@ export function SettingsForm({ settings }: { settings: SecuritySettings }) {
         <input type="checkbox" checked={enabled} disabled={!allowed} onChange={(e) => setEnabled(e.target.checked)} />
         {sec.notificationsEnabled}
       </label>
-      <div className="filters">
-        <Field label={sec.cooldown} htmlFor="notify-cooldown">
-          <input id="notify-cooldown" type="number" step={1} value={cooldown} onChange={(e) => setCooldown(e.target.valueAsNumber)} />
-        </Field>
-        <Field label={sec.minimumSeverity} htmlFor="notify-severity">
-          <select id="notify-severity" value={severity} onChange={(e) => setSeverity(severities.find((v) => v === e.target.value) ?? severity)}>
-            {severities.map((value) => (
-              <option key={value} value={value}>
-                {secLabels.severity[value]}
-              </option>
-            ))}
-          </select>
-        </Field>
-      </div>
+      <fieldset className="preset-choice">
+        <legend>{t.preset}</legend>
+        {PRESETS.map((value) => (
+          <label key={value} className="check">
+            <input type="radio" name="notify-preset" checked={preset === value} onChange={() => setPreset(value)} />
+            <span>
+              {t.presets[value]}
+              <span className="meta block">{t.presetHelp[value]}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      <Field label={t.grace} htmlFor="notify-grace" hint={t.graceHelp}>
+        <input
+          id="notify-grace"
+          type="number"
+          step={1}
+          min={GRACE_MIN}
+          max={GRACE_MAX}
+          value={Number.isNaN(grace) ? "" : grace}
+          onChange={(e) => setGrace(e.target.valueAsNumber)}
+        />
+      </Field>
+      <Disclosure summary={t.advanced}>
+        <div className="stack">
+          <p className="meta">{t.advancedHelp}</p>
+          <div className="filters">
+            <Field label={sec.cooldown} htmlFor="notify-cooldown">
+              <input
+                id="notify-cooldown"
+                type="number"
+                step={1}
+                value={Number.isNaN(cooldown) ? "" : cooldown}
+                disabled={preset !== "all"}
+                onChange={(e) => setCooldown(e.target.valueAsNumber)}
+              />
+            </Field>
+            <Field label={sec.minimumSeverity} htmlFor="notify-severity">
+              <select
+                id="notify-severity"
+                value={severity}
+                disabled={preset !== "all"}
+                onChange={(e) => setSeverity(severities.find((v) => v === e.target.value) ?? severity)}
+              >
+                {severities.map((value) => (
+                  <option key={value} value={value}>
+                    {secLabels.severity[value]}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+        </div>
+      </Disclosure>
       <Field label={sec.reason} htmlFor="notify-reason">
         <input id="notify-reason" required value={reason} onChange={(e) => setReason(e.target.value)} />
       </Field>
       <MutationError error={mutation.error} />
       {mutation.isSuccess && <p role="status">{sec.saved}</p>}
-      <button className="btn primary" disabled={!allowed || !reason.trim() || Number.isNaN(cooldown) || outdated || mutation.isPending}>
+      <button
+        className="btn primary"
+        disabled={!allowed || !reason.trim() || Number.isNaN(cooldown) || !graceValid || outdated || mutation.isPending}
+      >
         {sec.saveSettings}
       </button>
     </form>
@@ -151,68 +212,68 @@ export function NotificationTest({ settings }: { settings: SecuritySettings }) {
     mutation.reset();
   }
   return (
-    <section className="stack">
-      <h3>{sec.test}</h3>
-      <p className="meta">{sec.testHelp}</p>
-      {attempt ? (
-        <>
-          <p>
-            <code>{attempt.requestId}</code>
-          </p>
-          <p className="meta">{sec.retainAttempt}</p>
-          {query.data && (
-            <p role="status">
-              {sec.testState}{s.punct.colon}{query.data.state} · {sec.pending}{s.punct.colon}{String(query.data.pending)} · {sec.testReceipt}{s.punct.colon}<code>{query.data.incidentId}</code>
+    <Disclosure summary={sec.ui.notify.testSummary} open={attempt ? true : undefined}>
+      <section className="stack">
+        <p className="meta">{sec.testHelp}</p>
+        {attempt ? (
+          <>
+            <p>
+              <code>{attempt.requestId}</code>
             </p>
-          )}
-          {!query.data && <p className="banner warn">{sec.uncertain}</p>}
-          <ErrorBox error={query.error} />
-          <MutationError error={mutation.error} />
-          <div className="row">
-            <button type="button" className="btn" disabled={query.isFetching} onClick={() => void query.refetch()}>
-              {sec.queryTest}
+            <p className="meta">{sec.retainAttempt}</p>
+            {query.data && (
+              <p role="status">
+                {sec.testState}{s.punct.colon}{query.data.state} · {sec.pending}{s.punct.colon}{String(query.data.pending)} · {sec.testReceipt}{s.punct.colon}<code>{query.data.incidentId}</code>
+              </p>
+            )}
+            {!query.data && <p className="banner warn">{sec.uncertain}</p>}
+            <ErrorBox error={query.error} />
+            <MutationError error={mutation.error} />
+            <div className="row">
+              <button type="button" className="btn" disabled={query.isFetching} onClick={() => void query.refetch()}>
+                {sec.queryTest}
+              </button>
+              {missing && (
+                <button type="button" className="btn" disabled={!canTest || mutation.isPending} onClick={() => mutation.mutate(attempt)}>
+                  {sec.test}
+                </button>
+              )}
+              {query.data && isTestTerminal(query.data) && (
+                <button type="button" className="btn" onClick={close}>
+                  {sec.close}
+                </button>
+              )}
+            </div>
+          </>
+        ) : (
+          <>
+            <Field label={sec.reason} htmlFor="test-reason">
+              <input id="test-reason" value={reason} onChange={(e) => setReason(e.target.value)} />
+            </Field>
+            <label className="check">
+              <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+              {sec.confirmedTest}
+            </label>
+            <MutationError error={mutation.error} />
+            <button type="button" className="btn" disabled={!canTest || !confirmed || !reason.trim() || mutation.isPending} onClick={submit}>
+              {sec.test}
             </button>
-            {missing && (
-              <button type="button" className="btn" disabled={!canTest || mutation.isPending} onClick={() => mutation.mutate(attempt)}>
-                {sec.test}
-              </button>
-            )}
-            {query.data && isTestTerminal(query.data) && (
-              <button type="button" className="btn" onClick={close}>
-                {sec.close}
-              </button>
-            )}
-          </div>
-        </>
-      ) : (
-        <>
-          <Field label={sec.reason} htmlFor="test-reason">
-            <input id="test-reason" value={reason} onChange={(e) => setReason(e.target.value)} />
-          </Field>
-          <label className="check">
-            <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
-            {sec.confirmedTest}
-          </label>
-          <MutationError error={mutation.error} />
-          <button type="button" className="btn" disabled={!canTest || !confirmed || !reason.trim() || mutation.isPending} onClick={submit}>
-            {sec.test}
-          </button>
-        </>
-      )}
-      {storageError && (
-        <p className="banner error" role="alert">
-          {storageError}
-        </p>
-      )}
-    </section>
+          </>
+        )}
+        {storageError && (
+          <p className="banner error" role="alert">
+            {storageError}
+          </p>
+        )}
+      </section>
+    </Disclosure>
   );
 }
 
 export function SettingsHistory() {
   const q = useQuery(settingsHistoryQuery());
   return (
-    <section className="stack">
-      <h3>{sec.settingsHistory}</h3>
+    <Disclosure summary={sec.settingsHistory}>
       <Async q={q}>
         {(data) =>
           data.items.length === 0 ? (
@@ -227,6 +288,8 @@ export function SettingsHistory() {
                     <th>{sec.actor}</th>
                     <th>{sec.reason}</th>
                     <th>{sec.notifications}</th>
+                    <th>{sec.ui.notify.preset}</th>
+                    <th>{sec.ui.notify.grace}</th>
                     <th>{sec.cooldown}</th>
                     <th>{sec.minimumSeverity}</th>
                   </tr>
@@ -239,6 +302,8 @@ export function SettingsHistory() {
                       <td>{entry.actor}</td>
                       <td>{entry.reason}</td>
                       <td>{entry.notificationsEnabled ? sec.enabled : sec.disabled}</td>
+                      <td>{sec.ui.notify.presets[entry.preset]}</td>
+                      <td>{entry.graceSeconds}</td>
                       <td>{entry.cooldownSeconds}</td>
                       <td>{secLabels.severity[entry.minimumSeverity]}</td>
                     </tr>
@@ -249,6 +314,6 @@ export function SettingsHistory() {
           )
         }
       </Async>
-    </section>
+    </Disclosure>
   );
 }

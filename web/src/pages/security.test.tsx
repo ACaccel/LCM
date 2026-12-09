@@ -58,13 +58,18 @@ describe("security tabs", () => {
     }
   });
 
-  it("moves the notification settings out of host control", () => {
+  it("keeps the notification settings out of host protection", () => {
     setup("/security/notifications");
     expect(screen.getByRole("heading", { name: sec.notifications })).toBeTruthy();
     cleanup();
     setup("/security/host");
     expect(screen.queryByRole("heading", { name: sec.notifications })).toBeNull();
-    expect(screen.getByRole("heading", { name: sec.hostScope })).toBeTruthy();
+  });
+
+  it("keeps the incident deep link of the home page on the incidents tab", () => {
+    setup("/security/incidents?incident=incident-1");
+    expect(location()).toBe("/security/incidents?incident=incident-1");
+    expect(screen.getByRole("dialog")).toBeTruthy();
   });
 
   it("names an unknown tab instead of showing another one", () => {

@@ -2,6 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { trafficSeriesQuery } from "../../api/security";
 import type { Category, TrafficPoint, TrafficSeries } from "../../api/security";
+import { ChipFilter } from "../../components/chip-filter";
+import { Disclosure } from "../../components/disclosure";
 import { Async, Empty, Field } from "../../components/ui";
 import { s, sec, secLabels } from "../../strings";
 import { MachineSelect, Metric, categories, number, pickOption, showTime } from "./shared";
@@ -63,41 +65,41 @@ export function SecurityTraffic({ machineId }: { machineId: string }) {
   }
   return (
     <div className="stack">
-      <div className="filters">
-        <MachineSelect />
-        <Field label={sec.window} htmlFor="traffic-window">
-          <select id="traffic-window" value={windowKey} onChange={(e) => pickWindow(pickOption(WINDOW_KEYS, e.target.value) ?? "24h")}>
-            {WINDOW_KEYS.map((value) => (
-              <option key={value} value={value}>
-                {WINDOWS[value].label}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label={sec.category} htmlFor="traffic-category">
-          <select id="traffic-category" value={category ?? ""} onChange={(e) => setCategory(pickOption(categories, e.target.value))}>
-            <option value="">{sec.all}</option>
-            {categories.map((value) => (
-              <option key={value} value={value}>
-                {secLabels.category[value]}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label={sec.service} htmlFor="traffic-service">
-          <input
-            id="traffic-service"
-            type="search"
-            value={service}
-            placeholder={sec.all}
-            list="traffic-services"
-            onChange={(e) => setService(e.target.value)}
-          />
-          <datalist id="traffic-services">
-            <option value="__unassigned__">{sec.unassigned}</option>
-          </datalist>
-        </Field>
-      </div>
+      <ChipFilter
+        label={sec.window}
+        value={windowKey}
+        onChange={pickWindow}
+        chips={WINDOW_KEYS.map((value) => ({ value, label: WINDOWS[value].label }))}
+        moreActive={Boolean(machineId || category || service)}
+        more={
+          <div className="stack">
+            <MachineSelect />
+            <Field label={sec.category} htmlFor="traffic-category">
+              <select id="traffic-category" value={category ?? ""} onChange={(e) => setCategory(pickOption(categories, e.target.value))}>
+                <option value="">{sec.all}</option>
+                {categories.map((value) => (
+                  <option key={value} value={value}>
+                    {secLabels.category[value]}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label={sec.service} htmlFor="traffic-service">
+              <input
+                id="traffic-service"
+                type="search"
+                value={service}
+                placeholder={sec.all}
+                list="traffic-services"
+                onChange={(e) => setService(e.target.value)}
+              />
+              <datalist id="traffic-services">
+                <option value="__unassigned__">{sec.unassigned}</option>
+              </datalist>
+            </Field>
+          </div>
+        }
+      />
       <p className="meta">{sec.gaps}</p>
       <Async q={q}>{(data) => <TrafficDisplay data={data} />}</Async>
     </div>
@@ -115,6 +117,9 @@ const FIELDS = [
   [sec.responseBytes, "responseBytes"],
 ] as const;
 
+/** The first fields are the headline numbers; durations and byte counts open on demand. */
+const HEADLINE_FIELDS = 4;
+
 export function TrafficDisplay({ data }: { data: TrafficSeries }) {
   if (!data.items.length) return <Empty>{sec.noTraffic}</Empty>;
   const total = trafficTotals(data.items);
@@ -124,10 +129,17 @@ export function TrafficDisplay({ data }: { data: TrafficSeries }) {
         {showTime(data.from)}{s.punct.range}{showTime(data.to)}
       </p>
       <div className="security-metrics">
-        {FIELDS.map(([label, key]) => (
+        {FIELDS.slice(0, HEADLINE_FIELDS).map(([label, key]) => (
           <Metric key={key} label={label} value={number(total[key])} />
         ))}
       </div>
+      <Disclosure summary={sec.ui.moreNumbers}>
+        <div className="security-metrics">
+          {FIELDS.slice(HEADLINE_FIELDS).map(([label, key]) => (
+            <Metric key={key} label={label} value={number(total[key])} />
+          ))}
+        </div>
+      </Disclosure>
       <TrafficCharts data={data} />
       <details>
         <summary>{sec.chartTable}</summary>

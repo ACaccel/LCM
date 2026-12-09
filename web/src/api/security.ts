@@ -23,6 +23,12 @@ export type Severity = Incident["severity"];
 export type Source = Incident["source"];
 export type DetectionState = Incident["state"];
 export type Category = NginxLimit["category"];
+export type Tier = S["SecurityTier"];
+export type Preset = S["SecurityPreset"];
+export type SettingsUpdate = S["SecuritySettingsUpdate"];
+
+/** One condition's incidents folded together. */
+export type IncidentGroup = S["SecurityIncidentGroup"];
 
 export interface IncidentFilter {
   machineId?: string;
@@ -30,6 +36,7 @@ export interface IncidentFilter {
   source?: Source;
   severity?: Severity;
   state?: DetectionState;
+  tier?: Tier;
   from?: string;
   to?: string;
 }
@@ -115,6 +122,16 @@ export const incidentsQuery = (filter: IncidentFilter) =>
     ...poll,
   });
 
+export const incidentGroupsQuery = (range: { from: string; to?: string }) =>
+  queryOptions({
+    queryKey: [...sk.all, "incident-groups", range],
+    queryFn: async ({ signal }): Promise<IncidentGroup[]> => {
+      const data = await unwrap(client.GET("/security/incident-groups", { params: { query: range }, signal }));
+      return data.items;
+    },
+    ...poll,
+  });
+
 export const incidentQuery = (id: string) =>
   queryOptions({
     queryKey: sk.detail(id),
@@ -159,10 +176,7 @@ const ifMatch = (version: number) => ({ "If-Match": `"${version}"` });
 export const saveHandling = (id: string, version: number, body: HandlingInput) =>
   unwrap(client.PUT("/security/incidents/{id}/handling", { params: { path: { id }, header: ifMatch(version) }, body }));
 
-export const saveSettings = (
-  version: number,
-  body: { notificationsEnabled: boolean; cooldownSeconds: number; minimumSeverity: Severity; reason: string },
-) => unwrap(client.PUT("/security/settings", { params: { header: ifMatch(version) }, body }));
+export const saveSettings = (version: number, body: SettingsUpdate) => unwrap(client.PUT("/security/settings", { params: { header: ifMatch(version) }, body }));
 
 export const sendTestNotification = (body: { requestId: string; reason: string }) =>
   unwrap(client.POST("/security/test-notification", { body }));

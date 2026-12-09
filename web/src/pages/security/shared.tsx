@@ -33,17 +33,21 @@ export function showValue(value: unknown): string {
   return String(value);
 }
 
+/** How long ago an instant was, in coarse units; the exact time stays in the tooltip of the caller. */
+export function ago(iso: string | null | undefined, now: number = Date.now()): string {
+  const at = iso ? Date.parse(iso) : NaN;
+  if (!Number.isFinite(at)) return sec.unknown;
+  const minutes = Math.floor(Math.max(0, now - at) / 60_000);
+  if (minutes < 1) return sec.ui.ago.now;
+  if (minutes < 60) return sec.ui.ago.minutes(minutes);
+  if (minutes < 1440) return sec.ui.ago.hours(Math.floor(minutes / 60));
+  return sec.ui.ago.days(Math.floor(minutes / 1440));
+}
+
 export const number = (value: number | null | undefined) =>
   value === null || value === undefined || !Number.isFinite(value)
     ? sec.unknown
     : value.toLocaleString(intlLocale, { maximumFractionDigits: 2 });
-
-export function auditEnabled(value: number | null | undefined): string {
-  if (value === 0) return sec.disabled;
-  if (value === 1) return sec.enabled;
-  if (value === 2) return sec.auditLocked;
-  return sec.unknown;
-}
 
 export function stale(value: string | null | undefined): boolean {
   return !value || !Number.isFinite(Date.parse(value)) || Date.now() - Date.parse(value) > STALE_AFTER_MS;

@@ -220,7 +220,7 @@ Administrator endpoints:
 The [OpenAPI document](../internal/api/openapi.yaml) defines response schemas.
 Operational state changes are audited without secret values or raw summaries.
 
-The console groups the module into four tabs: *資安事件* (monitoring status and incidents), *流量*, *主機控制* (the helper's summary, rules, schedule and scans, or the setup guide when no helper is configured) and *通知* (notification settings). The earlier `/security/overview`, `/security/rules` and `/security/checks` addresses redirect to the incident and host tabs.
+The console opens with one status line (monitoring state, notification mode, last check; it turns red or amber and names the problem when deliveries fail, data is stale or notifications are off) and groups the module into four tabs: *事件* (unacknowledged incidents that need attention, then one row per recurring condition for the last seven days with its tier, counts and incidents), *流量*, *主機防護* (conclusion cards for auditd, AIDE and the Nginx ingress, the collection sources that have a problem, and each setting folded into a summary row that opens its form, or the setup guide when no helper is configured) and *通知* (preset, grace period and, under Advanced, cooldown, minimum level and the test notification). The earlier `/security/overview`, `/security/rules` and `/security/checks` addresses redirect to the incident and host tabs.
 
 A Konata relay (and its database) on the same workstation shares LCM's failure domain. This system
 cannot send while the host or network is down. Discord summaries are not complete

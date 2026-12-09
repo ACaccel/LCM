@@ -13,3 +13,49 @@
 /* Labels sit on one line whatever the control below them is: inputs, selects and date pickers share a height and the row aligns to the top. */
 .security-console .filters { align-items: flex-start; }
 .security-console .filters :is(input, select) { box-sizing: border-box; height: 32px; }
+
+/* Security console (console-ux): needs-attention list, grouped records, host conclusions and collapsed settings */
+.security-console section > h3 { margin: 0 0 8px; }
+.security-console h3 .count { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--muted); color: var(--muted-foreground); font-size: 11.5px; font-weight: 600; text-align: center; }
+.security-console .d-idle { background: var(--muted-foreground); opacity: 0.6; }
+.security-console .ck { color: var(--success); font-weight: 700; flex: none; }
+.security-console .state-line { display: flex; align-items: center; gap: 6px; margin: 0; }
+.security-console .state-line .dot { margin-top: 0; }
+.record-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
+.record-list > li { border-bottom: 1px solid var(--border); }
+.record-list > li:last-child { border-bottom: 0; }
+.record-list summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 9px 12px; cursor: pointer; list-style: none; }
+.record-list summary::-webkit-details-marker { display: none; }
+.record-list summary::after { content: "▸"; color: var(--muted-foreground); margin-left: auto; }
+.record-list details[open] > summary::after { content: "▾"; }
+.record-list summary .dot { margin-top: 0; flex: none; }
+.record-list summary .title { flex: 1 1 14em; min-width: 0; overflow-wrap: anywhere; }
+.record-list summary .counts { white-space: nowrap; }
+.record-incidents { padding: 0 12px 10px 32px; display: grid; gap: 6px; }
+.record-incidents ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.record-incidents li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.record-incidents li .dot { margin-top: 0; }
+.conclusions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.conclusion { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); min-width: 0; }
+.conclusion b { display: flex; align-items: center; gap: 6px; }
+.conclusion .dot { margin-top: 0; flex: none; }
+.collection-line { margin: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); padding: 9px 12px; }
+.collection-line, .collection-line > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.collection-line > summary { cursor: pointer; list-style: none; }
+.collection-line > summary::-webkit-details-marker { display: none; }
+.collection-line > summary::after { content: "▸"; color: var(--muted-foreground); }
+.collection-line[open] > summary::after { content: "▾"; }
+.collection-line ul { flex-basis: 100%; margin: 6px 0 0; padding-left: 20px; }
+.collection-line .grow, .setting-row .grow { flex: 1 1 14em; min-width: 0; }
+.collection-line .dot { margin-top: 0; flex: none; }
+.setting-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
+.setting-row { border-bottom: 1px solid var(--border); padding: 9px 12px; }
+.setting-row:last-child { border-bottom: 0; }
+.setting-row .head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.setting-row .body { margin-top: 10px; }
+.operations > summary { display: flex; flex-wrap: wrap; gap: 4px 10px; cursor: pointer; }
+.operations details { margin: 6px 0 0 12px; }
+.preset-choice { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; }
+.preset-choice legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
+.preset-choice .check { align-items: flex-start; }
+@media (max-width: 650px) { .conclusions { grid-template-columns: 1fr; } .record-incidents { padding-left: 12px; } }

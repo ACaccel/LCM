@@ -1,28 +1,35 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import type { FormEvent } from "react";
 import { Link, useSearchParams } from "react-router";
-import { incidentQuery, incidentsQuery, saveHandling, sk } from "../../api/security";
-import type { HandlingInput, Incident, IncidentFilter } from "../../api/security";
-import { Dialog } from "../../components/dialog";
-import { Async, Empty, ErrorBox, Field, Pill, Spinner } from "../../components/ui";
-import { toLocalInput } from "../../lib/format";
-import { severityView } from "../../lib/status";
-import { s, sec, secLabels } from "../../strings";
-import { MachineSelect, MutationError, pickOption, severities, showTime, sources, states, useMachineName } from "./shared";
+import { attentionQuery } from "../../api/queries";
+import { incidentGroupsQuery, incidentsQuery } from "../../api/security";
+import type { IncidentFilter, IncidentGroup } from "../../api/security";
+import type { AttentionItem } from "../../api/types";
+import { AttentionList } from "../../components/attention-list";
+import { ChipFilter } from "../../components/chip-filter";
+import { Empty, ErrorBox, Field, Spinner, Tag } from "../../components/ui";
+import { useTick } from "../../hooks";
+import { formatTime, toLocalInput } from "../../lib/format";
+import { translate } from "../../lib/messages";
+import { sec, secLabels } from "../../strings";
+import { AcknowledgeDialog, IncidentDialog, StateMark } from "./incident-details";
+import { MachineSelect, pickOption, severities, sources, states } from "./shared";
 
-const HANDLING_ACTIONS = ["acknowledge", "note", "silence", "unsilence"] as const satisfies readonly HandlingInput["action"][];
-const HANDLING_LABELS: Record<HandlingInput["action"], string> = {
-  acknowledge: sec.acknowledge,
-  note: sec.note,
-  silence: sec.silence,
-  unsilence: sec.unsilence,
-};
-const DEFAULT_SILENCE_MINUTES = 60;
+/** The records cover this long unless a time range is chosen. */
+const DEFAULT_RANGE_MS = 7 * 86_400_000;
+const HOUR_MS = 3_600_000;
 
-function toISO(value: string): string | undefined {
-  return value ? new Date(value).toISOString() : undefined;
+type Chip = "all" | "important" | "routine";
+type RecordTag = "important" | "routine" | "expected";
+
+/** Important ones notify when they open; LCM's own changes are expected, everything else is routine. */
+export function groupTag(group: Pick<IncidentGroup, "tier" | "fingerprint">): RecordTag {
+  if (group.tier === "immediate") return "important";
+  if (group.tier === "record" && group.fingerprint.endsWith(":lcm")) return "expected";
+  return "routine";
 }
+
+const toISO = (value: string): string | undefined => (value ? new Date(value).toISOString() : undefined);
 
 function filterFromParams(params: URLSearchParams, machineId: string): IncidentFilter {
   return {
@@ -36,16 +43,85 @@ function filterFromParams(params: URLSearchParams, machineId: string): IncidentF
   };
 }
 
+/** Whether a group passes the advanced filters; the groups endpoint only takes the time range itself. */
+export function matchesFilter(group: IncidentGroup, filter: IncidentFilter): boolean {
+  const latest = group.latest;
+  if (filter.source && group.source !== filter.source) return false;
+  if (filter.service) {
+    if (filter.service === "__unassigned__" ? group.service !== "" : !group.service.includes(filter.service)) return false;
+  }
+  if (filter.machineId && latest.machineId !== filter.machineId) return false;
+  if (filter.severity && latest.severity !== filter.severity) return false;
+  if (filter.state && (filter.state === "firing" ? group.firing === 0 : latest.state !== filter.state)) return false;
+  return true;
+}
+
 export function SecurityIncidents({ machineId }: { machineId: string }) {
   const [params, setParams] = useSearchParams();
-  const filter = filterFromParams(params, machineId);
-  const q = useInfiniteQuery(incidentsQuery(filter));
-  const machineName = useMachineName();
-  // The time inputs keep what was typed; only a valid, ordered range reaches the URL.
-  const [range, setRange] = useState(() => ({ from: toLocalInput(filter.from), to: toLocalInput(filter.to) }));
-  const [rangeError, setRangeError] = useState(false);
   const id = params.get("incident");
-  const rows = q.data?.pages.flatMap((page) => page.items) ?? [];
+  function closeDetails() {
+    const next = new URLSearchParams(params);
+    next.delete("incident");
+    setParams(next);
+  }
+  return (
+    <div className="stack">
+      <NeedsAttention />
+      <RecentRecords machineId={machineId} />
+      {id && <IncidentDialog id={id} onClose={closeDetails} />}
+    </div>
+  );
+}
+
+function NeedsAttention() {
+  const q = useQuery(attentionQuery());
+  const [acknowledging, setAcknowledging] = useState<AttentionItem | null>(null);
+  const items = (q.data?.items ?? []).filter((item) => item.kind === "security");
+  const t = sec.ui.attention;
+  return (
+    <section aria-labelledby="security-attention">
+      <h3 id="security-attention">
+        {t.title} {items.length > 0 && <span className="count">{items.length}</span>}
+      </h3>
+      {q.isPending && <Spinner />}
+      <ErrorBox error={q.error} onRetry={() => void q.refetch()} />
+      {q.data && items.length === 0 && <p className="banner ok">{t.empty}</p>}
+      {items.length > 0 && (
+        <AttentionList
+          items={items}
+          href={(item) => `/security/incidents?incident=${encodeURIComponent(item.ref)}`}
+          actions={(item) => (
+            <button type="button" className="btn small" onClick={() => setAcknowledging(item)}>
+              {sec.acknowledge}
+            </button>
+          )}
+        />
+      )}
+      {acknowledging && (
+        <AcknowledgeDialog
+          id={acknowledging.ref}
+          title={translate(acknowledging.title)}
+          detail={acknowledging.detail.message ? translate(acknowledging.detail) : ""}
+          onClose={() => setAcknowledging(null)}
+        />
+      )}
+    </section>
+  );
+}
+
+function RecentRecords({ machineId }: { machineId: string }) {
+  const [params, setParams] = useSearchParams();
+  const filter = filterFromParams(params, machineId);
+  const [chip, setChip] = useState<Chip>("all");
+  // The default window ends now and starts a week earlier; rounding to the hour keeps the query key stable between polls.
+  const now = useTick(60_000);
+  const hour = Math.floor(now / HOUR_MS) * HOUR_MS;
+  const range = { from: filter.from ?? new Date(hour - DEFAULT_RANGE_MS).toISOString(), to: filter.to };
+  const q = useQuery(incidentGroupsQuery(range));
+  // The time inputs keep what was typed; only a valid, ordered range reaches the URL.
+  const [typed, setTyped] = useState(() => ({ from: toLocalInput(filter.from), to: toLocalInput(filter.to) }));
+  const [rangeError, setRangeError] = useState(false);
+  const t = sec.ui.records;
 
   function apply(values: Record<string, string | undefined>) {
     const next = new URLSearchParams(params);
@@ -57,13 +133,13 @@ export function SecurityIncidents({ machineId }: { machineId: string }) {
     setParams(next, { replace: true });
   }
   function setTime(name: "from" | "to", value: string) {
-    const typed = { ...range, [name]: value };
-    setRange(typed);
+    const draft = { ...typed, [name]: value };
+    setTyped(draft);
     let from: string | undefined;
     let to: string | undefined;
     try {
-      from = toISO(typed.from);
-      to = toISO(typed.to);
+      from = toISO(draft.from);
+      to = toISO(draft.to);
     } catch {
       setRangeError(true);
       return;
@@ -75,280 +151,160 @@ export function SecurityIncidents({ machineId }: { machineId: string }) {
     setRangeError(false);
     apply({ from, to });
   }
-  function closeDetails() {
-    const next = new URLSearchParams(params);
-    next.delete("incident");
-    setParams(next);
-  }
+
+  // Firing conditions first, then the most recently active.
+  const groups = (q.data ?? [])
+    .filter((g) => matchesFilter(g, filter))
+    .sort((a, b) => Number(b.firing > 0) - Number(a.firing > 0) || Date.parse(b.latest.updatedAt) - Date.parse(a.latest.updatedAt));
+  const important = groups.filter((g) => groupTag(g) === "important").length;
+  const shown = groups.filter((g) => chip === "all" || (chip === "important") === (groupTag(g) === "important"));
+  const advanced = Boolean(filter.machineId || filter.service || filter.source || filter.severity || filter.state || filter.from || filter.to);
 
   return (
-    <div className="stack">
-      <div className="filters">
-        <MachineSelect />
-        <Field label={sec.service} htmlFor="si-service">
-          <input
-            id="si-service"
-            type="search"
-            value={filter.service ?? ""}
-            placeholder={sec.all}
-            list="security-service-options"
-            onChange={(e) => apply({ service: e.target.value })}
-          />
-          <datalist id="security-service-options">
-            <option value="__unassigned__">{sec.unassigned}</option>
-          </datalist>
-        </Field>
-        <Field label={sec.source} htmlFor="si-source">
-          <select id="si-source" value={filter.source ?? ""} onChange={(e) => apply({ source: e.target.value })}>
-            <option value="">{sec.all}</option>
-            {sources.map((value) => (
-              <option key={value} value={value}>
-                {secLabels.source[value]}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label={sec.severity} htmlFor="si-severity">
-          <select id="si-severity" value={filter.severity ?? ""} onChange={(e) => apply({ severity: e.target.value })}>
-            <option value="">{sec.all}</option>
-            {severities.map((value) => (
-              <option key={value} value={value}>
-                {secLabels.severity[value]}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label={sec.state} htmlFor="si-state">
-          <select id="si-state" value={filter.state ?? ""} onChange={(e) => apply({ state: e.target.value })}>
-            <option value="">{sec.all}</option>
-            {states.map((value) => (
-              <option key={value} value={value}>
-                {secLabels.state[value]}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label={sec.from} htmlFor="si-from">
-          <input id="si-from" type="datetime-local" value={range.from} onChange={(e) => setTime("from", e.target.value)} />
-        </Field>
-        <Field label={sec.to} htmlFor="si-to">
-          <input id="si-to" type="datetime-local" value={range.to} onChange={(e) => setTime("to", e.target.value)} />
-        </Field>
-      </div>
-      {rangeError && (
-        <p className="banner error" role="alert">
-          {sec.filterInvalid}
-        </p>
-      )}
+    <section aria-labelledby="security-records">
+      <h3 id="security-records">{t.title}</h3>
+      <ChipFilter
+        label={t.title}
+        value={chip}
+        onChange={setChip}
+        chips={[
+          { value: "all", label: t.chips.all, count: groups.length },
+          { value: "important", label: t.chips.important, count: important },
+          { value: "routine", label: t.chips.routine, count: groups.length - important },
+        ]}
+        moreActive={advanced}
+        more={
+          <div className="stack">
+            <MachineSelect />
+            <Field label={sec.service} htmlFor="si-service">
+              <input
+                id="si-service"
+                type="search"
+                value={filter.service ?? ""}
+                placeholder={sec.all}
+                list="security-service-options"
+                onChange={(e) => apply({ service: e.target.value })}
+              />
+              <datalist id="security-service-options">
+                <option value="__unassigned__">{sec.unassigned}</option>
+              </datalist>
+            </Field>
+            <Field label={sec.source} htmlFor="si-source">
+              <select id="si-source" value={filter.source ?? ""} onChange={(e) => apply({ source: e.target.value })}>
+                <option value="">{sec.all}</option>
+                {sources.map((value) => (
+                  <option key={value} value={value}>
+                    {secLabels.source[value]}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label={sec.severity} htmlFor="si-severity">
+              <select id="si-severity" value={filter.severity ?? ""} onChange={(e) => apply({ severity: e.target.value })}>
+                <option value="">{sec.all}</option>
+                {severities.map((value) => (
+                  <option key={value} value={value}>
+                    {secLabels.severity[value]}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label={sec.state} htmlFor="si-state">
+              <select id="si-state" value={filter.state ?? ""} onChange={(e) => apply({ state: e.target.value })}>
+                <option value="">{sec.all}</option>
+                {states.map((value) => (
+                  <option key={value} value={value}>
+                    {secLabels.state[value]}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label={sec.from} htmlFor="si-from">
+              <input id="si-from" type="datetime-local" value={typed.from} onChange={(e) => setTime("from", e.target.value)} />
+            </Field>
+            <Field label={sec.to} htmlFor="si-to">
+              <input id="si-to" type="datetime-local" value={typed.to} onChange={(e) => setTime("to", e.target.value)} />
+            </Field>
+            {rangeError && (
+              <p className="banner error" role="alert">
+                {sec.filterInvalid}
+              </p>
+            )}
+          </div>
+        }
+      />
       {q.isPending && <Spinner />}
       <ErrorBox error={q.error} onRetry={() => void q.refetch()} />
-      {q.data && rows.length === 0 && <Empty>{sec.emptyIncidents}</Empty>}
-      {rows.length > 0 && (
-        <div className="panel table-wrap">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>{sec.summary}</th>
-                <th>{sec.machine}</th>
-                <th>{sec.service}</th>
-                <th>{sec.source}</th>
-                <th>{sec.severity}</th>
-                <th>{sec.state}</th>
-                <th>{sec.handling}</th>
-                <th>{sec.updated}</th>
-                <th>{sec.delivery}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((item) => (
-                <IncidentRow key={item.id} item={item} params={params} machineName={machineName(item.machineId)} />
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {q.data && shown.length === 0 && <Empty>{sec.emptyIncidents}</Empty>}
+      {shown.length > 0 && (
+        <ul className="record-list" aria-label={t.title}>
+          {shown.map((group) => (
+            <GroupRow key={`${group.source}|${group.fingerprint}|${group.service}`} group={group} range={range} />
+          ))}
+        </ul>
       )}
+    </section>
+  );
+}
+
+/** "last 24 h 4 · total 40", or the time of the only occurrence. */
+function counts(group: IncidentGroup): string {
+  const t = sec.ui.records;
+  if (group.count === 1) return formatTime(group.latest.openedAt);
+  return group.recent > 0 && group.recent < group.count ? t.countsBoth(group.recent, group.count) : group.recent > 0 ? t.countsRecent(group.recent) : t.countsTotal(group.count);
+}
+
+function GroupRow({ group, range }: { group: IncidentGroup; range: { from: string; to?: string } }) {
+  const [open, setOpen] = useState(false);
+  const t = sec.ui.records;
+  const tag = groupTag(group);
+  return (
+    <li>
+      <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+        <summary>
+          <StateMark incident={{ state: group.firing > 0 ? "firing" : group.latest.state, severity: group.latest.severity }} />
+          <span className="title">{translate(group.title)}</span>
+          <Tag title={t.tagHelp[tag]}>{t.tags[tag]}</Tag>
+          <span className="meta counts">{counts(group)}</span>
+        </summary>
+        {open && <GroupIncidents group={group} range={range} />}
+      </details>
+    </li>
+  );
+}
+
+/** The incidents of one condition, fetched when the row opens. The list endpoint has no fingerprint filter, so its pages are narrowed here. */
+function GroupIncidents({ group, range }: { group: IncidentGroup; range: { from: string; to?: string } }) {
+  const [params] = useSearchParams();
+  const q = useInfiniteQuery(incidentsQuery({ source: pickOption(sources, group.source), service: group.service || "__unassigned__", ...range }));
+  const rows = (q.data?.pages.flatMap((page) => page.items) ?? []).filter((item) => item.fingerprint === group.fingerprint);
+  return (
+    <div className="record-incidents">
+      {q.isPending && <Spinner />}
+      <ErrorBox error={q.error} onRetry={() => void q.refetch()} />
+      {q.data && rows.length === 0 && !q.hasNextPage && <p className="meta">{sec.emptyIncidents}</p>}
+      <ul>
+        {rows.map((item) => {
+          const next = new URLSearchParams(params);
+          next.set("incident", item.id);
+          return (
+            <li key={item.id}>
+              <StateMark incident={item} />
+              <time dateTime={item.openedAt}>{formatTime(item.openedAt)}</time>
+              <span className="meta">{secLabels.state[item.state]}</span>
+              {item.occurrences > 1 && <span className="meta">{sec.ui.records.times(item.occurrences)}</span>}
+              <Link className="btn small link" to={{ search: next.toString() }}>
+                {sec.ui.attention.view}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
       {q.hasNextPage && (
-        <button className="btn" type="button" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>
+        <button className="btn small" type="button" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>
           {sec.more}
         </button>
       )}
-      {id && (
-        <Dialog
-          title={sec.incidents}
-          wide
-          onClose={closeDetails}
-          footer={
-            <button type="button" className="btn" onClick={closeDetails}>
-              {sec.close}
-            </button>
-          }
-        >
-          <IncidentDetails key={id} id={id} />
-        </Dialog>
-      )}
     </div>
-  );
-}
-
-function IncidentRow({ item, params, machineName }: { item: Incident; params: URLSearchParams; machineName: string | undefined }) {
-  const next = new URLSearchParams(params);
-  next.set("incident", item.id);
-  return (
-    <tr>
-      <td>
-        <Link to={{ search: next.toString() }}>{item.summary}</Link>
-      </td>
-      <td>{machineName ? <span title={item.machineId}>{machineName}</span> : <code>{item.machineId}</code>}</td>
-      <td>{item.service ? <Link to={`/resources/${encodeURIComponent(item.service)}`}>{item.service}</Link> : sec.unassigned}</td>
-      <td>{secLabels.source[item.source]}</td>
-      <td>
-        <Pill view={severityView(item.severity)} />
-      </td>
-      <td>{secLabels.state[item.state]}</td>
-      <td>
-        {item.handling.acknowledged ? sec.acknowledged : sec.notAcknowledged}
-        {item.handling.silenceUntil && (
-          <div className="meta">
-            {sec.silenceUntil} {showTime(item.handling.silenceUntil)}
-          </div>
-        )}
-      </td>
-      <td>{showTime(item.updatedAt)}</td>
-      <td>{secLabels.delivery[item.delivery]}</td>
-    </tr>
-  );
-}
-
-export function IncidentDetails({ id }: { id: string }) {
-  const q = useQuery(incidentQuery(id));
-  return (
-    <Async q={q}>
-      {({ incident, history }) => (
-        <div className="stack">
-          <h3>{incident.summary}</h3>
-          <dl className="kv">
-            <dt>{sec.state}</dt>
-            <dd>{secLabels.state[incident.state]}</dd>
-            <dt>{sec.severity}</dt>
-            <dd>
-              <Pill view={severityView(incident.severity)} />
-            </dd>
-            <dt>{sec.source}</dt>
-            <dd>{secLabels.source[incident.source]}</dd>
-            <dt>{sec.machine}</dt>
-            <dd>
-              <code>{incident.machineId}</code>
-            </dd>
-            <dt>{sec.service}</dt>
-            <dd>{incident.service || sec.unassigned}</dd>
-            <dt>{sec.opened}</dt>
-            <dd>{showTime(incident.openedAt)}</dd>
-            <dt>{sec.observed}</dt>
-            <dd>{showTime(incident.observedAt)}</dd>
-            <dt>{sec.updated}</dt>
-            <dd>{showTime(incident.updatedAt)}</dd>
-            <dt>{sec.occurrences}</dt>
-            <dd>{incident.occurrences}</dd>
-            <dt>{sec.delivery}</dt>
-            <dd>{secLabels.delivery[incident.delivery]}</dd>
-            <dt>{sec.note}</dt>
-            <dd>{incident.handling.note || "—"}</dd>
-          </dl>
-          {incident.lastError && <p className="banner error">{incident.lastError}</p>}
-          <HandlingForm incident={incident} />
-          <h3>{sec.history}</h3>
-          {history?.length ? (
-            <ol className="security-history">
-              {history.map((item) => (
-                <li key={item.id}>
-                  <strong>{item.action}</strong> · {item.actor} · {showTime(item.at)}
-                  <p>{item.reason}</p>
-                  {item.silenceUntil && (
-                    <p>
-                      {sec.silenceUntil}{s.punct.colon}{showTime(item.silenceUntil)}
-                    </p>
-                  )}
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <p className="meta">{sec.noHistory}</p>
-          )}
-        </div>
-      )}
-    </Async>
-  );
-}
-
-export function HandlingForm({ incident }: { incident: Incident }) {
-  const [reason, setReason] = useState("");
-  const [version, setVersion] = useState(incident.handling.version);
-  const [action, setAction] = useState<HandlingInput["action"]>("acknowledge");
-  const [minutes, setMinutes] = useState(DEFAULT_SILENCE_MINUTES);
-  const qc = useQueryClient();
-  const mutation = useMutation({
-    mutationFn: (input: HandlingInput) => saveHandling(incident.id, version, input),
-    onSuccess: (handling) => {
-      setVersion(handling.version);
-      setReason("");
-      void qc.invalidateQueries({ queryKey: sk.all });
-    },
-  });
-  const outdated = incident.handling.version !== version;
-  const valid = reason.trim() !== "" && (action !== "silence" || Number.isFinite(minutes));
-  function submit(e: FormEvent) {
-    e.preventDefault();
-    if (!valid) return;
-    mutation.mutate({
-      action,
-      reason: reason.trim(),
-      ...(action === "silence" ? { silenceUntil: new Date(Date.now() + minutes * 60_000).toISOString() } : {}),
-    });
-  }
-  return (
-    <form className="stack" onSubmit={submit}>
-      <p className="meta">{sec.detectionHelp}</p>
-      {outdated && (
-        <p className="banner warn">
-          {sec.conflict}
-          <button
-            type="button"
-            className="btn small"
-            onClick={() => {
-              setVersion(incident.handling.version);
-              mutation.reset();
-            }}
-          >
-            {sec.refresh}
-          </button>
-        </p>
-      )}
-      <Field label={sec.handling} htmlFor="handling-action">
-        <select
-          id="handling-action"
-          value={action}
-          onChange={(e) => setAction(HANDLING_ACTIONS.find((a) => a === e.target.value) ?? "acknowledge")}
-        >
-          {HANDLING_ACTIONS.map((value) => (
-            <option key={value} value={value}>
-              {HANDLING_LABELS[value]}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <Field label={sec.reason} htmlFor="handling-reason" hint={sec.reasonHelp}>
-        <input id="handling-reason" value={reason} required onChange={(e) => setReason(e.target.value)} />
-      </Field>
-      {action === "silence" && (
-        <Field label={sec.silenceMinutes} htmlFor="handling-minutes">
-          <input id="handling-minutes" type="number" step={1} value={minutes} onChange={(e) => setMinutes(e.target.valueAsNumber)} />
-        </Field>
-      )}
-      <MutationError error={mutation.error} />
-      {mutation.isSuccess && <p role="status">{sec.saved}</p>}
-      <button className="btn primary" type="submit" disabled={!valid || mutation.isPending || outdated}>
-        {mutation.isPending ? "…" : sec.saveHandling}
-      </button>
-    </form>
   );
 }

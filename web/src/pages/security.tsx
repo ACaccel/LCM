@@ -6,7 +6,7 @@ import { sec } from "../strings";
 import { SecurityHost } from "./security/controls";
 import { SecurityIncidents } from "./security/incidents";
 import { NotificationSettings } from "./security/notifications";
-import { SecurityStatus } from "./security/overview";
+import { SecurityStatusLine } from "./security/status";
 import { SecurityTraffic } from "./security/traffic";
 import "../styles/security.css";
 
@@ -34,6 +34,7 @@ export function SecurityPage() {
           {sec.refresh}
         </button>
       </PageHead>
+      <SecurityStatusLine />
       <nav className="tabs" aria-label={sec.title}>
         {TABS.map(([id, label]) => (
           <NavLink key={id} to={{ pathname: `/security/${id}`, search: params.toString() }} className={() => (tab === id ? "active" : "")}>
@@ -41,12 +42,7 @@ export function SecurityPage() {
           </NavLink>
         ))}
       </nav>
-      {tab === "incidents" && (
-        <div className="stack">
-          <SecurityStatus />
-          <SecurityIncidents machineId={machineId} />
-        </div>
-      )}
+      {tab === "incidents" && <SecurityIncidents machineId={machineId} />}
       {tab === "traffic" && <SecurityTraffic machineId={machineId} />}
       {tab === "host" && <SecurityHost />}
       {tab === "notifications" && <NotificationSettings />}

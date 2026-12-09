@@ -1,39 +1,242 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { hostStatusQuery } from "../../api/security";
 import type { HostAction, HostStatus, NginxLimit, Profile } from "../../api/security";
+import { Disclosure } from "../../components/disclosure";
 import { Async, Field } from "../../components/ui";
 import { s, sec } from "../../strings";
 import { HostActions, Reason } from "./host-actions";
 import type { BeginHostAction } from "./host-actions";
-import { HostSummary } from "./overview";
-import { Capability, UnknownReport, auditEnabled, number, showTime, showValue } from "./shared";
+import { Capability, HostNotConfigured, UnknownReport, number, showTime, showValue } from "./shared";
 
-/** The host control tab: what the helper reports, then the rules, scans and schedule it can change. */
+/** The host control tab: conclusions first, then the rules, scans and schedule the helper can change. */
 export function SecurityHost() {
   const q = useQuery(hostStatusQuery());
+  return <Async q={q}>{(host) => (host.configured ? <HostView host={host} /> : <HostNotConfigured />)}</Async>;
+}
+
+type Dot = "ok" | "warn" | "bad" | "idle";
+
+interface Conclusion {
+  dot: Dot;
+  value: string;
+  help: string;
+}
+
+/** What auditd reports, as the answer to "is auditing working". */
+export function auditConclusion(host: HostStatus): Conclusion {
+  const t = sec.ui.host;
+  const audit = host.audit;
+  if (audit.enabled === null) return { dot: "idle", value: sec.unknown, help: t.notReported };
+  if (audit.enabled === 0 || audit.rulesLoaded === false) return { dot: "bad", value: t.problem, help: t.auditDisabled };
+  if (audit.lost) return { dot: "warn", value: t.auditLostValue, help: t.auditLost(audit.lost) };
+  return { dot: "ok", value: t.ok, help: audit.enabled === 2 ? t.auditOkLocked : t.auditOk };
+}
+
+/** The last AIDE comparison and when the next one runs. */
+export function aideConclusion(host: HostStatus): Conclusion {
+  const t = sec.ui.host;
+  const next = host.aide.nextRunAt ? t.nextCheck(showTime(host.aide.nextRunAt)) : "";
+  switch (host.aide.result) {
+    case "clean":
+      return { dot: "ok", value: t.aideClean, help: next };
+    case "changed":
+      return { dot: "warn", value: t.aideChanged, help: next };
+    case "error":
+      return { dot: "bad", value: t.aideError, help: next };
+    case "baseline-missing":
+      return { dot: "warn", value: t.aideNoBaseline, help: next };
+    default:
+      return { dot: "idle", value: t.aideNever, help: next };
+  }
+}
+
+/** Whether the ingress only observes or also limits requests. */
+export function nginxConclusion(host: HostStatus): Conclusion {
+  const t = sec.ui.host;
+  const mode = host.nginx.mode;
+  if (!mode) return { dot: "idle", value: sec.unknown, help: t.notReported };
+  if (host.nginx.dryRunOnly || mode === "dry-run") return { dot: "idle", value: t.nginxObserve, help: t.nginxObserveHelp };
+  return { dot: "ok", value: t.nginxEnforce, help: t.nginxEnforceHelp };
+}
+
+function ConclusionCard({ label, conclusion }: { label: string; conclusion: Conclusion }) {
   return (
-    <div className="stack">
-      <HostSummary />
-      <Async q={q}>{(host) => (host.configured ? <HostForms host={host} /> : null)}</Async>
+    <div className="conclusion">
+      <span className="meta">{label}</span>
+      <b>
+        <span className={`dot d-${conclusion.dot}`} aria-hidden="true" /> {conclusion.value}
+      </b>
+      {conclusion.help && <span className="meta">{conclusion.help}</span>}
     </div>
   );
+}
+
+const isProblem = (entry: unknown): boolean => typeof entry === "object" && entry !== null && (entry as { problem?: unknown }).problem === true;
+
+/** A collector health key such as `backlog:audit`, in words. */
+export function describeHealth(key: string): string {
+  const t = sec.ui.host;
+  const fixed = t.healthKeys[key];
+  if (fixed) return fixed;
+  const [kind = "", ...rest] = key.split(":");
+  const describe = t.healthKinds[kind];
+  return describe ? describe(rest.join(":")) : key;
+}
+
+/** One line for all collection sources; only the ones with a problem open up. */
+function CollectionLine({ host }: { host: HostStatus }) {
+  const t = sec.ui.host;
+  const entries = Object.entries(host.collector.health);
+  const problems = entries.filter(([, entry]) => isProblem(entry));
+  const observed = host.collector.observedAt ? t.collected(showTime(host.collector.observedAt)) : "";
+  if (entries.length === 0) {
+    return (
+      <p className="collection-line">
+        <span className="dot d-idle" aria-hidden="true" /> {t.collectionNone}
+      </p>
+    );
+  }
+  const head =
+    problems.length === 0 ? (
+      <>
+        <span className="ck" aria-hidden="true">
+          ✓
+        </span>
+        <span className="grow">{t.collectionOk(entries.length)}</span>
+      </>
+    ) : (
+      <>
+        <span className="dot d-warn" aria-hidden="true" />
+        <span className="grow">{t.collectionProblems(problems.length, entries.length)}</span>
+      </>
+    );
+  if (problems.length === 0) {
+    return (
+      <p className="collection-line">
+        {head}
+        <span className="meta">{observed}</span>
+      </p>
+    );
+  }
+  return (
+    <details className="collection-line">
+      <summary>
+        {head}
+        <span className="meta">{observed}</span>
+      </summary>
+      <ul>
+        {problems.map(([key]) => (
+          <li key={key}>{describeHealth(key)}</li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function HostView({ host }: { host: HostStatus }) {
+  return (
+    <div className="stack">
+      {!host.available && (
+        <p className="banner warn">
+          {sec.readOnly}
+          {s.punct.colon}
+          {host.reason || sec.unavailable}
+        </p>
+      )}
+      <div className="conclusions">
+        <ConclusionCard label={sec.audit} conclusion={auditConclusion(host)} />
+        <ConclusionCard label={sec.aide} conclusion={aideConclusion(host)} />
+        <ConclusionCard label={sec.nginx} conclusion={nginxConclusion(host)} />
+      </div>
+      {host.collector.deliveryError && <p className="banner error">{host.collector.deliveryError}</p>}
+      <CollectionLine host={host} />
+      <HostForms host={host} />
+      <Disclosure>
+        <HostTechnical host={host} />
+      </Disclosure>
+    </div>
+  );
+}
+
+function HostTechnical({ host }: { host: HostStatus }) {
+  return (
+    <div className="stack">
+      <dl className="kv">
+        <dt>{sec.ui.machineId}</dt>
+        <dd>
+          <code>{host.machineId || sec.unknown}</code>
+        </dd>
+        <dt>{sec.digest}</dt>
+        <dd>
+          <code>{host.effectiveDigest || sec.unknown}</code>
+        </dd>
+        <dt>{sec.lost}</dt>
+        <dd>{number(host.audit.lost)}</dd>
+        <dt>{sec.backlog}</dt>
+        <dd>{number(host.audit.backlog)}</dd>
+        <dt>{sec.rulesLoaded}</dt>
+        <dd>{showValue(host.audit.rulesLoaded)}</dd>
+        <dt>{sec.lastRun}</dt>
+        <dd>{showTime(host.aide.lastRunAt)}</dd>
+        <dt>{sec.baseline}</dt>
+        <dd>{showTime(host.aide.baselineCreatedAt)}</dd>
+        <dt>{sec.baselineDigest}</dt>
+        <dd>
+          <code>{host.aide.baselineDigest || sec.unknown}</code>
+        </dd>
+        <dt>dry-run</dt>
+        <dd>{showValue(host.nginx.dryRunOnly)}</dd>
+        <dt>{sec.r11}</dt>
+        <dd>{showValue(host.nginx.r11Approved)}</dd>
+        <dt>{sec.queue}</dt>
+        <dd>{number(host.collector.queued)}</dd>
+        <dt>{sec.dropped}</dt>
+        <dd>{number(host.collector.dropped)}</dd>
+        <dt>{sec.lastDelivery}</dt>
+        <dd>{showTime(host.collector.lastDelivery)}</dd>
+      </dl>
+      <h4>{sec.targets}</h4>
+      <UnknownReport value={host.aide.targets} />
+      <h4>{sec.report}</h4>
+      <UnknownReport value={host.aide.reportSummary} />
+      <h4>{sec.collectionHealth}</h4>
+      <UnknownReport value={host.collector.health} />
+    </div>
+  );
+}
+
+/** One setting as a summary line; its form opens on "Adjust" and keeps the reason, preview, confirm flow. */
+function SettingRow({ title, summary, children }: { title: string; summary: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <li className="setting-row">
+      <div className="head">
+        <span className="grow">
+          <b>{title}</b> <span className="meta">{summary}</span>
+        </span>
+        <button type="button" className="btn small" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? sec.close : sec.ui.host.adjust}
+        </button>
+      </div>
+      {open && <div className="body">{children}</div>}
+    </li>
+  );
+}
+
+function enabledNames(...lists: (readonly Profile[])[]): string {
+  const names = lists.flat().filter((p) => p.enabled).map((p) => p.name);
+  return names.length ? names.join(s.punct.list) : s.common.none;
 }
 
 function HostForms({ host }: { host: HostStatus }) {
   const [draft, setDraft] = useState(host);
   const changed = draft.effectiveDigest !== host.effectiveDigest;
+  const t = sec.ui.host;
+  const schedule = host.aide.schedule;
   return (
     <div className="stack">
-      <p className="meta">
-        {sec.hostScope}{s.punct.colon}<code>{host.machineId || sec.unknown}</code> · {sec.digest}{s.punct.colon}<code>{host.effectiveDigest || sec.unknown}</code>
-      </p>
-      {!host.available && (
-        <p className="banner warn">
-          {sec.readOnly}{s.punct.colon}{host.reason || sec.unavailable}
-        </p>
-      )}
       {changed && (
         <p className="banner warn">
           {sec.conflict}
@@ -46,49 +249,31 @@ function HostForms({ host }: { host: HostStatus }) {
         {(begin, busy) => (
           <div className="stack" key={draft.effectiveDigest}>
             <fieldset className="security-fields" disabled={busy || changed}>
-              <NginxForm host={draft} begin={begin} />
-              <section className="panel stack">
-                <h2>{sec.audit}</h2>
-                <dl className="kv">
-                  <dt>{sec.status}</dt>
-                  <dd>{auditEnabled(host.audit?.enabled)}</dd>
-                  <dt>{sec.lost}</dt>
-                  <dd>{number(host.audit?.lost)}</dd>
-                  <dt>{sec.backlog}</dt>
-                  <dd>{number(host.audit?.backlog)}</dd>
-                  <dt>{sec.rulesLoaded}</dt>
-                  <dd>{showValue(host.audit?.rulesLoaded)}</dd>
-                </dl>
-                <ProfileForm host={draft} type="audit" begin={begin} />
-              </section>
-              <section className="panel stack">
-                <h2>{sec.aideProfiles}</h2>
-                <ProfileForm host={draft} type="aide" begin={begin} />
-              </section>
-              <section className="panel stack">
-                <h2>{sec.aide}</h2>
-                <dl className="kv">
-                  <dt>{sec.status}</dt>
-                  <dd>{host.aide?.result || sec.unknown}</dd>
-                  <dt>{sec.lastRun}</dt>
-                  <dd>{showTime(host.aide?.lastRunAt)}</dd>
-                  <dt>{sec.nextRun}</dt>
-                  <dd>{showTime(host.aide?.nextRunAt)}</dd>
-                  <dt>{sec.baseline}</dt>
-                  <dd>{showTime(host.aide?.baselineCreatedAt)}</dd>
-                  <dt>{sec.baselineDigest}</dt>
-                  <dd>
-                    <code>{host.aide?.baselineDigest || sec.unknown}</code>
-                  </dd>
-                </dl>
-                <h3>{sec.targets}</h3>
-                <UnknownReport value={host.aide?.targets} />
-                <h3>{sec.report}</h3>
-                <UnknownReport value={host.aide?.reportSummary} />
-              </section>
-              <ScheduleForm host={draft} begin={begin} />
-              <SimpleAction host={draft} action="aide.check" title={sec.scan} begin={begin} />
-              <SimpleAction host={draft} action="baseline.request" title={sec.baselineRequest} help={sec.baselineHelp} begin={begin} />
+              <ul className="setting-list">
+                <SettingRow title={t.rows.nginx} summary={t.rows.nginxSummary(host.nginx.limits.length, nginxConclusion(host).value)}>
+                  <NginxForm host={draft} begin={begin} />
+                </SettingRow>
+                <SettingRow title={t.rows.profiles} summary={t.rows.profilesSummary(enabledNames(host.audit.profiles, host.aide.profiles))}>
+                  <div className="stack">
+                    <h4>{sec.auditProfiles}</h4>
+                    <ProfileForm host={draft} type="audit" begin={begin} />
+                    <h4>{sec.aideProfiles}</h4>
+                    <ProfileForm host={draft} type="aide" begin={begin} />
+                  </div>
+                </SettingRow>
+                <SettingRow
+                  title={sec.schedule}
+                  summary={schedule ? t.rows.scheduleSummary(`${String(schedule.hour).padStart(2, "0")}:${String(schedule.minute).padStart(2, "0")}`) : sec.unknown}
+                >
+                  <ScheduleForm host={draft} begin={begin} />
+                </SettingRow>
+                <SettingRow title={sec.scan} summary={t.rows.scanSummary(showTime(host.aide.lastRunAt))}>
+                  <SimpleAction host={draft} action="aide.check" begin={begin} />
+                </SettingRow>
+                <SettingRow title={sec.baselineRequest} summary={t.rows.baselineSummary}>
+                  <SimpleAction host={draft} action="baseline.request" help={sec.baselineHelp} begin={begin} />
+                </SettingRow>
+              </ul>
             </fieldset>
           </div>
         )}
@@ -105,8 +290,7 @@ export function ScheduleForm({ host, begin }: { host: HostStatus; begin: BeginHo
   const [minute, setMinute] = useState<number | "">(host.aide?.schedule?.minute ?? "");
   const [reason, setReason] = useState("");
   return (
-    <section className="panel stack">
-      <h2>{sec.schedule}</h2>
+    <div className="stack">
       <p className="meta">{sec.scheduleHelp}</p>
       <Capability host={host} action="aide.schedule">
         {(disabled) => (
@@ -132,7 +316,7 @@ export function ScheduleForm({ host, begin }: { host: HostStatus; begin: BeginHo
           </form>
         )}
       </Capability>
-    </section>
+    </div>
   );
 }
 
@@ -192,17 +376,8 @@ export function NginxForm({ host, begin }: { host: HostStatus; begin: BeginHostA
     if (complete) begin("nginx.configure", { limits }, reason);
   }
   return (
-    <section className="panel stack">
-      <h2>{sec.nginx}</h2>
+    <div className="stack">
       <p className="meta">{sec.nginxHelp}</p>
-      <dl className="kv">
-        <dt>{sec.nginxMode}</dt>
-        <dd>{host.nginx?.mode || sec.unknown}</dd>
-        <dt>dry-run</dt>
-        <dd>{showValue(host.nginx?.dryRunOnly)}</dd>
-        <dt>{sec.r11}</dt>
-        <dd>{showValue(host.nginx?.r11Approved)}</dd>
-      </dl>
       <Capability host={host} action="nginx.configure">
         {(disabled) => (
           <form className="stack" onSubmit={submit}>
@@ -261,27 +436,24 @@ export function NginxForm({ host, begin }: { host: HostStatus; begin: BeginHostA
           </form>
         )}
       </Capability>
-    </section>
+    </div>
   );
 }
 
 function SimpleAction({
   host,
   action,
-  title,
   help,
   begin,
 }: {
   host: HostStatus;
   action: "aide.check" | "baseline.request";
-  title: string;
   help?: string;
   begin: BeginHostAction;
 }) {
   const [reason, setReason] = useState("");
   return (
-    <section className="panel stack">
-      <h2>{title}</h2>
+    <div className="stack">
       {help && <p className="meta">{help}</p>}
       <Capability host={host} action={action}>
         {(disabled) => (
@@ -299,6 +471,6 @@ function SimpleAction({
           </form>
         )}
       </Capability>
-    </section>
+    </div>
   );
 }

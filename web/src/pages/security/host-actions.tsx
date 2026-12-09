@@ -197,40 +197,56 @@ function PreviewDialog({
   );
 }
 
+/** The operation history as one line about the latest one; the full list opens from it. */
 export function HostOperations() {
   const q = useInfiniteQuery(hostOperationsQuery());
   const rows = q.data?.pages.flatMap((page) => page.items) ?? [];
+  const latest = rows[0];
+  const t = sec.ui.host;
   return (
-    <section className="panel stack">
-      <h2>{sec.operations}</h2>
+    <section className="stack">
       {q.isPending && <Spinner />}
       <ErrorBox error={q.error} onRetry={() => void q.refetch()} />
-      {q.data && rows.length === 0 && <p className="meta">{sec.operationEmpty}</p>}
-      {rows.map((item) => (
-        <details key={item.id}>
+      {q.data && !latest && (
+        <p className="meta">
+          {sec.operations}
+          {s.punct.colon}
+          {sec.operationEmpty}
+        </p>
+      )}
+      {latest && (
+        <details className="operations">
           <summary>
-            {sec.operationStates[item.state]} · {item.action} · {showTime(item.updatedAt)}
+            <b>{sec.operations}</b>
+            <span className="meta">{t.latestOperation(showTime(latest.updatedAt), t.actions[latest.action] ?? latest.action, sec.operationStates[latest.state])}</span>
           </summary>
-          <dl className="kv">
-            <dt>{sec.operationId}</dt>
-            <dd>
-              <code>{item.id}</code>
-            </dd>
-            <dt>{sec.reason}</dt>
-            <dd>{item.reason}</dd>
-            <dt>{sec.updated}</dt>
-            <dd>
-              {item.actor} · {showTime(item.updatedAt)}
-            </dd>
-          </dl>
-          {item.error && <p className="banner error">{item.error}</p>}
-          <UnknownReport value={item.result} />
+          {rows.map((item) => (
+            <details key={item.id}>
+              <summary>
+                {sec.operationStates[item.state]} · {t.actions[item.action] ?? item.action} · {showTime(item.updatedAt)}
+              </summary>
+              <dl className="kv">
+                <dt>{sec.operationId}</dt>
+                <dd>
+                  <code>{item.id}</code>
+                </dd>
+                <dt>{sec.reason}</dt>
+                <dd>{item.reason}</dd>
+                <dt>{sec.updated}</dt>
+                <dd>
+                  {item.actor} · {showTime(item.updatedAt)}
+                </dd>
+              </dl>
+              {item.error && <p className="banner error">{item.error}</p>}
+              <UnknownReport value={item.result} />
+            </details>
+          ))}
+          {q.hasNextPage && (
+            <button type="button" className="btn" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>
+              {sec.more}
+            </button>
+          )}
         </details>
-      ))}
-      {q.hasNextPage && (
-        <button type="button" className="btn" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>
-          {sec.more}
-        </button>
       )}
     </section>
   );

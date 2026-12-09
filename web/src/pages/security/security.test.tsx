@@ -1,18 +1,19 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { MemoryRouter, useSearchParams } from "react-router";
+import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { hostStatusQuery } from "../../api/security";
-import type { HostStatus, Incident, SecuritySettings, TrafficPoint } from "../../api/security";
-import { SecurityIncidents, HandlingForm } from "./incidents";
+import type { HostStatus, Incident, IncidentGroup, SecuritySettings, SecurityStatus, TrafficPoint } from "../../api/security";
+import { HandlingForm } from "./incident-details";
+import { SecurityIncidents, groupTag, matchesFilter } from "./incidents";
+import { SecurityStatusLine, summarizeStatus } from "./status";
 import { ProfileForm, ScheduleForm, SecurityHost } from "./controls";
 import { HostActions } from "./host-actions";
 import { NotificationTest, SettingsForm, SettingsHistory } from "./notifications";
 import { trafficTotals, TrafficDisplay } from "./traffic";
-import { resourceFixture } from "../resource/test-fixtures";
-import { sec } from "../../strings";
+import { s, sec, secLabels } from "../../strings";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const incident: Incident = { seq: 1, id: "incident-1", machineId: "machine-1", service: "", source: "aide", fingerprint: "aide-change", state: "firing", severity: "warning", summary: "Integrity differs", openedAt: "2026-11-02T01:00:00Z", observedAt: "2026-11-02T01:01:00Z", updatedAt: "2026-11-02T01:01:00Z", occurrences: 2, revision: 2, delivery: "sent", lastError: "", handling: { version: 0, acknowledged: false, note: "", silenceUntil: null, updatedAt: null, updatedBy: "" }, tier: "immediate", endedAt: null, title: { code: "security.aideChanged", params: {}, message: "File integrity changes detected (AIDE)" }, detail: { code: "", params: {}, message: "" } };
@@ -24,60 +25,199 @@ function wrap(node: ReactNode, initial = "/security/incidents") {
 }
 afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
+
+const group = (patch: Omit<Partial<IncidentGroup>, "latest"> & { latest?: Partial<Incident> }): IncidentGroup => {
+  const { latest, ...rest } = patch;
+  return {
+    source: "aide", fingerprint: "aide-change", service: "", tier: "immediate", count: 1, recent: 1, firing: 1,
+    title: incident.title, ...rest,
+    latest: { ...incident, ...latest },
+  };
+};
+const backlog = group({ source: "collector", fingerprint: "backlog:audit", tier: "sustained", count: 40, recent: 4, firing: 0, title: { code: "security.collector.backlog", params: { input: "audit" }, message: "Collector fell behind reading audit" }, latest: { source: "collector", fingerprint: "backlog:audit", state: "resolved", severity: "warning", updatedAt: "2026-11-05T01:00:00Z" } });
+const lcmChange = group({ source: "auditd", fingerprint: "change:systemd:lcm", tier: "record", count: 2, recent: 2, firing: 0, title: { code: "security.changeByLcm", params: { category: "systemd" }, message: "LCM changed systemd" }, latest: { source: "auditd", fingerprint: "change:systemd:lcm", state: "ended", tier: "record", updatedAt: "2026-11-04T01:00:00Z" } });
+const aideGroup = group({ latest: { updatedAt: "2026-11-02T01:01:00Z" } });
+const attentionItem = { id: "security:incident-1", kind: "security", ref: "incident-1", subject: "", severity: "warning", title: incident.title, detail: { code: "", params: {}, message: "" }, since: "2026-11-02T01:00:00Z", count: 2 };
+const otherItem = { ...attentionItem, id: "run:r1", kind: "run", ref: "r1", title: { code: "attention.runFailed", params: { policy: "nightly" }, message: "The latest run of nightly failed" } };
+
+describe("security status line", () => {
+  const status: SecurityStatus = { enabled: true, notificationsEnabled: true, machineId: "machine-1", pending: 0, failed: 0, overflow: 0, expired: 0, lastError: "", lastPollAt: new Date().toISOString() };
+  const live: HostStatus = { ...host, collector: { ...host.collector, observedAt: new Date().toISOString() } };
+  it("says everything is fine in one sentence", () => {
+    const summary = summarizeStatus(status, settings, live);
+    expect(summary).toMatchObject({ tone: "ok", headline: sec.ui.status.ok });
+    expect(summary.facts).toContain(sec.ui.status.notificationsOn(sec.ui.presetShort.important));
+  });
+  it("turns red on delivery failures and warns about off notifications, stale polls and a stale collector", () => {
+    expect(summarizeStatus({ ...status, failed: 2 }, settings, live)).toMatchObject({ tone: "bad", headline: sec.ui.status.deliveryFailed(2) });
+    expect(summarizeStatus({ ...status, notificationsEnabled: false }, settings, live)).toMatchObject({ tone: "warn", headline: sec.ui.status.notificationsOff });
+    expect(summarizeStatus({ ...status, lastPollAt: "2020-01-01T00:00:00Z" }, settings, live)).toMatchObject({ tone: "warn", headline: sec.ui.status.stale });
+    expect(summarizeStatus({ ...status, enabled: false }, settings, live).headline).toBe(sec.ui.status.off);
+    // The helper's own data older than five minutes means the collector stopped reporting.
+    expect(summarizeStatus(status, settings, { ...live, collector: { ...live.collector, observedAt: "2020-01-01T00:00:00Z" } })).toMatchObject({ tone: "warn", headline: sec.ui.status.collectorStale });
+    expect(summarizeStatus(status, settings, live).tone).toBe("ok");
+  });
+  it("shows the counters only under Details", async () => {
+    vi.stubGlobal("fetch", async (request: Request) => {
+      const path = new URL(request.url).pathname;
+      if (path.endsWith("/security/status")) return json({ ...status, pending: 3 });
+      if (path.endsWith("/security/settings")) return json(settings);
+      return json(live);
+    });
+    render(wrap(<SecurityStatusLine />));
+    expect(await screen.findByText(sec.ui.status.ok)).toBeTruthy();
+    const details = screen.getByText(sec.ui.status.details).closest("details");
+    expect(details?.contains(screen.getByText(sec.pending))).toBe(true);
+  });
+});
+
 describe("security incidents", () => {
-  const machines = { items: [{ ...resourceFixture({ id: "machine-1", name: "nas", type: "machine" }) }, { ...resourceFixture({ id: "machine-2", name: "gateway-host", type: "machine" }) }], nextCursor: null };
-  /** Serves the machine list and hands incident reads to `incidents`, recording their URLs. */
-  function stub(incidents: (url: URL) => Response | Promise<Response>) {
-    const urls: URL[] = [];
+  /** Serves the pages of the incidents tab and records every request. */
+  function stub(overrides: Partial<Record<string, (request: Request, url: URL) => Response | Promise<Response>>> = {}) {
+    const seen: { url: URL; method: string; body?: unknown; match: string | null }[] = [];
     vi.stubGlobal("fetch", async (request: Request) => {
       const url = new URL(request.url);
-      if (url.pathname === "/api/v1/resources") return json(machines);
-      urls.push(url);
-      return incidents(url);
+      const body = request.method === "GET" ? undefined : await request.json();
+      seen.push({ url, method: request.method, body, match: request.headers.get("If-Match") });
+      const custom = overrides[`${request.method} ${url.pathname.replace("/api/v1", "")}`];
+      if (custom) return custom(request, url);
+      switch (url.pathname) {
+        case "/api/v1/attention": return json({ generatedAt: "2026-11-05T00:00:00Z", items: [attentionItem, otherItem], truncated: false });
+        case "/api/v1/security/incident-groups": return json({ items: [backlog, aideGroup, lcmChange] });
+        case "/api/v1/security/incidents": return json({ items: [{ ...incident, id: "incident-a", fingerprint: "backlog:audit", source: "collector" }, { ...incident, id: "incident-b", fingerprint: "backlog:nginx", source: "collector" }], nextCursor: null });
+        case "/api/v1/security/incidents/incident-1/handling": return json({ ...incident.handling, version: 1, acknowledged: true });
+        case "/api/v1/security/incidents/incident-1": return json({ incident, history: [] });
+        case "/api/v1/security/settings": return json(settings);
+        default: return json({ items: [], nextCursor: null });
+      }
     });
-    return urls;
+    return seen;
   }
-  it("renders loading then a recoverable read error without claiming empty", async () => {
-    let finish: ((response: Response) => void) | undefined;
-    stub(() => new Promise<Response>((resolve) => { finish = resolve; }));
-    render(wrap(<SecurityIncidents machineId="machine-1" />));
-    expect(screen.getByRole("status")).toBeTruthy();
-    await waitFor(() => expect(finish).toBeDefined());
-    finish?.(json({ error: { message: "Read failed" } }, 503));
-    expect(await screen.findByRole("alert")).toHaveProperty("textContent", expect.stringContaining("Read failed"));
-    expect(screen.queryByText(sec.emptyIncidents)).toBeNull();
-  });
-  it("retains machine/source/severity/time filters on the next cursor page", async () => {
-    const urls = stub((url) => json({ items: url.searchParams.has("cursor") ? [{ ...incident, id: "incident-2", summary: "Next result" }] : [incident], nextCursor: url.searchParams.has("cursor") ? null : "cursor-1" }));
-    render(wrap(<SecurityIncidents machineId="machine-1" />, "/security/incidents?source=aide&severity=warning&state=firing&from=2026-11-01T00%3A00%3A00Z"));
-    await userEvent.click(await screen.findByRole("button", { name: sec.more }));
-    expect(await screen.findByText("Next result")).toBeTruthy();
-    expect(urls.at(-1)?.searchParams.get("cursor")).toBe("cursor-1");
-    for (const url of urls) expect(Object.fromEntries(url.searchParams)).toMatchObject({ machineId: "machine-1", source: "aide", severity: "warning", state: "firing", from: "2026-11-01T00:00:00Z" });
-  });
-  it("picks the machine by name, filters by its ID and applies every filter at once", async () => {
-    const urls = stub(() => json({ items: [incident], nextCursor: null }));
-    function Page() { const [params] = useSearchParams(); return <SecurityIncidents machineId={params.get("machineId") || ""} />; }
-    render(wrap(<Page />));
-    const machine = await screen.findByLabelText(sec.machine);
-    await screen.findByRole("option", { name: "gateway-host" });
-    // The incident row names its machine instead of showing the raw ID.
-    expect(await screen.findByTitle("machine-1")).toHaveProperty("textContent", "nas");
-    await userEvent.selectOptions(machine, "gateway-host");
-    await waitFor(() => expect(urls.at(-1)?.searchParams.get("machineId")).toBe("machine-2"));
-    await userEvent.selectOptions(screen.getByLabelText(sec.severity), "critical");
-    await waitFor(() => expect(Object.fromEntries(urls.at(-1)!.searchParams)).toMatchObject({ machineId: "machine-2", severity: "critical" }));
-  });
-  it("rejects reversed time filters before another read", async () => {
-    const urls = stub(() => json({ items: [], nextCursor: null }));
+  const titles = () => Array.from(document.querySelectorAll(".record-list .title")).map((node) => node.textContent);
+
+  it("lists only security items under Needs attention and acknowledges with a reason and the stored version", async () => {
+    const seen = stub();
     render(wrap(<SecurityIncidents machineId="" />));
-    await screen.findByText(sec.emptyIncidents);
-    fireEvent.change(screen.getByLabelText(sec.from), { target: { value: "2026-11-03T10:00" } });
-    await waitFor(() => expect(urls).toHaveLength(2));
-    expect(urls[1]?.searchParams.has("from")).toBe(true);
-    fireEvent.change(screen.getByLabelText(sec.to), { target: { value: "2026-11-02T10:00" } });
+    const list = await screen.findByRole("list", { name: s.overview.attention.title });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(list).getByText(/檔案完整性有變更/)).toBeTruthy();
+    await userEvent.click(within(list).getByRole("button", { name: sec.acknowledge }));
+    const dialog = await screen.findByRole("dialog");
+    const confirm = within(dialog).getByRole("button", { name: sec.acknowledge });
+    expect((confirm as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.type(within(dialog).getByLabelText(sec.ui.ack.reason), "Reviewed legitimate update");
+    await waitFor(() => expect((confirm as HTMLButtonElement).disabled).toBe(false));
+    await userEvent.click(confirm);
+    await waitFor(() => expect(seen.some((r) => r.method === "PUT")).toBe(true));
+    const put = seen.find((r) => r.method === "PUT");
+    expect(put?.url.pathname).toBe("/api/v1/security/incidents/incident-1/handling");
+    expect(put).toMatchObject({ match: '"0"', body: { action: "acknowledge", reason: "Reviewed legitimate update" } });
+  });
+  it("says so when nothing needs attention", async () => {
+    stub({ "GET /attention": () => json({ generatedAt: "2026-11-05T00:00:00Z", items: [otherItem], truncated: false }) });
+    render(wrap(<SecurityIncidents machineId="" />));
+    expect(await screen.findByText(sec.ui.attention.empty)).toBeTruthy();
+  });
+  it("folds each condition into one translated row with its tag and counts", async () => {
+    const seen = stub();
+    render(wrap(<SecurityIncidents machineId="" />));
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    // Firing conditions first, then the most recently active.
+    expect(titles()).toEqual(["檔案完整性有變更（AIDE）", "收集器讀取 audit 延遲", "LCM 部署時修改了systemd 設定"]);
+    const rows = Array.from(document.querySelectorAll(".record-list > li"));
+    expect(rows[0]?.textContent).toContain(sec.ui.records.tags.important);
+    expect(rows[1]?.textContent).toContain(sec.ui.records.tags.routine);
+    expect(rows[1]?.textContent).toContain(sec.ui.records.countsBoth(4, 40));
+    expect(rows[2]?.textContent).toContain(sec.ui.records.tags.expected);
+    // The default window is the last seven days.
+    const groups = seen.find((r) => r.url.pathname.endsWith("incident-groups"));
+    const span = Date.now() - Date.parse(groups?.url.searchParams.get("from") ?? "");
+    expect(span).toBeGreaterThan(6.9 * 86_400_000);
+    expect(span).toBeLessThan(7.1 * 86_400_000);
+  });
+  it("narrows the records with the tier chips", async () => {
+    stub();
+    render(wrap(<SecurityIncidents machineId="" />));
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    await userEvent.click(screen.getByRole("button", { name: new RegExp(sec.ui.records.chips.important) }));
+    expect(titles()).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: new RegExp(sec.ui.records.chips.routine) }));
+    expect(titles()).toHaveLength(2);
+    await userEvent.click(screen.getByRole("button", { name: new RegExp(sec.ui.records.chips.all) }));
+    expect(titles()).toHaveLength(3);
+  });
+  it("opens a group to its own incidents only", async () => {
+    const seen = stub();
+    render(wrap(<SecurityIncidents machineId="" />));
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    const row = document.querySelectorAll(".record-list > li")[1] as HTMLElement;
+    expect(within(row).queryByRole("link", { name: sec.ui.attention.view })).toBeNull();
+    await userEvent.click(within(row).getByText(/收集器讀取 audit 延遲/));
+    // Only the incident with the group's fingerprint is listed; the other condition's one is filtered out.
+    const view = await within(row).findAllByRole("link", { name: sec.ui.attention.view });
+    expect(view).toHaveLength(1);
+    expect(view[0]?.getAttribute("href")).toContain("incident=incident-a");
+    const list = seen.filter((r) => r.url.pathname === "/api/v1/security/incidents").at(-1);
+    expect(Object.fromEntries(list?.url.searchParams ?? [])).toMatchObject({ source: "collector", service: "__unassigned__" });
+    expect(list?.url.searchParams.has("from")).toBe(true);
+  });
+  it("applies the advanced filters to the records and keeps them in the URL", async () => {
+    stub();
+    render(wrap(<SecurityIncidents machineId="" />));
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    await userEvent.selectOptions(screen.getByLabelText(sec.source), "collector");
+    await waitFor(() => expect(titles()).toEqual(["收集器讀取 audit 延遲"]));
+    await userEvent.selectOptions(screen.getByLabelText(sec.source), "");
+    await userEvent.selectOptions(screen.getByLabelText(sec.state), "firing");
+    await waitFor(() => expect(titles()).toHaveLength(1));
+    await userEvent.selectOptions(screen.getByLabelText(sec.state), "ended");
+    await waitFor(() => expect(titles()).toHaveLength(1));
+    expect(titles()[0]).toBe("LCM 部署時修改了systemd 設定");
+  });
+  it("sends a chosen time range to the groups endpoint and rejects a reversed one", async () => {
+    const seen = stub();
+    render(wrap(<SecurityIncidents machineId="" />));
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    fireEvent.change(screen.getByLabelText(sec.from), { target: { value: "2026-11-01T10:00" } });
+    await waitFor(() => expect(seen.some((r) => r.url.pathname.endsWith("incident-groups") && Date.parse(r.url.searchParams.get("from") ?? "") === new Date("2026-11-01T10:00").getTime())).toBe(true));
+    const reads = seen.length;
+    fireEvent.change(screen.getByLabelText(sec.to), { target: { value: "2026-10-01T10:00" } });
     expect(await screen.findByText(sec.filterInvalid)).toBeTruthy();
-    expect(urls).toHaveLength(2);
+    expect(seen).toHaveLength(reads);
+  });
+  it("tags groups by tier and filters them by source, service and state", () => {
+    expect(groupTag(backlog)).toBe("routine");
+    expect(groupTag(aideGroup)).toBe("important");
+    expect(groupTag(lcmChange)).toBe("expected");
+    expect(groupTag({ tier: "record", fingerprint: "probe" })).toBe("routine");
+    expect(matchesFilter(backlog, { service: "__unassigned__" })).toBe(true);
+    expect(matchesFilter({ ...backlog, service: "web" }, { service: "__unassigned__" })).toBe(false);
+    expect(matchesFilter({ ...backlog, service: "web" }, { service: "we" })).toBe(true);
+    expect(matchesFilter(backlog, { state: "firing" })).toBe(false);
+    expect(matchesFilter(aideGroup, { state: "firing", machineId: "machine-1" })).toBe(true);
+    expect(matchesFilter(aideGroup, { machineId: "machine-2" })).toBe(false);
+  });
+
+  it("opens the incident of a deep link with its translated title, tier and state", async () => {
+    stub();
+    render(wrap(<SecurityIncidents machineId="" />, "/security/incidents?incident=incident-1"));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByRole("heading", { name: "檔案完整性有變更（AIDE）" })).toBeTruthy();
+    expect(within(dialog).getByText(sec.ui.tier.immediate)).toBeTruthy();
+    expect(within(dialog).getByText(new RegExp(secLabels.state.firing))).toBeTruthy();
+    // The delivery state is hidden when it is the normal one; the collector's English summary is under the technical details.
+    expect(within(dialog).queryByText(secLabels.delivery.sent)).toBeNull();
+    expect(within(dialog).getByText("Integrity differs").closest("details")).not.toBeNull();
+  });
+  it("shows an ended incident as ended, a failed delivery and a sustained tier explanation", async () => {
+    const ended: Incident = { ...incident, state: "ended", endedAt: "2026-11-03T01:00:00Z", tier: "sustained", delivery: "failed" };
+    stub({ "GET /security/incidents/incident-1": () => json({ incident: ended, history: [] }) });
+    render(wrap(<SecurityIncidents machineId="" />, "/security/incidents?incident=incident-1"));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText(new RegExp(secLabels.state.ended))).toBeTruthy();
+    expect(within(dialog).queryByText(new RegExp(secLabels.state.firing))).toBeNull();
+    expect(within(dialog).getByText(sec.ui.tier.sustained(sec.ui.duration(900)))).toBeTruthy();
+    expect(within(dialog).getByText(secLabels.delivery.failed)).toBeTruthy();
   });
   it("requires a reason and acknowledges with quoted version without resolving detection", async () => {
     const seen: { body: unknown; match: string | null }[] = [];
@@ -111,7 +251,7 @@ describe("traffic observations", () => {
 
 describe("notification operations", () => {
   it("shows persisted notification version history and actor reasons", async () => {
-    vi.stubGlobal("fetch", async () => json({ items: [{ version: 3, actor: "operator", at: "2026-11-02T01:00:00Z", reason: "Reviewed notification scope", notificationsEnabled: true, cooldownSeconds: 900, minimumSeverity: "warning" }] }));
+    vi.stubGlobal("fetch", async () => json({ items: [{ version: 3, actor: "operator", at: "2026-11-02T01:00:00Z", reason: "Reviewed notification scope", notificationsEnabled: true, preset: "important", graceSeconds: 900, cooldownSeconds: 900, minimumSeverity: "warning" }] }));
     render(wrap(<SettingsHistory />));
     expect(await screen.findByText("Reviewed notification scope")).toBeTruthy(); expect(screen.getByText("operator")).toBeTruthy();
   });
@@ -120,7 +260,26 @@ describe("notification operations", () => {
     vi.stubGlobal("fetch", async (request: Request) => { body = await request.json(); match = request.headers.get("If-Match"); return json({ ...settings, version: 4 }); });
     render(wrap(<SettingsForm settings={settings} />));
     await userEvent.type(screen.getByLabelText(sec.reason), "Reduce repeated warnings"); await userEvent.click(screen.getByRole("button", { name: sec.saveSettings }));
-    await waitFor(() => expect(body).toMatchObject({ reason: "Reduce repeated warnings", cooldownSeconds: 900 })); expect(match).toBe('"3"');
+    await waitFor(() => expect(body).toMatchObject({ reason: "Reduce repeated warnings", cooldownSeconds: 900, preset: "important", graceSeconds: 900 })); expect(match).toBe('"3"');
+  });
+  it("sends the chosen preset and grace period and keeps the advanced fields for Everything only", async () => {
+    let body: unknown;
+    vi.stubGlobal("fetch", async (request: Request) => { body = await request.json(); return json({ ...settings, version: 4 }); });
+    render(wrap(<SettingsForm settings={settings} />));
+    expect((screen.getByLabelText(sec.cooldown) as HTMLInputElement).disabled).toBe(true);
+    await userEvent.click(screen.getByRole("radio", { name: new RegExp(sec.ui.notify.presets.all) }));
+    expect((screen.getByLabelText(sec.cooldown) as HTMLInputElement).disabled).toBe(false);
+    fireEvent.change(screen.getByLabelText(sec.ui.notify.grace), { target: { value: "1800" } });
+    await userEvent.type(screen.getByLabelText(sec.reason), "Notify everything"); await userEvent.click(screen.getByRole("button", { name: sec.saveSettings }));
+    await waitFor(() => expect(body).toMatchObject({ preset: "all", graceSeconds: 1800, minimumSeverity: "info", cooldownSeconds: 900, notificationsEnabled: true }));
+  });
+  it("refuses a grace period outside 60 to 86400 seconds", async () => {
+    render(wrap(<SettingsForm settings={settings} />));
+    await userEvent.type(screen.getByLabelText(sec.reason), "Short grace");
+    const save = screen.getByRole("button", { name: sec.saveSettings }) as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    for (const value of ["59", "86401"]) { fireEvent.change(screen.getByLabelText(sec.ui.notify.grace), { target: { value } }); expect(save.disabled).toBe(true); }
+    fireEvent.change(screen.getByLabelText(sec.ui.notify.grace), { target: { value: "60" } }); expect(save.disabled).toBe(false);
   });
   it("respects root disable and unconfigured destination", () => {
     render(wrap(<SettingsForm settings={{ ...settings, rootEnabled: false, notificationConfigured: false }} />));
@@ -155,6 +314,48 @@ describe("host controls", () => {
     expect(interval({ state: { data: unconfigured } })).toBe(false);
     expect(interval({ state: { data: host } })).toBeGreaterThan(0);
     expect(interval({ state: {} })).toBeGreaterThan(0);
+  });
+  it("answers the three host questions and folds healthy collection sources into one line", async () => {
+    const health = { "input:audit": { problem: false }, "input:nginx": { problem: false }, "stale:aide": { problem: false } };
+    vi.stubGlobal("fetch", async () => json({ ...host, aide: { ...host.aide, result: "changed", nextRunAt: "2026-11-06T04:28:00Z" }, nginx: { ...host.nginx, mode: "dry-run" }, collector: { ...host.collector, health } }));
+    render(wrap(<SecurityHost />));
+    expect(await screen.findByText(sec.ui.host.auditOk)).toBeTruthy();
+    expect(screen.getByText(sec.ui.host.aideChanged)).toBeTruthy();
+    expect(screen.getByText(sec.ui.host.nginxObserve)).toBeTruthy();
+    expect(screen.getByText(sec.ui.host.collectionOk(3))).toBeTruthy();
+    // The raw health JSON only exists under the technical details.
+    expect(screen.queryByText(/"input:audit"/)?.closest("details")?.querySelector("summary")?.textContent).toBe(s.common.technicalDetails);
+  });
+  it("lists only the failing collection sources, explained", async () => {
+    const health = { "input:audit": { problem: false }, "backlog:nginx": { problem: true }, "audit:loss": { problem: true } };
+    vi.stubGlobal("fetch", async () => json({ ...host, audit: { ...host.audit, lost: 4 }, collector: { ...host.collector, health } }));
+    render(wrap(<SecurityHost />));
+    expect(await screen.findByText(sec.ui.host.collectionProblems(2, 3))).toBeTruthy();
+    expect(screen.getByText(sec.ui.host.healthKinds.backlog!("nginx"))).toBeTruthy();
+    expect(screen.getByText(sec.ui.host.healthKeys["audit:loss"]!)).toBeTruthy();
+    expect(screen.queryByText(sec.ui.host.healthKinds.input!("audit"))).toBeNull();
+    expect(screen.getByText(sec.ui.host.auditLostValue)).toBeTruthy();
+  });
+  it("shows each setting as one summary row and opens its form on Adjust with the reason, preview flow intact", async () => {
+    vi.stubGlobal("fetch", async (request: Request) => (new URL(request.url).pathname.endsWith("/operations") ? json({ items: [], nextCursor: null }) : json(host)));
+    render(wrap(<SecurityHost />));
+    expect(await screen.findByText(sec.ui.host.rows.nginx)).toBeTruthy();
+    expect(screen.queryByLabelText(sec.reason)).toBeNull();
+    expect(screen.getByText(sec.ui.host.rows.scheduleSummary("04:20"))).toBeTruthy();
+    const adjust = screen.getAllByRole("button", { name: sec.ui.host.adjust });
+    expect(adjust).toHaveLength(5);
+    await userEvent.click(adjust[2]!);
+    expect(screen.getByRole("button", { name: sec.scheduleAction })).toBeTruthy();
+    expect(screen.getAllByLabelText(sec.reason)).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: sec.close }));
+    expect(screen.queryByLabelText(sec.reason)).toBeNull();
+  });
+  it("folds the operation history into one latest line", async () => {
+    const operation = { id: "op-1", seq: 1, action: "baseline.request", state: "succeeded", reason: "Rebuild", actor: "operator", createdAt: "2026-11-14T01:00:00Z", updatedAt: "2026-11-14T01:00:00Z", result: "", error: "", previewHash: "", effectiveDigest: "" };
+    vi.stubGlobal("fetch", async (request: Request) => (new URL(request.url).pathname.endsWith("/operations") ? json({ items: [operation], nextCursor: null }) : json(host)));
+    render(wrap(<SecurityHost />));
+    expect((await screen.findAllByText(new RegExp(sec.ui.host.actions["baseline.request"]!))).length).toBeGreaterThan(0);
+    expect(screen.getByText(sec.operations).closest("details")?.className).toBe("operations");
   });
   it("shows helper absence as read-only and never sends a scan", () => {
     const begin = vi.fn(); render(wrap(<ScheduleForm host={{ ...host, available: false, reason: "Helper not installed" }} begin={begin} />));
