@@ -181,6 +181,18 @@ export const deploymentsQuery = (ref: string) =>
     queryFn: () => unwrap(client.GET("/resources/{resource}/deployments", { params: { path: { resource: ref }, query: { limit: 100 } } })),
   });
 
+export const BACKUPS_PAGE = 50;
+
+/** Backup records of a service page by page, newest first; under the backups key so the same events refresh it. */
+export const backupPagesQuery = (ref: string) =>
+  infiniteQueryOptions({
+    queryKey: [...qk.resourceBackups(ref), "pages"] as const,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) =>
+      unwrap(client.GET("/resources/{resource}/backups", { params: { path: { resource: ref }, query: { limit: BACKUPS_PAGE, cursor: pageParam } } })),
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+  });
+
 export const backupsQuery = (ref: string) =>
   queryOptions({
     queryKey: qk.resourceBackups(ref),

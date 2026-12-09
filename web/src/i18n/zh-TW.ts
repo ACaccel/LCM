@@ -644,6 +644,10 @@ const s = {
     },
     applyTemplate: "套用範本",
   },
+    removedRecords: (n: number, more: boolean) => `已移除的備份紀錄 ${n} 筆${more ? "（已載入的部分）" : ""}`,
+    removedHelp: "這些備份已依保留規則從主機刪除，無法還原；紀錄保留一段時間供查閱。",
+    noneKept: "目前沒有可還原的備份，舊備份都已被保留規則移除。",
+    more: "載入更早的紀錄",
   templates: {
     title: "從範本建立 policy",
     fromTemplate: "從範本建立",

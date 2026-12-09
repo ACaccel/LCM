@@ -83,15 +83,46 @@ describe("backups tab", () => {
     expect(screen.getAllByText(/command bin\/dump --all/)[0]?.textContent).toContain("指令輸出只保存，不會還原");
     expect(screen.getAllByText("2 個項目（連結、裝置、socket、pipe）沒有納入備份").length).toBeGreaterThan(0);
     expect(screen.getAllByText("5.0 MiB", { selector: "td" })).toHaveLength(2);
-    expect(screen.getByText("已被保留規則移除")).toBeTruthy();
+    // The removed set is folded away under one closed line, without a restore button.
+    const removed = screen.getByText("已移除的備份紀錄 1 筆").closest("details")!;
+    expect(removed.open).toBe(false);
+    expect(within(removed).getByText("20261030T120000Z-deadbeef")).toBeTruthy();
+    expect(within(removed).queryByRole("button", { name: "還原到此備份" })).toBeNull();
 
     const buttons = screen.getAllByRole("button", { name: "還原到此備份" });
-    // The restore row has no button; the removed set's is disabled.
-    expect(buttons).toHaveLength(3);
-    expect(buttons.map((b) => (b as HTMLButtonElement).disabled)).toEqual([false, true, false]);
-    expect(buttons[1]?.getAttribute("title")).toContain("已被保留規則移除");
+    // The restore row has no button.
+    expect(buttons).toHaveLength(2);
+    expect(buttons.map((b) => (b as HTMLButtonElement).disabled)).toEqual([false, false]);
     await user.click(buttons[0]!);
     expect(restore).toHaveBeenCalledWith(PRE);
+  });
+
+  it("loads older records page by page", async () => {
+    const user = userEvent.setup();
+    const cursors: (string | null)[] = [];
+    vi.stubGlobal("fetch", async (req: Request) => {
+      const cursor = new URL(req.url).searchParams.get("cursor");
+      cursors.push(cursor);
+      return cursor
+        ? jsonResponse({ items: [backup({ id: 1, backupId: "20261001T120000Z-00000001" })], nextCursor: null })
+        : jsonResponse({ items: [backup({ id: 2 })], nextCursor: "next" });
+    });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <BackupsTab resource="web" canRestore onRestore={() => undefined} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await user.click(await screen.findByRole("button", { name: "載入更早的紀錄" }));
+    expect(await screen.findByText("20261001T120000Z-00000001")).toBeTruthy();
+    expect(cursors).toEqual([null, "next"]);
+    expect(screen.queryByRole("button", { name: "載入更早的紀錄" })).toBeNull();
+  });
+
+  it("says so when retention removed every set", async () => {
+    renderTab([backup({ restorable: false, prunedAt: "2026-11-02T00:00:00Z" })], true);
+    expect(await screen.findByText("目前沒有可還原的備份，舊備份都已被保留規則移除。")).toBeTruthy();
   });
 
   it("disables restore when the service cannot restore now", async () => {

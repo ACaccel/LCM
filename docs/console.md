@@ -165,7 +165,7 @@ The delivery tab refreshes every 15 seconds.
 **Service: *Deployments & backups*.**
 
 - *Deployment history* shows the success rate, a duration chart of the last 30 deployments and a table with a log summary per deployment. *Roll back to this version* is enabled only for a succeeded deployment of a different version when a source exists.
-- *Backups* lists backups. *Restore to this backup* opens the restore dialog; for a MongoDB service it offers *Also restore MongoDB users and roles*, which needs the service name typed.
+- *Backups* lists backups, pre-restore copies and restores, 50 at a time with *Load older records*. Records of sets that retention removed from the host cannot be restored; they are folded into one closed line, *N removed backup records*. *Restore to this backup* opens the restore dialog; for a MongoDB service it offers *Also restore MongoDB users and roles*, which needs the service name typed.
 
 **Machine: *Maintenance*.**
 

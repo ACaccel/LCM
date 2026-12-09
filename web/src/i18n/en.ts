@@ -647,6 +647,10 @@ const s = {
   },
   templates: {
     title: "Create a policy from a template",
+    removedRecords: (n: number, more: boolean) => `${n} removed backup records${more ? " (of those loaded)" : ""}`,
+    removedHelp: "Retention deleted these backups from the host, so they cannot be restored; their records are kept for a while for reference.",
+    noneKept: "No backup can be restored right now; retention removed the older ones.",
+    more: "Load older records",
     fromTemplate: "Create from template",
     pick: "Template",
     policyName: "Policy name",
