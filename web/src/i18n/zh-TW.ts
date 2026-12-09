@@ -1329,7 +1329,7 @@ const sec = {
   notifications: "通知", pending: "待送", failed: "投遞失敗", overflow: "容量丟棄", expired: "過期", lastPoll: "最近檢查", lastDelivery: "最近投遞", observed: "最近觀測",
   
   opened: "首次發生", updated: "最近更新", occurrences: "次數", delivery: "投遞", handling: "人工處理", saveHandling: "儲存事件處理", acknowledged: "已確認", notAcknowledged: "未確認",
-  reason: "原因／註記", reasonHelp: "必填，1～500 字元。人工確認不會將偵測狀態改為恢復。", acknowledge: "確認已讀", note: "儲存註記", silence: "限時靜音", unsilence: "解除靜音", silenceMinutes: "靜音分鐘數", silenceUntil: "靜音至", history: "處理紀錄", settingsHistory: "通知設定版本紀錄（最近 100 筆）", actor: "操作者", version: "版本", noHistory: "尚無人工處理紀錄。", emptyIncidents: "此條件下沒有事件。", close: "關閉", more: "載入更多", invalidReason: "請填寫 1～500 字元的原因。", conflict: "資料已由其他操作者更新，請重新載入後確認，系統不會自動覆寫。", saved: "已儲存", detectionHelp: "已讀與靜音只影響人工處理／通知，不停止偵測或收集。", noDetail: "選擇事件以查閱詳情。",
+  reason: "原因／註記", reasonHelp: "必填，1～500 字元。人工確認不會將偵測狀態改為恢復。", acknowledge: "確認已讀", silenceMinutes: "暫停分鐘數", silenceUntil: "暫停通知至", history: "處理紀錄", settingsHistory: "通知設定版本紀錄（最近 100 筆）", actor: "操作者", version: "版本", noHistory: "尚無人工處理紀錄。", emptyIncidents: "此條件下沒有事件。", close: "關閉", more: "載入更多", invalidReason: "請填寫 1～500 字元的原因。", conflict: "資料已由其他操作者更新，請重新載入後確認，系統不會自動覆寫。", saved: "已儲存", detectionHelp: "這裡的處理只影響「需要處理」清單與通知，不會停止偵測或收集。", noDetail: "選擇事件以查閱詳情。",
   window: "時間區間", oneHour: "最近 1 小時", day: "最近 24 小時", week: "最近 7 天", category: "路由分類", requests: "請求數", rate: "觀測每秒請求", status429: "HTTP 429", status5xx: "HTTP 5xx", dryRun: "dry-run 命中", average: "平均耗時（ms）", maximum: "最大耗時（ms）", requestBytes: "HTTP 接收位元組", responseBytes: "HTTP 傳送位元組", noTraffic: "此區間沒有觀測資料，無法判定為零流量。", gaps: "缺少觀測的區間保持空白。平均耗時按請求數加權，HTTP 位元組不代表整機網路頻寬。", observedWindows: "觀測窗口數", chartTable: "逐區間數據", chartHelp: "圖表支援左右方向鍵查看已觀測區間；空白表示沒有觀測。", chartPoint: "觀測值", observedSeconds: "觀測秒數", rateHelp: "每秒速率以實際觀測秒數計算；觀測窗口跨越分桶邊界時完整歸入起始桶，不能把窗口數當成完整覆蓋率。", updatedWindow: "更新時間區間",
   notificationHelp: "沿用既有 Konata 私人頻道；頁面不顯示或接受通知目的地與憑證。", cooldown: "冷卻秒數", minimumSeverity: "最低通知級別", notificationsEnabled: "啟用資安通知", rootDisabled: "root 設定已停用資安模組，網頁不能覆寫。", notConfigured: "尚未設定受保護的通知管道。", saveSettings: "儲存通知設定", test: "發送標示為測試的通知", testHelp: "會實際發送 Discord 訊息並更新恢復狀態。重複查詢不會新增測試事件。", confirmedTest: "我確認要發送測試通知", testState: "測試狀態", queryTest: "查詢既有測試", uncertain: "要求可能已被接受；請先查詢原操作，勿建立新要求。", testReceipt: "測試事件", severityLabels: { info: "資訊", warning: "警告", critical: "嚴重" }, stateLabels: { firing: "異常中", resolved: "已恢復", ended: "已結束", retired: "已退役" },
   aide: "AIDE 完整性", audit: "auditd 稽核", nginx: "Nginx 入口", collector: "收集器", lastRun: "上次檢查", baseline: "基線建立", digest: "生效版本", baselineDigest: "基線版本", report: "受限檢查摘要", targets: "比對目標", queue: "收集器待送", dropped: "收集器丟棄", lost: "稽核遺失", backlog: "稽核積壓", rulesLoaded: "規則已載入",
@@ -1363,6 +1363,24 @@ const sec = {
     machineId: "機器 ID",
     fingerprint: "識別碼",
     moreNumbers: "更多數字",
+    handling: {
+      label: "要做什麼",
+      actions: { acknowledge: "確認已讀，移出待處理", note: "只加註記", silence: "暫停通知", unsilence: "恢復通知" },
+      history: { acknowledge: "確認已讀", note: "註記", silence: "暫停通知", unsilence: "恢復通知" },
+      help: {
+        acknowledge: "表示你已看過並判斷過這筆事件，它會離開首頁的「需要處理」。偵測狀態不變，同類變更再發生時照常累計。",
+        note: "只留下說明，例如變更是誰做的、為什麼。不改變確認或通知。",
+        silence: "在設定的時間內不送通知，最長 24 小時；偵測與紀錄照常。適合已知會反覆觸發的維護期間。",
+        unsilence: "立即結束暫停，之後的變化照常通知。",
+      },
+      done: {
+        acknowledge: "已確認已讀，事件已移出「需要處理」。",
+        note: "註記已儲存。",
+        silence: (until: string) => `已暫停通知至 ${until}。`,
+        unsilence: "已恢復通知。",
+      },
+      savedAt: (time: string) => `儲存於 ${time}`,
+    },
     ack: { title: "確認資安事件", help: "確認後會從「需要處理」移除；偵測與紀錄不受影響。", reason: "原因" },
     attention: { title: "需要處理", empty: "目前沒有需要處理的資安事件。", view: "查看" },
     records: {

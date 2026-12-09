@@ -12,12 +12,7 @@ import { s, sec, secLabels } from "../../strings";
 import { MutationError, showTime, useMachineName } from "./shared";
 
 const HANDLING_ACTIONS = ["acknowledge", "note", "silence", "unsilence"] as const satisfies readonly HandlingInput["action"][];
-const HANDLING_LABELS: Record<HandlingInput["action"], string> = {
-  acknowledge: sec.acknowledge,
-  note: sec.note,
-  silence: sec.silence,
-  unsilence: sec.unsilence,
-};
+type HandlingAction = HandlingInput["action"];
 const DEFAULT_SILENCE_MINUTES = 60;
 /** Shown until the settings load; the server's default grace period. */
 const DEFAULT_GRACE_SECONDS = 900;
@@ -144,7 +139,7 @@ export function IncidentDetails({ id }: { id: string }) {
                 <ol className="security-history">
                   {history.map((item) => (
                     <li key={item.id}>
-                      <strong>{item.action}</strong> · {item.actor} · {showTime(item.at)}
+                      <strong>{historyLabel(item.action)}</strong> · {item.actor} · {showTime(item.at)}
                       <p>{item.reason}</p>
                       {item.silenceUntil && (
                         <p>
@@ -167,32 +162,59 @@ export function IncidentDetails({ id }: { id: string }) {
   );
 }
 
+/** The handling history's action name, translated when it is one the console knows. */
+function historyLabel(action: string): string {
+  const known = HANDLING_ACTIONS.find((a) => a === action);
+  return known ? sec.ui.handling.history[known] : action;
+}
+
+/** The actions that change something for this incident: acknowledging once, resuming only a pause that is still running. */
+export function availableActions(handling: Incident["handling"], now: number): HandlingAction[] {
+  const silenced = handling.silenceUntil !== null && handling.silenceUntil !== undefined && Date.parse(handling.silenceUntil) > now;
+  return HANDLING_ACTIONS.filter((a) => (a === "acknowledge" ? !handling.acknowledged : a === "unsilence" ? silenced : true));
+}
+
+/** What a successful save reports until the form is edited again. */
+type Saved = { action: HandlingAction; at: string; silenceUntil?: string };
+
 export function HandlingForm({ incident }: { incident: Incident }) {
   const [reason, setReason] = useState("");
   const [version, setVersion] = useState(incident.handling.version);
-  const [action, setAction] = useState<HandlingInput["action"]>("acknowledge");
+  // A pause that ends while the form is open still offers resuming; saving it then changes nothing harmful.
+  const [openedAt] = useState(() => Date.now());
+  const actions = availableActions(incident.handling, openedAt);
+  const [chosen, setChosen] = useState<HandlingAction>(actions[0] ?? "note");
+  const action = actions.includes(chosen) ? chosen : (actions[0] ?? "note");
   const [minutes, setMinutes] = useState(DEFAULT_SILENCE_MINUTES);
+  const [saved, setSaved] = useState<Saved | null>(null);
   const qc = useQueryClient();
   const mutation = useMutation({
     mutationFn: (input: HandlingInput) => saveHandling(incident.id, version, input),
-    onSuccess: (handling) => {
+    onSuccess: (handling, input) => {
       setVersion(handling.version);
       setReason("");
+      setSaved({ action: input.action, at: new Date().toISOString(), silenceUntil: input.silenceUntil });
       void qc.invalidateQueries({ queryKey: sk.all });
       void qc.invalidateQueries({ queryKey: qk.attention() });
     },
   });
   const outdated = incident.handling.version !== version;
   const valid = reason.trim() !== "" && (action !== "silence" || Number.isFinite(minutes));
+  function edited() {
+    setSaved(null);
+    mutation.reset();
+  }
   function submit(e: FormEvent) {
     e.preventDefault();
     if (!valid) return;
+    setSaved(null);
     mutation.mutate({
       action,
       reason: reason.trim(),
       ...(action === "silence" ? { silenceUntil: new Date(Date.now() + minutes * 60_000).toISOString() } : {}),
     });
   }
+  const done = saved && (saved.action === "silence" ? sec.ui.handling.done.silence(showTime(saved.silenceUntil ?? "")) : sec.ui.handling.done[saved.action]);
   return (
     <form className="stack" onSubmit={submit}>
       <p className="meta">{sec.detectionHelp}</p>
@@ -204,28 +226,39 @@ export function HandlingForm({ incident }: { incident: Incident }) {
             className="btn small"
             onClick={() => {
               setVersion(incident.handling.version);
-              mutation.reset();
+              edited();
             }}
           >
             {sec.refresh}
           </button>
         </p>
       )}
-      <Field label={sec.handling} htmlFor="handling-action">
+      <Field label={sec.ui.handling.label} htmlFor="handling-action" hint={sec.ui.handling.help[action]}>
         <select
           id="handling-action"
           value={action}
-          onChange={(e) => setAction(HANDLING_ACTIONS.find((a) => a === e.target.value) ?? "acknowledge")}
+          onChange={(e) => {
+            setChosen(HANDLING_ACTIONS.find((a) => a === e.target.value) ?? action);
+            edited();
+          }}
         >
-          {HANDLING_ACTIONS.map((value) => (
+          {actions.map((value) => (
             <option key={value} value={value}>
-              {HANDLING_LABELS[value]}
+              {sec.ui.handling.actions[value]}
             </option>
           ))}
         </select>
       </Field>
       <Field label={sec.reason} htmlFor="handling-reason" hint={sec.reasonHelp}>
-        <input id="handling-reason" value={reason} required onChange={(e) => setReason(e.target.value)} />
+        <input
+          id="handling-reason"
+          value={reason}
+          required
+          onChange={(e) => {
+            setReason(e.target.value);
+            if (saved) edited();
+          }}
+        />
       </Field>
       {action === "silence" && (
         <Field label={sec.silenceMinutes} htmlFor="handling-minutes">
@@ -233,10 +266,14 @@ export function HandlingForm({ incident }: { incident: Incident }) {
         </Field>
       )}
       <MutationError error={mutation.error} />
-      {mutation.isSuccess && <p role="status">{sec.saved}</p>}
       <button className="btn primary" type="submit" disabled={!valid || mutation.isPending || outdated}>
         {mutation.isPending ? "…" : sec.saveHandling}
       </button>
+      {saved && done && (
+        <div className="banner ok" role="status">
+          <strong>✓ {done}</strong> <span className="meta">{sec.ui.handling.savedAt(showTime(saved.at))}</span>
+        </div>
+      )}
     </form>
   );
 }

@@ -1331,7 +1331,7 @@ const sec = {
   notifications: "Notifications", pending: "Pending", failed: "Delivery failed", overflow: "Dropped (capacity)", expired: "Expired", lastPoll: "Last check", lastDelivery: "Last delivery", observed: "Last observed",
   
   opened: "First seen", updated: "Last updated", occurrences: "Occurrences", delivery: "Delivery", handling: "Manual handling", saveHandling: "Save incident handling", acknowledged: "Acknowledged", notAcknowledged: "Not acknowledged",
-  reason: "Reason / note", reasonHelp: "Required, 1 to 500 characters. Acknowledging by hand does not change the detection state to recovered.", acknowledge: "Acknowledge", note: "Save note", silence: "Silence for a while", unsilence: "Remove silence", silenceMinutes: "Silence minutes", silenceUntil: "Silenced until", history: "Handling history", settingsHistory: "Notification settings history (latest 100)", actor: "Actor", version: "Version", noHistory: "No manual handling yet.", emptyIncidents: "No incidents match these conditions.", close: "Close", more: "Load more", invalidReason: "Enter a reason of 1 to 500 characters.", conflict: "Another operator has updated this data. Reload and review it; the system never overwrites automatically.", saved: "Saved", detectionHelp: "Acknowledging and silencing only affect manual handling and notifications. They do not stop detection or collection.", noDetail: "Select an incident to see its details.",
+  reason: "Reason / note", reasonHelp: "Required, 1 to 500 characters. Acknowledging by hand does not change the detection state to recovered.", acknowledge: "Acknowledge", silenceMinutes: "Pause minutes", silenceUntil: "Notifications paused until", history: "Handling history", settingsHistory: "Notification settings history (latest 100)", actor: "Actor", version: "Version", noHistory: "No manual handling yet.", emptyIncidents: "No incidents match these conditions.", close: "Close", more: "Load more", invalidReason: "Enter a reason of 1 to 500 characters.", conflict: "Another operator has updated this data. Reload and review it; the system never overwrites automatically.", saved: "Saved", detectionHelp: "Handling here only affects Needs attention and notifications. It does not stop detection or collection.", noDetail: "Select an incident to see its details.",
   window: "Time range", oneHour: "Last hour", day: "Last 24 hours", week: "Last 7 days", category: "Route category", requests: "Requests", rate: "Observed requests per second", status429: "HTTP 429", status5xx: "HTTP 5xx", dryRun: "dry-run hits", average: "Average duration (ms)", maximum: "Maximum duration (ms)", requestBytes: "HTTP bytes received", responseBytes: "HTTP bytes sent", noTraffic: "There are no observations in this range, so zero traffic cannot be concluded.", gaps: "Periods without observation stay blank. Average duration is weighted by request count, and HTTP bytes do not represent the machine's total network bandwidth.", observedWindows: "Observed windows", chartTable: "Per-interval data", chartHelp: "The chart supports the left and right arrow keys to step through observed intervals; blank means no observation.", chartPoint: "Observed value", observedSeconds: "Observed seconds", rateHelp: "Rates per second are computed from the actual observed seconds. A window that crosses a bucket boundary is counted entirely in its starting bucket, so the number of windows must not be read as full coverage.", updatedWindow: "Update time range",
   notificationHelp: "Uses the existing private Konata channel. This page never shows or accepts notification destinations or credentials.", cooldown: "Cooldown seconds", minimumSeverity: "Minimum notification level", notificationsEnabled: "Enable security notifications", rootDisabled: "The root configuration disabled the security module, and the console cannot override it.", notConfigured: "No protected notification channel is configured.", saveSettings: "Save notification settings", test: "Send a notification marked as a test", testHelp: "Sends a real Discord message and updates the recovery state. Repeating the query does not add a test event.", confirmedTest: "I confirm sending a test notification", testState: "Test state", queryTest: "Query the existing test", uncertain: "The request may have been accepted. Query the original operation first; do not create a new request.", testReceipt: "Test event", severityLabels: { info: "Info", warning: "Warning", critical: "Critical" }, stateLabels: { firing: "Firing", resolved: "Recovered", ended: "Ended", retired: "Retired" },
   aide: "AIDE integrity", audit: "auditd audit", nginx: "Nginx ingress", collector: "Collector", lastRun: "Last check", baseline: "Baseline created", digest: "Active version", baselineDigest: "Baseline version", report: "Restricted check summary", targets: "Compared targets", queue: "Collector queue", dropped: "Collector dropped", lost: "Audit lost", backlog: "Audit backlog", rulesLoaded: "Rules loaded",
@@ -1365,6 +1365,24 @@ const sec = {
     machineId: "Machine ID",
     fingerprint: "Fingerprint",
     moreNumbers: "More numbers",
+    handling: {
+      label: "Action",
+      actions: { acknowledge: "Acknowledge and remove from attention", note: "Add a note only", silence: "Pause notifications", unsilence: "Resume notifications" },
+      history: { acknowledge: "Acknowledged", note: "Note", silence: "Paused notifications", unsilence: "Resumed notifications" },
+      help: {
+        acknowledge: "Records that you have seen and judged this incident; it leaves Needs attention on the home page. The detection state does not change, and later changes of the same kind still count.",
+        note: "Only adds an explanation, such as who made the change and why. Acknowledgement and notifications do not change.",
+        silence: "Sends no notifications for the chosen time, at most 24 hours; detection and records continue. Use it for maintenance that is known to trigger repeatedly.",
+        unsilence: "Ends the pause now; later changes notify as usual.",
+      },
+      done: {
+        acknowledge: "Acknowledged. The incident has left Needs attention.",
+        note: "Note saved.",
+        silence: (until: string) => `Notifications paused until ${until}.`,
+        unsilence: "Notifications resumed.",
+      },
+      savedAt: (time: string) => `Saved at ${time}`,
+    },
     ack: { title: "Acknowledge security incident", help: "Acknowledging removes it from Needs attention; detection and records are not affected.", reason: "Reason" },
     attention: { title: "Needs attention", empty: "No security incident needs your attention.", view: "View" },
     records: {

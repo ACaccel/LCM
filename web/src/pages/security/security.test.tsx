@@ -6,7 +6,7 @@ import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { hostStatusQuery } from "../../api/security";
 import type { HostStatus, Incident, IncidentGroup, SecuritySettings, SecurityStatus, TrafficPoint } from "../../api/security";
-import { HandlingForm } from "./incident-details";
+import { HandlingForm, availableActions } from "./incident-details";
 import { SecurityIncidents, groupTag, matchesFilter } from "./incidents";
 import { SecurityStatusLine, summarizeStatus } from "./status";
 import { ProfileForm, ScheduleForm, SecurityHost } from "./controls";
@@ -227,6 +227,30 @@ describe("security incidents", () => {
     await userEvent.type(screen.getByLabelText(sec.reason), "Reviewed legitimate update"); await userEvent.click(button);
     await waitFor(() => expect(seen).toHaveLength(1));
     expect(seen[0]).toEqual({ match: '"0"', body: { action: "acknowledge", reason: "Reviewed legitimate update" } });
+  });
+  it("confirms a save prominently and clears it when the form is edited", async () => {
+    vi.stubGlobal("fetch", async () => json({ ...incident.handling, version: 1, acknowledged: true }));
+    render(wrap(<HandlingForm incident={incident} />));
+    expect(screen.getByText(sec.ui.handling.help.acknowledge)).toBeTruthy();
+    await userEvent.type(screen.getByLabelText(sec.reason), "Known deployment");
+    await userEvent.click(screen.getByRole("button", { name: sec.saveHandling }));
+    const status = await screen.findByRole("status");
+    expect(status.className).toContain("banner ok");
+    expect(status.textContent).toContain(sec.ui.handling.done.acknowledge);
+    expect((screen.getByLabelText(sec.reason) as HTMLInputElement).value).toBe("");
+    await userEvent.type(screen.getByLabelText(sec.reason), "x");
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+  it("offers only the actions that change something", () => {
+    const now = Date.parse("2026-11-02T02:00:00Z");
+    expect(availableActions(incident.handling, now)).toEqual(["acknowledge", "note", "silence"]);
+    const acknowledged = { ...incident.handling, acknowledged: true };
+    expect(availableActions(acknowledged, now)).toEqual(["note", "silence"]);
+    expect(availableActions({ ...acknowledged, silenceUntil: "2026-11-02T03:00:00Z" }, now)).toEqual(["note", "silence", "unsilence"]);
+    expect(availableActions({ ...acknowledged, silenceUntil: "2026-11-02T01:00:00Z" }, now)).toEqual(["note", "silence"]);
+    render(wrap(<HandlingForm incident={{ ...incident, handling: acknowledged }} />));
+    const options = within(screen.getByLabelText(sec.ui.handling.label)).getAllByRole("option").map((o) => o.textContent);
+    expect(options).toEqual([sec.ui.handling.actions.note, sec.ui.handling.actions.silence]);
   });
   it("does not silently replace the reviewed handling version after another update", async () => {
     const view = render(wrap(<HandlingForm incident={incident} />));

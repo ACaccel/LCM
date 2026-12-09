@@ -301,12 +301,14 @@ A status line on top says how monitoring stands: *Monitoring OK*, *Security moni
 
 Rows are per condition, not per incident: a backlog that cleared 40 times in a week is one row with counts, tagged *Important*, *Routine* or *Expected*. A row expands to its incidents ([notification tiers](security.md#notification-tiers)).
 
-An incident opens a dialog with its details, delivery history and handling history, and these handling actions, each needing a reason of 1 to 500 characters:
+An incident opens a dialog with its details, delivery history and handling history. Under *Action* it offers the handling actions that change something, each with a line explaining it and each needing a reason of 1 to 500 characters:
 
-- *Acknowledge*
-- *Save note*
-- *Silence for a while*: 60 minutes by default, at most 24 hours
-- *Remove silence*
+- *Acknowledge and remove from attention*: only while the incident is unacknowledged
+- *Add a note only*
+- *Pause notifications*: 60 minutes by default, at most 24 hours
+- *Resume notifications*: only while a pause is running
+
+After *Save incident handling* succeeds, a confirmation below the button names what was done and when; it clears when the form is edited again.
 
 ### Traffic
 
@@ -328,7 +330,7 @@ The tab shows the current settings: *Enable security notifications*, *What to no
 2. Press *Acknowledge*.
 3. Enter a reason (1 to 500 characters) and confirm.
 
-The incident leaves *Needs attention*; detection and records are unaffected. To mute a repeating condition for a while, open the incident and use *Silence for a while* instead.
+The incident leaves *Needs attention*; detection and records are unaffected. To mute a repeating condition for a while, open the incident and use *Pause notifications* instead.
 
 ### Change notification settings
 
