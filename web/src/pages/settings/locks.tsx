@@ -3,10 +3,13 @@ import { useState } from "react";
 import { client, unwrap } from "../../api/client";
 import { locksQuery, qk } from "../../api/queries";
 import type { LockInfo } from "../../api/types";
+import { ActionMenu } from "../../components/action-menu";
 import { ConfirmDialog } from "../../components/dialog";
-import { Async, Empty } from "../../components/ui";
-import { formatDateTime } from "../../lib/format";
+import { StatusLine } from "../../components/status-line";
+import { Async } from "../../components/ui";
+import { formatDateTime, formatTime } from "../../lib/format";
 import { s } from "../../strings";
+import { About, ItemList, ItemRow } from "./rows";
 
 export function LocksPanel() {
   const q = useQuery(locksQuery());
@@ -22,47 +25,42 @@ export function LocksPanel() {
   });
   return (
     <div className="stack">
-      <p className="meta">{s.settings.locks.help}</p>
       <Async q={q}>
-        {(items) =>
-          items.length === 0 ? (
-            <Empty>{s.settings.locks.empty}</Empty>
-          ) : (
-            <div className="table-wrap">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>{s.settings.locks.name}</th>
-                    <th>{s.settings.locks.owner}</th>
-                    <th>{s.settings.locks.acquired}</th>
-                    <th>{s.settings.locks.expires}</th>
-                    <th>{s.common.actions}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((l) => (
-                    <tr key={l.name}>
-                      <td>
-                        <code>{l.name}</code>
-                      </td>
-                      <td>
-                        <code>{l.owner}</code>
-                      </td>
-                      <td>{formatDateTime(l.acquiredAt)}</td>
-                      <td>{formatDateTime(l.expiresAt)}</td>
-                      <td>
-                        <button type="button" className="btn small danger" onClick={() => setTarget(l)}>
-                          {s.settings.locks.release}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )
-        }
+        {(items) => (
+          <>
+            {items.length === 0 ? (
+              <StatusLine tone="ok" headline={s.settings.locks.none} />
+            ) : (
+              <StatusLine tone="info" headline={s.settings.locks.count(items.length)} />
+            )}
+            {items.length > 0 && (
+              <ItemList label={s.settings.tabs.locks}>
+                {items.map((l) => (
+                  <ItemRow
+                    key={l.name}
+                    title={<code>{l.name}</code>}
+                    meta={<span title={formatDateTime(l.expiresAt)}>{s.settings.locks.expiresAt(formatTime(l.expiresAt))}</span>}
+                    actions={<ActionMenu compact items={[{ key: "release", label: s.settings.locks.release, danger: true, onSelect: () => setTarget(l) }]} />}
+                    details={
+                      <dl className="kv">
+                        <dt>{s.settings.locks.owner}</dt>
+                        <dd>
+                          <code>{l.owner}</code>
+                        </dd>
+                        <dt>{s.settings.locks.acquired}</dt>
+                        <dd>{formatDateTime(l.acquiredAt)}</dd>
+                        <dt>{s.settings.locks.expires}</dt>
+                        <dd>{formatDateTime(l.expiresAt)}</dd>
+                      </dl>
+                    }
+                  />
+                ))}
+              </ItemList>
+            )}
+          </>
+        )}
       </Async>
+      <About>{s.settings.locks.help}</About>
       {target && (
         <ConfirmDialog
           title={s.settings.locks.release}

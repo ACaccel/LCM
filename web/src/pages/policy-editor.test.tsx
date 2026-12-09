@@ -98,6 +98,7 @@ function setup(deployed: boolean) {
   return puts;
 }
 
+const moreLabel = `${s.common.moreActions} ▾`;
 const nodes = () => Array.from(document.querySelectorAll("[data-node]")).map((n) => n.textContent);
 
 afterEach(() => vi.unstubAllGlobals());
@@ -195,7 +196,7 @@ describe("policy editor page states and actions", () => {
   it("starts a new policy from the template and saves it without a version to match", async () => {
     const calls = start({ missing: true, entry: "/policies/demo?new=1" });
     expect(await screen.findByText(s.editor.newBanner)).toBeTruthy();
-    expect(screen.getByText(s.editor.newPolicy)).toBeTruthy();
+    expect(screen.getByText(s.editor.statusNew)).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: s.editor.save }));
     await waitFor(() => expect(calls.filter((c) => c.method === "PUT")).toHaveLength(1));
     const put = calls.find((c) => c.method === "PUT")!;
@@ -277,9 +278,11 @@ describe("policy editor page states and actions", () => {
   it("pauses a deployed policy and removes its deployment only after a confirmation", async () => {
     const calls = start();
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: s.editor.pause }));
+    await user.click(await screen.findByRole("button", { name: moreLabel }));
+    await user.click(screen.getByRole("menuitem", { name: s.editor.pause }));
     await waitFor(() => expect(calls.map((c) => `${c.method} ${c.path}`)).toContain("POST /api/v1/policies/demo/pause"));
-    await user.click(screen.getByRole("button", { name: s.editor.undeploy }));
+    await user.click(screen.getByRole("button", { name: moreLabel }));
+    await user.click(screen.getByRole("menuitem", { name: s.editor.undeploy }));
     const dialog = screen.getByRole("dialog");
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
     await user.click(within(dialog).getByRole("button", { name: s.editor.undeploy }));
@@ -289,9 +292,34 @@ describe("policy editor page states and actions", () => {
   it("offers run, history and deployment controls only for a stored policy", async () => {
     start({ deployed: false });
     await screen.findByRole("button", { name: "delete notify" });
-    expect(screen.getByRole("button", { name: s.editor.run })).toBeTruthy();
-    expect(screen.getByRole("button", { name: s.editor.history })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: s.editor.pause })).toBeNull();
-    expect(screen.queryByRole("button", { name: s.editor.undeploy })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: moreLabel }));
+    expect(screen.getByRole("menuitem", { name: s.editor.run })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: s.editor.history })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: s.editor.pause })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: s.editor.undeploy })).toBeNull();
+  });
+
+  it("states where the policy stands in one sentence", async () => {
+    start({ deployed: false });
+    expect(await screen.findByText(s.editor.statusDraft(2))).toBeTruthy();
+  });
+
+  it("keeps the node library collapsed and adds a node through the search box", async () => {
+    const user = userEvent.setup();
+    start({
+      extra: (_req, url) =>
+        url.pathname === "/api/v1/node-types"
+          ? jsonResponse({ items: [{ type: "flow.wait", category: "flow", description: "Waits", effect: "none", ports: ["out"], props: [] }], nextCursor: null })
+          : undefined,
+    });
+    await screen.findByRole("button", { name: "delete notify" });
+    const add = await screen.findByRole("button", { name: s.editor.addNode });
+    expect(screen.queryByRole("combobox", { name: s.editor.searchNodes })).toBeNull();
+    await user.click(add);
+    await user.type(screen.getByRole("combobox", { name: s.editor.searchNodes }), "wait");
+    await user.click(screen.getByRole("option", { name: /flow\.wait/ }));
+    await waitFor(() => expect(nodes()).toContain("flow_wait"));
+    await user.click(screen.getByRole("button", { name: s.editor.tabYaml }));
+    expect((screen.getByLabelText("Policy YAML") as HTMLTextAreaElement).value).toContain("type: flow.wait");
   });
 });

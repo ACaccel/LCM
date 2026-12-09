@@ -4,11 +4,15 @@ import type { FormEvent } from "react";
 import { client, unwrap } from "../../api/client";
 import { qk, tokensQuery } from "../../api/queries";
 import type { Token, TokenCreated, TokenScope } from "../../api/types";
+import { ActionMenu } from "../../components/action-menu";
 import { ConfirmDialog, Dialog } from "../../components/dialog";
+import { StatusLine } from "../../components/status-line";
 import { useToast } from "../../components/toast";
-import { Async, Empty, ErrorBox, Field, Pill, Tag } from "../../components/ui";
-import { formatDateTime } from "../../lib/format";
+import { Async, ErrorBox, Field, Pill, Tag } from "../../components/ui";
+import { formatDateTime, formatTime } from "../../lib/format";
+import { formatAgo } from "../../lib/relative";
 import { s } from "../../strings";
+import { About, ItemList, ItemRow } from "./rows";
 
 // The least privileged scope is the default; admin is an explicit choice.
 const DEFAULT_SCOPE: TokenScope = "ingest";
@@ -69,6 +73,31 @@ function ShownOnce({ token, onClose }: { token: TokenCreated; onClose: () => voi
   );
 }
 
+function TokenRow({ token, onRevoke }: { token: Token; onRevoke?: (t: Token) => void }) {
+  return (
+    <ItemRow
+      title={token.name}
+      badges={
+        <>
+          <Tag>{token.scope}</Tag>
+          {token.revokedAt && <Pill view={{ tone: "neutral", icon: "–", label: s.settings.tokens.revoked }} title={formatDateTime(token.revokedAt)} />}
+        </>
+      }
+      meta={
+        <>
+          <span title={formatDateTime(token.createdAt)}>
+            {s.settings.tokens.created} {formatTime(token.createdAt)}
+          </span>
+          <span title={token.lastUsedAt ? formatDateTime(token.lastUsedAt) : undefined}>
+            {s.settings.tokens.lastUsed} {token.lastUsedAt ? formatAgo(token.lastUsedAt) : s.settings.tokens.neverUsed}
+          </span>
+        </>
+      }
+      actions={onRevoke && <ActionMenu compact items={[{ key: "revoke", label: s.settings.tokens.revoke, danger: true, onSelect: () => onRevoke(token) }]} />}
+    />
+  );
+}
+
 export function TokensPanel() {
   const q = useQuery(tokensQuery());
   const qc = useQueryClient();
@@ -84,62 +113,47 @@ export function TokensPanel() {
   });
   return (
     <div className="stack">
-      <div className="row between">
-        <p className="meta flat">
-          {s.settings.tokens.help}
-        </p>
-        <button type="button" className="btn primary" onClick={() => setCreating(true)}>
-          {s.settings.tokens.create}
-        </button>
-      </div>
       <Async q={q}>
-        {(items) =>
-          items.length === 0 ? (
-            <Empty>{s.settings.tokens.empty}</Empty>
-          ) : (
-            <div className="table-wrap">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>{s.settings.tokens.name}</th>
-                    <th>{s.settings.tokens.scope}</th>
-                    <th>{s.settings.tokens.created}</th>
-                    <th>{s.settings.tokens.lastUsed}</th>
-                    <th>{s.common.status}</th>
-                    <th>{s.common.actions}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((t) => (
-                    <tr key={t.id}>
-                      <td>{t.name}</td>
-                      <td>
-                        <Tag>{t.scope}</Tag>
-                      </td>
-                      <td>{formatDateTime(t.createdAt)}</td>
-                      <td>{t.lastUsedAt ? formatDateTime(t.lastUsedAt) : s.settings.tokens.neverUsed}</td>
-                      <td>
-                        {t.revokedAt ? (
-                          <Pill view={{ tone: "neutral", icon: "–", label: s.settings.tokens.revoked }} title={formatDateTime(t.revokedAt)} />
-                        ) : (
-                          <Pill view={{ tone: "ok", icon: "✓", label: s.settings.tokens.active }} />
-                        )}
-                      </td>
-                      <td>
-                        {!t.revokedAt && (
-                          <button type="button" className="btn small danger" onClick={() => setRevoking(t)}>
-                            {s.settings.tokens.revoke}
-                          </button>
-                        )}
-                      </td>
-                    </tr>
+        {(items) => {
+          const active = items.filter((t) => !t.revokedAt);
+          const revoked = items.filter((t) => t.revokedAt);
+          const unused = active.filter((t) => !t.lastUsedAt).length;
+          return (
+            <>
+              <div className="row between">
+                {active.length === 0 ? (
+                  <StatusLine tone="neutral" headline={s.settings.tokens.empty} />
+                ) : (
+                  <StatusLine tone="ok" headline={s.settings.tokens.count(active.length)} facts={unused > 0 ? [s.settings.tokens.unusedCount(unused)] : []} />
+                )}
+                <button type="button" className="btn primary" onClick={() => setCreating(true)}>
+                  {s.settings.tokens.create}
+                </button>
+              </div>
+              {active.length > 0 && (
+                <ItemList label={s.settings.tabs.tokens}>
+                  {active.map((t) => (
+                    <TokenRow key={t.id} token={t} onRevoke={setRevoking} />
                   ))}
-                </tbody>
-              </table>
-            </div>
-          )
-        }
+                </ItemList>
+              )}
+              {revoked.length > 0 && (
+                <details className="disclosure">
+                  <summary>{s.settings.tokens.revokedGroup(revoked.length)}</summary>
+                  <div className="disclosure-body">
+                    <ItemList label={s.settings.tokens.revoked}>
+                      {revoked.map((t) => (
+                        <TokenRow key={t.id} token={t} />
+                      ))}
+                    </ItemList>
+                  </div>
+                </details>
+              )}
+            </>
+          );
+        }}
       </Async>
+      <About>{s.settings.tokens.help}</About>
       {creating && (
         <CreateDialog
           onClose={() => setCreating(false)}

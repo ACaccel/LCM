@@ -4,16 +4,18 @@ import { Link, useParams, useSearchParams } from "react-router";
 import { ApiError, client, isApiError, unwrap, yamlBody } from "../api/client";
 import { modulesQuery, nodeTypesQuery, policyQuery, qk } from "../api/queries";
 import type { Issue, PolicyDetail, ValidationResult } from "../api/types";
+import { ActionMenu } from "../components/action-menu";
+import type { MenuItem } from "../components/action-menu";
 import { ManagedBadges } from "../components/badges";
 import { ConflictDialog } from "../components/conflict-dialog";
 import { ConfirmDialog } from "../components/dialog";
 import { PolicyGraph } from "../components/graph";
+import { StatusLine } from "../components/status-line";
 import { useToast } from "../components/toast";
-import { ErrorBox, PageHead, Pill, Spinner, Tag } from "../components/ui";
+import { ErrorBox, PageHead, Spinner } from "../components/ui";
 import { LeaveGuard } from "../components/leave-guard";
 import { IssueList } from "../components/validation";
 import { YamlEditor } from "../components/yaml-editor-lazy";
-import { policyStateView } from "../lib/status";
 import { docToYaml } from "../lib/yamldoc";
 import { policyTemplate } from "../lib/templates";
 import { addNode, connect, disconnect, removeNode, setLayout, uniqueNodeId } from "../policy/edit";
@@ -24,7 +26,7 @@ import { useEditorText } from "./policy/editor-state";
 import { DeployReview } from "./policy/deploy-review";
 import { HistoryDialog } from "./policy/history-dialog";
 import { NodePanel, PolicySettings } from "./policy/node-panel";
-import { Palette } from "./policy/palette";
+import { NodePicker } from "./policy/node-picker";
 import { ManualRunDialog } from "./policy/run-dialog";
 
 const NO_ISSUES: Issue[] = [];
@@ -86,15 +88,13 @@ export function PolicyEditorPage() {
   );
 }
 
-function StatusPills({ name, detail, version }: { name: string; detail: PolicyDetail | undefined; version: number | null }) {
-  return (
-    <div className="pills">
-      <Tag>{name}</Tag>
-      {version !== null ? <Tag>{s.config.version(version)}</Tag> : <Tag>{s.editor.newPolicy}</Tag>}
-      {detail && <Pill view={policyStateView(detail)} />}
-      {detail && <ManagedBadges managedBy={detail.managedBy} />}
-    </div>
-  );
+/** One sentence on where the policy stands: deployed, paused, a draft or not saved yet. */
+function EditorStatus({ detail, version }: { detail: PolicyDetail | undefined; version: number | null }) {
+  const e = s.editor;
+  if (version === null) return <StatusLine tone="neutral" headline={e.statusNew} />;
+  if (!detail?.deployed || detail.deployedVersion === null) return <StatusLine tone="neutral" headline={e.statusDraft(version)} />;
+  if (detail.paused) return <StatusLine tone="warn" headline={e.statusPaused(detail.deployedVersion)} />;
+  return <StatusLine tone="ok" headline={e.statusDeployed(detail.deployedVersion)} />;
 }
 
 function EditorBody({ name, init }: { name: string; init: Init }) {
@@ -239,9 +239,28 @@ function EditorBody({ name, init }: { name: string; init: Init }) {
   // Saving deploys: over a running version, the change is reviewed first.
   const deployedVersion = detail.data?.deployed ? detail.data.deployedVersion : null;
 
+  const moreItems: MenuItem[] = [
+    { key: "run", label: s.editor.run, onSelect: () => setDialog("run") },
+    { key: "history", label: s.editor.history, onSelect: () => setDialog("history") },
+    ...(detail.data?.deployed
+      ? [
+          { key: "pause", label: detail.data.paused ? s.editor.resume : s.editor.pause, onSelect: () => !pause.isPending && pause.mutate(detail.data.paused) },
+          { key: "undeploy", label: s.editor.undeploy, danger: true, onSelect: () => setDialog("undeploy") },
+        ]
+      : []),
+  ];
+
   return (
     <div className="page">
-      <PageHead title={name} meta={<StatusPills name={name} detail={detail.data} version={baseVersion} />}>
+      <PageHead
+        title={name}
+        meta={
+          <div className="row">
+            <EditorStatus detail={detail.data} version={baseVersion} />
+            {detail.data && <ManagedBadges managedBy={detail.data.managedBy} />}
+          </div>
+        }
+      >
         {canUndo && (
           <button type="button" className="btn" title={s.editor.undoHint} onClick={undo}>
             {s.editor.undoDelete}
@@ -265,26 +284,7 @@ function EditorBody({ name, init }: { name: string; init: Init }) {
         >
           {save.isPending ? s.editor.saving : s.editor.save}
         </button>
-        {baseVersion !== null && (
-          <>
-            <button type="button" className="btn" onClick={() => setDialog("run")}>
-              {s.editor.run}
-            </button>
-            <button type="button" className="btn" onClick={() => setDialog("history")}>
-              {s.editor.history}
-            </button>
-            {detail.data?.deployed && (
-              <>
-                <button type="button" className="btn" disabled={pause.isPending} onClick={() => pause.mutate(detail.data.paused)}>
-                  {detail.data.paused ? s.editor.resume : s.editor.pause}
-                </button>
-                <button type="button" className="btn danger" onClick={() => setDialog("undeploy")}>
-                  {s.editor.undeploy}
-                </button>
-              </>
-            )}
-          </>
-        )}
+        {baseVersion !== null && <ActionMenu items={moreItems} />}
       </PageHead>
 
       <div className="stack spaced">
@@ -299,8 +299,12 @@ function EditorBody({ name, init }: { name: string; init: Init }) {
         <ErrorBox error={saveError ?? validate.error ?? pause.error ?? undeploy.error} />
       </div>
 
+      <div className="editor-toolbar">
+        {types.isPending ? <Spinner label={s.editor.schemaLoading} /> : <NodePicker types={types.data ?? []} onAdd={(t) => addNodeOf(t)} />}
+        <span className="meta">{s.editor.deleteHint}</span>
+      </div>
+
       <div className="editor-grid">
-        {types.isPending ? <Spinner label={s.editor.schemaLoading} /> : <Palette types={types.data ?? []} onAdd={(t) => addNodeOf(t)} />}
         <div>
           {model ? (
             <PolicyGraph

@@ -1,21 +1,24 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { connectionsQuery } from "../../api/queries";
-import { Async, Empty } from "../../components/ui";
+import { StatusLine } from "../../components/status-line";
+import { Async } from "../../components/ui";
 import { s } from "../../strings";
+import { About } from "./rows";
 
 /** Host-configured connections, read only: they change only in the host's connections file. */
 export function ConnectionsPanel() {
   const q = useQuery(connectionsQuery());
   return (
     <div className="stack">
-      <p className="meta">{s.settings.connections.help}</p>
       <Async q={q}>
         {(items) =>
           items.length === 0 ? (
-            <Empty>{s.settings.connections.empty}</Empty>
+            <StatusLine tone="neutral" headline={s.settings.connections.empty} />
           ) : (
-            <div className="table-wrap">
+            <>
+              <StatusLine tone="ok" headline={s.settings.connections.count(items.length)} />
+              <div className="table-wrap">
               <table className="table">
                 <thead>
                   <tr>
@@ -49,10 +52,12 @@ export function ConnectionsPanel() {
                   ))}
                 </tbody>
               </table>
-            </div>
+              </div>
+            </>
           )
         }
       </Async>
+      <About>{s.settings.connections.help}</About>
     </div>
   );
 }

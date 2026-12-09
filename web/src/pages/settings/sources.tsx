@@ -4,11 +4,15 @@ import type { FormEvent } from "react";
 import { client, unwrap } from "../../api/client";
 import { qk, sourcesQuery } from "../../api/queries";
 import type { ConfigSource, ConfigSourceRequest } from "../../api/types";
+import { ActionMenu } from "../../components/action-menu";
 import { ConfirmDialog, Dialog } from "../../components/dialog";
+import { StatusLine } from "../../components/status-line";
 import { useToast } from "../../components/toast";
-import { Async, Empty, ErrorBox, Field, Pill } from "../../components/ui";
-import { formatDateTime } from "../../lib/format";
+import { Async, ErrorBox, Field, Pill } from "../../components/ui";
+import { formatDateTime, shortVersion } from "../../lib/format";
+import { formatAgo } from "../../lib/relative";
 import { s } from "../../strings";
+import { About, ItemList, ItemRow } from "./rows";
 
 function SourceDialog({ source, onClose }: { source: ConfigSource | null; onClose: () => void }) {
   const qc = useQueryClient();
@@ -73,6 +77,34 @@ function SourceDialog({ source, onClose }: { source: ConfigSource | null; onClos
   );
 }
 
+/** The last path segment of a repository URL or path, which is what people recognise it by. */
+function repoName(repo: string): string {
+  const trimmed = repo.replace(/\/+$/, "").replace(/\.git$/, "");
+  return trimmed.split(/[/:]/).pop() || repo;
+}
+
+function SourceState({ src }: { src: ConfigSource }) {
+  if (src.syncing) return <Pill view={{ tone: "info", icon: "↻", label: s.settings.sources.syncing }} />;
+  if (src.lastError) return <Pill view={{ tone: "bad", icon: "✕", label: s.settings.sources.syncFailed }} title={src.lastError} />;
+  if (!src.lastSyncAt) return <Pill view={{ tone: "neutral", icon: "○", label: s.settings.sources.neverSynced }} />;
+  return null;
+}
+
+/** "2 sources, all synced 3 minutes ago", or what is wrong instead. */
+function SourcesStatus({ items }: { items: readonly ConfigSource[] }) {
+  if (items.length === 0) return <StatusLine tone="neutral" headline={s.settings.sources.empty} />;
+  const failed = items.filter((x) => x.lastError && !x.syncing).length;
+  const syncing = items.some((x) => x.syncing);
+  const unsynced = items.filter((x) => !x.lastSyncAt).length;
+  const headline = s.settings.sources.count(items.length);
+  if (failed > 0) return <StatusLine tone="bad" headline={headline} facts={[s.settings.sources.failedCount(failed)]} />;
+  if (syncing) return <StatusLine tone="info" headline={headline} facts={[s.settings.sources.syncingNow]} />;
+  if (unsynced > 0) return <StatusLine tone="warn" headline={headline} facts={[s.settings.sources.unsyncedCount(unsynced)]} />;
+  // The oldest sync is the one "all synced" can honestly claim.
+  const oldest = items.map((x) => x.lastSyncAt!).reduce((a, x) => (Date.parse(x) < Date.parse(a) ? x : a));
+  return <StatusLine tone="ok" headline={headline} facts={[s.settings.sources.allSynced(formatAgo(oldest))]} />;
+}
+
 export function SourcesPanel() {
   const qc = useQueryClient();
   const toast = useToast();
@@ -116,80 +148,75 @@ export function SourcesPanel() {
 
   return (
     <div className="stack">
-      <div className="row between">
-        <p className="meta flat">
-          {s.settings.sources.help}
-        </p>
-        <button type="button" className="btn primary" onClick={() => setEditing("new")}>
-          {s.settings.sources.add}
-        </button>
-      </div>
-      <ErrorBox error={sync.error} />
       <Async q={q}>
-        {(items) =>
-          items.length === 0 ? (
-            <Empty>{s.settings.sources.empty}</Empty>
-          ) : (
-            <div className="table-wrap">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>{s.settings.sources.name}</th>
-                    <th>{s.settings.sources.repo}</th>
-                    <th>{s.settings.sources.lastCommit}</th>
-                    <th>{s.settings.sources.lastSync}</th>
-                    <th>{s.common.status}</th>
-                    <th>{s.common.actions}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((src) => (
-                    <tr key={src.name}>
-                      <td>{src.name}</td>
-                      <td>
-                        <code>{src.repo}</code>
-                        <div className="meta">
-                          {src.branch} · <code>{src.path}</code> · {src.interval}
-                          {!src.enabled && ` · ${s.common.none}`}
-                        </div>
-                      </td>
-                      <td>
-                        <code>{src.lastCommit ? src.lastCommit.slice(0, 7) : "-"}</code>
-                      </td>
-                      <td>{src.lastSyncAt ? formatDateTime(src.lastSyncAt) : s.settings.sources.neverSynced}</td>
-                      <td>
-                        {src.syncing ? (
-                          <Pill view={{ tone: "info", icon: "↻", label: s.settings.sources.syncing }} />
-                        ) : src.lastError ? (
-                          <Pill view={{ tone: "bad", icon: "✕", label: s.settings.sources.syncFailed }} title={src.lastError} />
-                        ) : src.lastSyncAt ? (
-                          <Pill view={{ tone: "ok", icon: "✓", label: s.settings.sources.syncDone }} />
-                        ) : (
-                          <Pill view={{ tone: "neutral", icon: "○", label: s.settings.sources.neverSynced }} />
-                        )}
-                        {src.lastError && !src.syncing && <div className="meta">{src.lastError}</div>}
-                      </td>
-                      <td>
-                        <div className="row tight">
-                          <button type="button" className="btn small" disabled={src.syncing || sync.isPending} onClick={() => sync.mutate(src.name)}>
-                            {s.settings.sources.sync}
-                          </button>
-                          <button type="button" className="btn small" onClick={() => setEditing(src)}>
-                            {s.common.edit}
-                          </button>
-                          <button type="button" className="btn small danger" onClick={() => setDeleting(src)}>
-                            {s.common.delete}
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+        {(items) => (
+          <>
+            <div className="row between">
+              <SourcesStatus items={items} />
+              <button type="button" className="btn primary" onClick={() => setEditing("new")}>
+                {s.settings.sources.add}
+              </button>
             </div>
-          )
-        }
+            <ErrorBox error={sync.error} />
+            {items.length > 0 && (
+              <ItemList label={s.settings.tabs.sources}>
+                {items.map((src) => (
+                  <ItemRow
+                    key={src.name}
+                    title={src.name}
+                    badges={<SourceState src={src} />}
+                    meta={
+                      <>
+                        <span title={src.repo}>{repoName(src.repo)}</span>
+                        <span>{src.lastSyncAt ? s.settings.sources.syncedAgo(formatAgo(src.lastSyncAt)) : s.settings.sources.neverSynced}</span>
+                        {!src.enabled && <span>{s.settings.sources.disabled}</span>}
+                        {src.lastError && !src.syncing && <span className="error-text">{src.lastError}</span>}
+                      </>
+                    }
+                    actions={
+                      <>
+                        <button type="button" className="btn small" disabled={src.syncing || sync.isPending} onClick={() => sync.mutate(src.name)}>
+                          {s.settings.sources.sync}
+                        </button>
+                        <ActionMenu
+                          compact
+                          items={[
+                            { key: "edit", label: s.common.edit, onSelect: () => setEditing(src) },
+                            { key: "delete", label: s.common.delete, danger: true, onSelect: () => setDeleting(src) },
+                          ]}
+                        />
+                      </>
+                    }
+                    details={
+                      <dl className="kv">
+                        <dt>{s.settings.sources.repo}</dt>
+                        <dd>
+                          <code>{src.repo}</code>
+                        </dd>
+                        <dt>{s.settings.sources.branch}</dt>
+                        <dd>{src.branch}</dd>
+                        <dt>{s.settings.sources.path}</dt>
+                        <dd>
+                          <code>{src.path}</code>
+                        </dd>
+                        <dt>{s.settings.sources.interval}</dt>
+                        <dd>{src.interval}</dd>
+                        <dt>{s.settings.sources.lastCommit}</dt>
+                        <dd>
+                          <code title={src.lastCommit}>{src.lastCommit ? shortVersion(src.lastCommit) : "-"}</code>
+                        </dd>
+                        <dt>{s.settings.sources.lastSync}</dt>
+                        <dd>{src.lastSyncAt ? formatDateTime(src.lastSyncAt) : s.settings.sources.neverSynced}</dd>
+                      </dl>
+                    }
+                  />
+                ))}
+              </ItemList>
+            )}
+          </>
+        )}
       </Async>
+      <About>{s.settings.sources.help}</About>
       {editing && <SourceDialog source={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
       {deleting && (
         <ConfirmDialog

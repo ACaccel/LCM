@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { meQuery } from "../../api/queries";
+import { Disclosure } from "../../components/disclosure";
+import { StatusLine } from "../../components/status-line";
 import { Async } from "../../components/ui";
 import { locale, localeNames, locales, storeLocale } from "../../i18n/locale";
 import type { Locale } from "../../i18n/locale";
@@ -36,21 +38,12 @@ export function AccountPanel() {
   const me = useQuery(meQuery());
   return (
     <div className="stack narrow">
-      <h2>{s.settings.accountPanel.title}</h2>
-      <Async q={me}>
-        {(d) => (
-          <dl className="kv">
-            <dt>{s.settings.accountPanel.user}</dt>
-            <dd>{d.actor.name}</dd>
-            <dt>{s.settings.accountPanel.kind}</dt>
-            <dd>{d.actor.kind}</dd>
-          </dl>
-        )}
-      </Async>
-      <h3>{s.settings.accountPanel.passwordTitle}</h3>
-      <p>{s.settings.accountPanel.passwordHelp}</p>
-      <pre className="block">{s.settings.accountPanel.passwordCommand}</pre>
+      <Async q={me}>{(d) => <StatusLine tone="ok" headline={s.settings.accountPanel.signedIn(d.actor.name)} facts={[d.actor.kind]} />}</Async>
       <LanguageSetting />
+      <Disclosure summary={s.settings.accountPanel.passwordTitle}>
+        <p>{s.settings.accountPanel.passwordHelp}</p>
+        <pre className="block">{s.settings.accountPanel.passwordCommand}</pre>
+      </Disclosure>
     </div>
   );
 }
