@@ -65,7 +65,7 @@ whether it notifies under the default `important` preset:
 
 | Tier | Notifies | Conditions |
 |---|---|---|
-| `immediate` | when it opens | audited changes to accounts, ssh, sudoers or cron; deploy, systemd and nginx changes not attributed to LCM (`change:<category>:lcm`); AIDE changes or errors; audit records lost, audit disabled or rules missing; collector queue loss |
+| `immediate` | when it opens | audited changes to accounts, ssh, sudoers or cron; deploy, systemd and nginx changes not [attributed to LCM](#origin-of-audited-changes); AIDE changes or errors; audit records lost, audit disabled or rules missing; collector queue loss |
 | `sustained` | only if still firing after the grace period (default 15 minutes) | collector backlogs, overdue or missing reports, unreadable inputs; Machine resource pressure and observation gaps; Nginx server errors |
 | `record` | never | LCM's own changes (`change:<category>:lcm`), probes, short collection gaps (truncation, rotation, capacity, parse, oversize, partial, traffic metrics), a clean AIDE check, Service health (monitor alerts already report it) |
 
@@ -87,6 +87,29 @@ The console groups incidents per condition (`GET /api/v1/security/incident-group
 so a backlog that cleared 40 times in a week is one row with counts. Incident
 titles and details are message codes the console translates; the collector's
 English summary stays available.
+
+### Origin of audited changes
+
+The collector reads the executable path the kernel records for each audited
+change. A change counts as LCM's own (`origin=lcm`) only when all of these hold:
+the executable is exactly `/usr/local/libexec/lcm-deploy-helper` (the pinned
+deploy helper that `lcm host apply` installs), the process runs as root (uid and
+euid 0), and its login UID is unset, as for programs started by LCM's systemd
+unit. Everything else is `origin=other`, including changes whose executable path
+is missing, not in the kernel's encoding, or of a replaced binary
+(`… (deleted)`). LCM's own changes have the fingerprint `change:<category>:lcm`;
+other changes keep `change:<category>`. Every summary states the origin.
+
+The executable alone cannot say who drove a generic tool. Changes made by shells,
+`cp`/`mv`, systemd (for example the links `systemctl enable` creates) or `python3`
+stay `other` even when LCM started them. This includes self-install replacing
+`/usr/local/bin/lcm`, so a self-deploy still notifies, and the security helper's
+own changes. Operator commands run with `sudo` keep the operator's login UID and
+stay `other` on purpose. The path is resolved in the process's own mount
+namespace, so root in another namespace (such as a container) that can write
+watched host paths could present the same path: the attribution only helps
+against attackers without root. AIDE still checks the helper binary and all
+watched paths, and the full records remain in the local audit log.
 
 When a Service resource is unmanaged, reconciliation retires its existing
 episodes for the configured Machine, cancels pending delivery and releases active

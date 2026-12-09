@@ -42,6 +42,14 @@ MAX_LOW_QUEUE = 600
 MAX_SERVICES = 64
 # Answers that a retry cannot change: invalid, conflicting or oversized items.
 PERMANENT_REJECTIONS = {400, 409, 413, 422}
+# Executables whose audited changes count as LCM's own work: the pinned deploy
+# helper (installed by "lcm host apply", root-owned, executed through
+# /usr/local/libexec/lcm-deploy by the sudo rule LCM's unit holds). It is
+# never the self-deployed /usr/local/bin/lcm. Scripts and generic tools
+# (cp, mv, systemctl, systemd itself, python3) are never listed: their
+# executable does not say who drove them.
+LCM_PROGRAMS = frozenset({"/usr/local/libexec/lcm-deploy-helper"})
+UNSET_AUID = 4294967295
 
 
 def stamp(value: float | None = None) -> str:
@@ -181,6 +189,55 @@ def syscall_fields(line: str) -> tuple[dict, str | None]:
         except (ValueError, UnicodeDecodeError):
             key = None
     return fields, key
+
+
+# The kernel logs an untrusted string quoted when every byte is printable
+# ASCII other than '"', and hex-encoded (upper case) otherwise; comm and exe
+# are such strings. A quoted value therefore never holds a space or a quote,
+# so the first " comm=" (the fields before it are numeric or kernel names)
+# starts a value that cannot contain a forged " exe=".
+UNTRUSTED = r'(?:"[!#-~]*"|(?:[0-9A-F]{2})+|\(null\))'
+COMM_EXE = re.compile(r" comm=" + UNTRUSTED + r" exe=(" + UNTRUSTED + r")(?: |$)")
+
+
+def syscall_exe(line: str) -> str | None:
+    """The executable path of the audited process, or None when the record
+    has none or is not in the kernel's canonical encoding."""
+    # A record with more than one of either field is not the kernel's.
+    if line.count(" comm=") != 1 or line.count(" exe=") != 1:
+        return None
+    match = COMM_EXE.match(line, line.index(" comm="))
+    if not match:
+        return None
+    value = match.group(1)
+    if value == "(null)":
+        return None
+    if value.startswith('"'):
+        return value[1:-1]
+    try:
+        decoded = bytes.fromhex(value).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return None
+    # A path the kernel would have quoted is not the kernel's encoding.
+    if re.fullmatch(r'[!#-~]*', decoded):
+        return None
+    return decoded
+
+
+def syscall_origin(fields: dict, exe: str | None) -> str:
+    """Who made an audited change: "lcm" when LCM's pinned root program made
+    it on behalf of LCM's systemd unit, that is the executable is listed, the
+    process runs as root (the backup worker runs the same program as a
+    service account) and its login UID is unset (an operator's sudo keeps
+    theirs). Anything else, including a missing or unreadable field, is
+    "other"."""
+    if exe not in LCM_PROGRAMS:
+        return "other"
+    if fields.get("uid") != "0" or fields.get("euid") != "0":
+        return "other"
+    if fields.get("auid") not in ("-1", str(UNSET_AUID)):
+        return "other"
+    return "lcm"
 
 
 def token_path(config: dict) -> Path:
@@ -493,6 +550,7 @@ class Collector:
                     if re.fullmatch(r"-?\d+", fields.get(name, "")):
                         row[name] = int(fields[name])
                 row["success"] = fields.get("success") if fields.get("success") in ("yes", "no") else "unknown"
+                row["origin"] = syscall_origin(fields, syscall_exe(line))
                 category = re.fullmatch(r"wssec_([a-z]+)", key or "")
                 if category and category.group(1) in CATEGORIES:
                     row["category"] = category.group(1)
@@ -512,22 +570,25 @@ class Collector:
         """Count a finished record in its group of the current minute.
 
         A deployment writes thousands of files below a watched directory;
-        one summary per category, actor and result each minute keeps that
-        from filling the bounded delivery queue."""
+        one summary per category, origin, actor and result each minute keeps
+        that from filling the bounded delivery queue."""
         if "category" not in row:
             return
         auid = row.get("auid")
-        actor = "unset" if auid in (None, -1, 4294967295) else str(auid)
+        actor = "unset" if auid in (None, -1, UNSET_AUID) else str(auid)
         effective = str(row.get("euid", "unknown"))
         result = str(row.get("success", "unknown"))
+        origin = "lcm" if row.get("origin") == "lcm" else "other"
         bucket = int(self.now // 60) * 60
         groups = self.state.setdefault("auditGroups", {})
-        key = f"{bucket}:{row['category']}:{actor}:{effective}:{result}"
+        # Groups of other changes keep the key, and so the event identity,
+        # they had before origins were told apart.
+        key = f"{bucket}:{row['category']}:{actor}:{effective}:{result}" + (":lcm" if origin == "lcm" else "")
         if key not in groups and len(groups) >= MAX_AUDIT_GROUPS:
             self.health("capacity:audit", True, "Audit aggregation capacity exceeded; collection gap recorded.")
             return
         group = groups.setdefault(key, {"bucket": bucket, "first": row["when"], "count": 0, "category": row["category"],
-                                        "actor": actor, "effective": effective, "result": result})
+                                        "origin": origin, "actor": actor, "effective": effective, "result": result})
         group["count"] += 1
         group["first"] = min(group["first"], row["when"])
 
@@ -537,10 +598,15 @@ class Collector:
         for key, group in sorted(groups.items()):
             if group["bucket"] >= current:
                 continue
-            summary = (f"Sensitive change: category={group['category']}, loginUid={group['actor']}, "
-                       f"effectiveUid={group['effective']}, result={group['result']}, records={group['count']} in one minute; "
-                       "details remain in protected local audit log.")
-            self.enqueue(event(self.config, "auditd", f"change:{group['category']}", summary,
+            # Groups saved by an earlier collector have no origin.
+            lcm = group.get("origin") == "lcm"
+            summary = (f"Sensitive change: category={group['category']}, origin={'lcm' if lcm else 'other'}, "
+                       f"loginUid={group['actor']}, effectiveUid={group['effective']}, result={group['result']}, "
+                       f"records={group['count']} in one minute; details remain in protected local audit log.")
+            # The fingerprint of other changes stays the one existing
+            # incidents carry; LCM's own changes become incidents of their own.
+            fingerprint = f"change:{group['category']}" + (":lcm" if lcm else "")
+            self.enqueue(event(self.config, "auditd", fingerprint, summary,
                                identity=key, observed=group["first"],
                                severity="info" if group["category"] == "probe" else "warning"))
             del groups[key]

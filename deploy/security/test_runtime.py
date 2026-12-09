@@ -14,12 +14,28 @@ runtime = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(runtime)
 
 
-def syscall(when, serial, key, auid=1000, comm='vi', exe='/usr/bin/vim.basic', enriched=''):
-    """A SYSCALL record in the field order auditd writes."""
+HELPER = '/usr/local/libexec/lcm-deploy-helper'
+UNSET = 4294967295
+
+
+def kernel_string(value):
+    """An untrusted string as the kernel logs it: quoted when every byte is
+    printable ASCII other than a quote, upper-case hex otherwise."""
+    data = value.encode()
+    if data and all(0x21 <= b <= 0x7e and b != 0x22 for b in data):
+        return '"{}"'.format(value)
+    return data.hex().upper()
+
+
+def syscall(when, serial, key, auid=1000, comm='vi', exe='/usr/bin/vim.basic', enriched='', uid=0, euid=0,
+            encode=False):
+    """A SYSCALL record in the field order auditd writes. comm and exe are
+    written quoted as given, or in the kernel's encoding with encode."""
     tail = 'key="{}"'.format(key) if key else 'key=(null)'
+    comm, exe = (kernel_string(comm), kernel_string(exe)) if encode else ('"{}"'.format(comm), '"{}"'.format(exe))
     line = ('type=SYSCALL msg=audit({}:{}): arch=c000003e syscall=257 success=yes exit=3 a0=ffffff9c items=2 '
-            'ppid=1 pid=2 auid={} uid=0 gid=0 euid=0 suid=0 fsuid=0 egid=0 sgid=0 fsgid=0 tty=pts0 ses=3 '
-            'comm="{}" exe="{}" subj=unconfined {}').format(when, serial, auid, comm, exe, tail)
+            'ppid=1 pid=2 auid={} uid={} gid=0 euid={} suid=0 fsuid=0 egid=0 sgid=0 fsgid=0 tty=pts0 ses=3 '
+            'comm={} exe={} subj=unconfined {}').format(when, serial, auid, uid, euid, comm, exe, tail)
     if enriched:
         line += '\x1d' + enriched
     return (line + '\n').encode()
@@ -165,9 +181,9 @@ class CollectorTests(unittest.TestCase):
         # minutes) yet inside the thirty-day retention, whatever today is.
         return round(int(self.collector.now) - 3600 + offset, 3)
 
-    def audit_record(self, serial, key, when=None, auid=1000):
+    def audit_record(self, serial, key, when=None, auid=1000, **fields):
         when = self.recent(0.123) if when is None else when
-        return [syscall(when, serial, key, auid=auid),
+        return [syscall(when, serial, key, auid=auid, **fields),
                 f'type=PATH msg=audit({when}:{serial}): name="SECRET-PATH"\n'.encode(),
                 f'type=EOE msg=audit({when}:{serial}):\n'.encode()]
 
@@ -205,8 +221,8 @@ class CollectorTests(unittest.TestCase):
         self.collector.audit([])
         summaries = sorted(row['event']['summary'] for row in self.collector.state['queue'])
         self.assertEqual(len(summaries), 2)
-        self.assertIn('category=cron, loginUid=1000', summaries[0])
-        self.assertIn('category=ssh, loginUid=1000, effectiveUid=0', summaries[1])
+        self.assertIn('category=cron, origin=other, loginUid=1000', summaries[0])
+        self.assertIn('category=ssh, origin=other, loginUid=1000, effectiveUid=0', summaries[1])
         self.assertNotIn('zz', json.dumps(self.collector.state))
 
     def test_hex_encoded_key_is_decoded(self):
@@ -214,6 +230,131 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(fields['auid'], '1')
         self.assertIsNone(runtime.syscall_fields('type=SYSCALL msg=audit(1.0:1): comm="x" key=(null)')[1])
         self.assertEqual(runtime.syscall_fields('type=SYSCALL msg=audit(1.0:1): comm="x" key=' + b'wssec_ssh'.hex().upper())[1], 'wssec_ssh')
+
+    def test_executable_is_read_in_the_kernel_encoding_only(self):
+        head = 'type=SYSCALL msg=audit(1.0:1): arch=c000003e syscall=257 auid=1 uid=0 euid=0 tty=(none) ses=4294967295 '
+        deleted = HELPER + ' (deleted)'
+        cases = {
+            'comm="lcm" exe="{}" subj=unconfined key="wssec_deploy"'.format(HELPER): HELPER,
+            'comm="lcm" exe="{}" key=(null)'.format(HELPER): HELPER,
+            'comm="lcm" exe="{}"'.format(HELPER): HELPER,
+            'comm="lcm" exe={} key="wssec_deploy"'.format(kernel_string(deleted)): deleted,
+            'comm={} exe="/usr/bin/vi" key="wssec_deploy"'.format(kernel_string('a b')): '/usr/bin/vi',
+            'comm=(null) exe=(null) key="wssec_deploy"': None,
+            'comm="lcm" key="wssec_deploy"': None,
+            'comm="lcm" exe= key="wssec_deploy"': None,
+            'comm="lcm" exe="{} key="wssec_deploy"'.format(HELPER): None,
+            'comm="lcm" exe="{}"x key="wssec_deploy"'.format(HELPER): None,
+            # Lower case, odd length or non-UTF-8 hex is not the kernel's.
+            'comm="lcm" exe={} key="wssec_deploy"'.format(kernel_string(deleted).lower()): None,
+            'comm="lcm" exe={}0 key="wssec_deploy"'.format(kernel_string(deleted)): None,
+            'comm="lcm" exe=2FFF key="wssec_deploy"': None,
+            # The kernel quotes a printable path; hex of one is not canonical.
+            'comm="lcm" exe={} key="wssec_deploy"'.format(HELPER.encode().hex().upper()): None,
+            'type=SYSCALL exe="{}" key="wssec_deploy"'.format(HELPER): None,
+        }
+        for tail, expected in cases.items():
+            with self.subTest(tail=tail):
+                line = tail if tail.startswith('type=') else head + tail
+                self.assertEqual(runtime.syscall_exe(line), expected)
+
+    def test_forged_command_name_cannot_name_the_executable(self):
+        forged = 'x exe="{}" key="wssec_deploy"'.format(HELPER)
+        # The kernel hex-encodes such a comm: the real executable is read.
+        line = syscall(1.0, 1, 'wssec_deploy', auid=UNSET, comm=forged, exe='/tmp/evil', encode=True).decode()
+        self.assertEqual(runtime.syscall_exe(line), '/tmp/evil')
+        # A comm with an unescaped space or quote is not a kernel record.
+        for comm in (forged, 'x" exe="{}'.format(HELPER), 'x" exe="{}" subj="a'.format(HELPER)):
+            with self.subTest(comm=comm):
+                line = 'type=SYSCALL msg=audit(1.0:1): auid={} uid=0 euid=0 comm="{}" exe="/tmp/evil" key="wssec_deploy"'
+                line = line.format(UNSET, comm)
+                self.assertIsNone(runtime.syscall_exe(line))
+                self.assertEqual(runtime.syscall_origin(runtime.syscall_fields(line)[0], None), 'other')
+        # A second comm field makes the record ambiguous.
+        line = ('type=SYSCALL msg=audit(1.0:1): auid={} uid=0 euid=0 comm="x" exe="/tmp/evil" '
+                'subj=a comm="x" exe="{}" key="wssec_deploy"').format(UNSET, HELPER)
+        self.assertIsNone(runtime.syscall_exe(line))
+
+    def test_origin_is_lcm_only_for_the_pinned_helper_as_root_without_login(self):
+        cases = [
+            ({'auid': UNSET, 'uid': 0, 'euid': 0, 'exe': HELPER}, 'lcm'),
+            ({'auid': UNSET, 'uid': 0, 'euid': 0, 'exe': HELPER + ' (deleted)'}, 'other'),
+            # An operator's sudo keeps their login UID.
+            ({'auid': 1000, 'uid': 0, 'euid': 0, 'exe': HELPER}, 'other'),
+            ({'auid': 0, 'uid': 0, 'euid': 0, 'exe': HELPER}, 'other'),
+            # The backup worker runs the helper as a service account.
+            ({'auid': UNSET, 'uid': 998, 'euid': 998, 'exe': HELPER}, 'other'),
+            ({'auid': UNSET, 'uid': 998, 'euid': 0, 'exe': HELPER}, 'other'),
+            # The self-deployed binary, scripts and generic tools.
+            ({'auid': UNSET, 'uid': 0, 'euid': 0, 'exe': '/usr/local/bin/lcm'}, 'other'),
+            ({'auid': UNSET, 'uid': 0, 'euid': 0, 'exe': '/usr/local/libexec/lcm-deploy'}, 'other'),
+            ({'auid': UNSET, 'uid': 0, 'euid': 0, 'exe': '/usr/bin/dash'}, 'other'),
+            ({'auid': UNSET, 'uid': 0, 'euid': 0, 'exe': '/usr/bin/cp'}, 'other'),
+            ({'auid': UNSET, 'uid': 0, 'euid': 0, 'exe': '/usr/lib/systemd/systemd'}, 'other'),
+            ({'auid': UNSET, 'uid': 0, 'euid': 0, 'exe': '/usr/bin/python3.12'}, 'other'),
+        ]
+        for values, expected in cases:
+            with self.subTest(**values):
+                line = syscall(1.0, 1, 'wssec_deploy', comm='lcm-deploy-help', encode=True, **values).decode()
+                fields, _ = runtime.syscall_fields(line)
+                self.assertEqual(runtime.syscall_origin(fields, runtime.syscall_exe(line)), expected)
+        # Missing identity fields are not unset ones.
+        line = 'type=SYSCALL msg=audit(1.0:1): uid=0 euid=0 comm="x" exe="{}" key="wssec_deploy"'.format(HELPER)
+        self.assertEqual(runtime.syscall_origin(runtime.syscall_fields(line)[0], runtime.syscall_exe(line)), 'other')
+
+    def lcm_record(self, serial, key, **fields):
+        return self.audit_record(serial, key, auid=UNSET, comm='lcm-deploy-help', exe=HELPER, encode=True, **fields)
+
+    def test_lcm_changes_are_summarized_apart_from_other_changes(self):
+        lines = []
+        for serial in range(3):
+            lines += self.lcm_record(serial, 'wssec_deploy')
+        lines += self.lcm_record(10, 'wssec_systemd')
+        # In the same minute and with the same identity, a change by
+        # another program, and one by the helper as a service account.
+        lines += self.audit_record(20, 'wssec_deploy', auid=UNSET, exe='/usr/bin/cp')
+        lines += self.lcm_record(21, 'wssec_deploy', uid=998, euid=998)
+        lines += self.audit_record(22, 'wssec_probe', auid=UNSET, comm='lcm-deploy-help', exe=HELPER, encode=True)
+        self.collector.audit(lines)
+        self.collector.now += 60
+        self.collector.audit([])
+        events = {e['fingerprint'] + '/' + e['summary'].split('effectiveUid=')[1].split(',')[0]: e
+                  for e in (row['event'] for row in self.collector.state['queue'])}
+        self.assertEqual(sorted(events), ['change:deploy/0', 'change:deploy/998', 'change:deploy:lcm/0',
+                                          'change:probe:lcm/0', 'change:systemd:lcm/0'])
+        lcm = events['change:deploy:lcm/0']
+        self.assertIn('category=deploy, origin=lcm, loginUid=unset, effectiveUid=0', lcm['summary'])
+        self.assertIn('records=3 in one minute', lcm['summary'])
+        self.assertEqual(lcm['severity'], 'warning')
+        self.assertEqual(events['change:probe:lcm/0']['severity'], 'info')
+        other = events['change:deploy/0']
+        self.assertIn('category=deploy, origin=other, loginUid=unset, effectiveUid=0', other['summary'])
+        self.assertIn('records=1 in one minute', other['summary'])
+        self.assertIn('origin=other', events['change:deploy/998']['summary'])
+        self.assertNotIn(HELPER, json.dumps(self.collector.state))
+
+    def test_other_changes_keep_their_event_identity(self):
+        self.collector.audit(self.audit_record(1, 'wssec_ssh'))
+        bucket = int(self.collector.now // 60) * 60
+        self.collector.now += 60
+        self.collector.audit([])
+        expected = runtime.hashlib.sha256('machine-aauditd{}:ssh:1000:0:yes'.format(bucket).encode()).hexdigest()
+        self.assertEqual(self.collector.state['queue'][0]['event']['eventId'], expected)
+
+    def test_groups_saved_without_origin_are_other_changes(self):
+        # Pending records and groups of the previous collector have no origin.
+        bucket = int(self.collector.now // 60) * 60 - 60
+        self.collector.state['auditGroups'] = {f'{bucket}:deploy:unset:0:yes': {
+            'bucket': bucket, 'first': self.recent(), 'count': 4, 'category': 'deploy',
+            'actor': 'unset', 'effective': '0', 'result': 'yes'}}
+        self.collector.state['auditPending'] = {'1.0:7': {'when': self.recent(), 'first': self.collector.now - 20,
+                                                          'auid': UNSET, 'euid': 0, 'success': 'yes', 'category': 'nginx'}}
+        self.collector.audit([])
+        self.collector.now += 60
+        self.collector.audit([])
+        events = sorted((row['event'] for row in self.collector.state['queue']), key=lambda e: e['fingerprint'])
+        self.assertEqual([e['fingerprint'] for e in events], ['change:deploy', 'change:nginx'])
+        self.assertTrue(all('origin=other' in e['summary'] for e in events))
 
     def test_any_malformed_nginx_line_is_counted_not_fatal(self):
         when = time.time() - 100
