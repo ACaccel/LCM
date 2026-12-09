@@ -116,3 +116,9 @@ Because the rule lives on the host, a document cannot widen it: allowlists, the 
 **Audit.** Every state-changing action writes an audit entry with the actor (user, token, system or policy run). CLI commands that open the database directly are recorded as `system` / `cli`.
 
 **Config ownership.** Documents applied from a git config source belong to that source. Edits in the web console take effect at once and mark the resource drifted; a new commit never overwrites a drifted resource and never deletes anything (conflicts and orphans are reported). Git runs only through `execx` with a fixed environment, in LCM's own clones under the data directory.
+
+## Key decisions
+
+**Security notification tiers.** Each incident is classified when it is stored, by source and fingerprint, as `immediate`, `sustained` or `record`. The default preset `important` notifies `immediate` incidents at once, `sustained` ones only after a grace period, and `record` ones never ([notification tiers](security.md#notification-tiers)). Severity alone sent a notification for every routine collector delay. The rejected alternative was per-rule severity overrides, which leave the tuning to the operator. The tier is stored with the incident, so a change to the classification must also reclassify stored incidents (`classifyStored`).
+
+**Translated text: dictionaries and message codes.** The console keeps all UI text in two typed dictionaries, English and Traditional Chinese, that must match key for key. The server never sends localized text: it sends a `message.Message` (a stable code, parameters and English text for the CLI, logs and unknown codes), and a published code never changes meaning. `dictionaries.test.ts` and `server-codes.test.ts` enforce completeness. The rejected alternative was server-side translation by `Accept-Language`, which would put UI wording in Go.
