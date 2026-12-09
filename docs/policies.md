@@ -1,3 +1,5 @@
+English | [繁體中文](zh-TW/policies.md)
+
 # Policies
 
 A policy is an `lcm/v2` `Policy` document: a graph of nodes that one trigger starts. Triggers watch signals (check, health, lifecycle, alert and config sync changes of any [resource](resources.md)), git branches, cron schedules and webhooks; other nodes branch, wait, call HTTP and CI APIs, notify, keep state and locks, and run service lifecycle actions through the same manager as the console buttons. The node types and their props come from the server (`GET /api/v1/node-types`, the editor's palette); the execution rules are in [`internal/engine/doc.go`](../internal/engine/doc.go) and summarized in [architecture.md](architecture.md#engine-semantics).

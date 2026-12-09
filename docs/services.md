@@ -1,3 +1,5 @@
+English | [繁體中文](zh-TW/services.md)
+
 # Services
 
 A service is a [Resource](resources.md) with `type: service`: how LCM controls the process, where its source is, how to back it up and how to check it. LCM installs nothing inside the service; it acts from outside through system commands (`systemctl`, `docker`, `git`, the operator's shell commands), always through `execx` with a timeout and a minimal environment. Structural rules are enforced by the server (`POST /api/v1/validate`, `lcm validate`); this page explains the service fields and actions. Identity, phases, relations, impact acknowledgement and group actions are shared by every type and described in [resources.md](resources.md).

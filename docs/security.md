@@ -1,3 +1,5 @@
+English | [繁體中文](zh-TW/security.md)
+
 # Security observations and delivery
 
 Security integration is disabled by default. Its observation pipeline reconciles

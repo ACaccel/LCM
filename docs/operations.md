@@ -1,3 +1,5 @@
+English | [繁體中文](zh-TW/operations.md)
+
 # Operations
 
 How to run LCM on a host. Build and general configuration reference: [README](../README.md). Resource model, connections and routers: [resources.md](resources.md). Local machine configuration and control: [machines.md](machines.md). Design and security notes: [architecture.md](architecture.md). Installing a fresh machine and moving a host with its services: [migration.md](migration.md).

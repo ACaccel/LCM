@@ -1,3 +1,5 @@
+English | [繁體中文](zh-TW/architecture.md)
+
 # Architecture
 
 LCM is one Go process (`lcm serve`) with one SQLite database. The HTTP API, the web console, the policy engine, the resource registry, the service catalog, the health monitor, the machine and router managers and the trigger watchers all run inside it. Setup and configuration are in the [README](../README.md), the shared resource model in [resources.md](resources.md), type behavior in [services.md](services.md) and [machines.md](machines.md), policies in [policies.md](policies.md), and running it on a host in [operations.md](operations.md).

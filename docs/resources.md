@@ -1,3 +1,5 @@
+English | [繁體中文](zh-TW/resources.md)
+
 # Resources
 
 Everything LCM manages is a `Resource`: a software service, the local machine or a network router. Identity, labels, versioned documents, management phase, checks, health, relations, Git ownership, audit and history work the same for every type; type-specific behavior is in [services.md](services.md), [machines.md](machines.md) and [Routers](#routers) below.

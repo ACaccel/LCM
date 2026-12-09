@@ -1,3 +1,5 @@
+English | [繁體中文](zh-TW/machines.md)
+
 # Local machines
 
 A machine is a [Resource](resources.md) with `type: machine` and `adapter: local`: the Linux host running LCM. It adds OS observations, bounded history, maintenance and restricted power requests. Identity, phases, archives, checks, relations and impact acknowledgement are shared by every type and described in [resources.md](resources.md); this page covers what is specific to machines. Only one active local machine is allowed; a retired one still occupies that slot.

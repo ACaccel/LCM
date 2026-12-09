@@ -1,3 +1,5 @@
+English | [繁體中文](zh-TW/migration.md)
+
 # New machine and migration
 
 Two procedures built from the commands documented in [operations.md](operations.md): installing LCM with the host platform components on a fresh machine, and moving an existing LCM host with its managed services to another machine. Examples are generic: `example.com` is the domain, `<svc>` a managed service, `alice` the operator.
