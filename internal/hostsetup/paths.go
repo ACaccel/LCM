@@ -12,7 +12,7 @@ import (
 )
 
 // Host paths. They match deploy/ (unit, sudoers rules, self-install) and the
-// documented layout in docs/operations.md.
+// documented layout in docs/install.md.
 const (
 	DataDir         = "/var/lib/lcm"
 	WorkDir         = DataDir + "/work"
@@ -45,7 +45,7 @@ const (
 )
 
 // Paths of the security component. It keeps the paths of the installation
-// it adopts (docs/security.md#host-component).
+// it adopts (docs/host-components.md#security-component).
 const (
 	SecurityRuntime   = "/usr/local/lib/workstation-security/runtime.py"
 	SecurityInstaller = "/usr/local/lib/workstation-security/install.py"

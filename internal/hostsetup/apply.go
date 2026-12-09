@@ -1103,7 +1103,7 @@ func (a *applier) machinePower(ctx context.Context, s *step) error {
 	}
 	for _, p := range []string{PowerConfig, PowerLedger} {
 		if _, err := a.h.FS.Lstat(p); errors.Is(err, fs.ErrNotExist) {
-			s.note(p + " is not provisioned; see docs/operations.md#local-machine-power-helper")
+			s.note(p + " is not provisioned; see docs/host-components.md#machine-power-helper")
 		}
 	}
 	return nil

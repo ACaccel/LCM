@@ -1,6 +1,6 @@
 #!/bin/sh
 # Install a binary built by LCM's self-deploy and restart LCM, rolling back
-# when the new binary does not become healthy. Docs: docs/operations.md
+# when the new binary does not become healthy. Docs: docs/install.md#self-deploy
 #
 #   sudo -n /usr/local/libexec/lcm/self-install /var/lib/lcm/work/lcm/bin/lcm
 #

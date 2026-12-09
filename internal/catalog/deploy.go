@@ -27,7 +27,7 @@ var ErrDeployFailed = errors.New("catalog: deployment failed")
 // an action by the operator, and that it changed nothing. The last line of
 // its output says what to do. The self-deploy service uses it when the
 // candidate's storage schema differs from the running server's, which only
-// "lcm host upgrade" can migrate (docs/operations.md#self-deploy).
+// "lcm host upgrade" can migrate (docs/install.md#self-deploy).
 const ExitNeedsUpgrade = 75
 
 // ErrNeedsUpgrade is matched by the error of a deployment whose build or

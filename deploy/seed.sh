@@ -12,7 +12,7 @@
 #   LCM_SEED_NOTIFY_URL, LCM_SEED_NOTIFY_TOKEN_SECRET
 #                         konata route and the name of the secret holding its key;
 #                         deployment notifications are off unless both are set
-# Docs: docs/operations.md#procedure (step 3)
+# Docs: docs/install.md#install-a-new-host
 set -Eeuo pipefail -f
 export LC_ALL=C
 shopt -u patsub_replacement 2>/dev/null || true

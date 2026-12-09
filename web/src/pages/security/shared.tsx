@@ -141,8 +141,8 @@ export function Capability({
   );
 }
 
-// The operations guide owns the helper installation procedure.
-const hostSetupGuide = "https://github.com/ACaccel/lcm/blob/main/docs/operations.md#security-console-host-controls";
+// The host components guide owns the helper installation procedure.
+const hostSetupGuide = "https://github.com/ACaccel/lcm/blob/main/docs/host-components.md#security-component";
 
 export function HostNotConfigured() {
   return (

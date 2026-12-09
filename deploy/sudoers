@@ -1,4 +1,4 @@
-# /etc/sudoers.d/lcm, installed by deploy/bootstrap.sh (docs/operations.md).
+# /etc/sudoers.d/lcm, installed by deploy/bootstrap.sh (docs/install.md).
 # The lcm account may run exactly this command line as root: install the
 # binary its self-deploy built. Rules for other units are separate, reviewed
 # additions.

@@ -17,7 +17,7 @@ import (
 )
 
 // Paths of the deploy component and of the services it manages. They match
-// internal/deployhelper and docs/operations.md.
+// internal/deployhelper and docs/host-components.md.
 const (
 	DeployWrapper = "/usr/local/libexec/lcm-deploy"
 	DeployHelper  = "/usr/local/libexec/lcm-deploy-helper"
@@ -578,7 +578,7 @@ func (a *applier) deployComponent(ctx context.Context, s *step) error {
 				return err
 			}
 			if a.otherFilesystem(b.Dir, "/var/lib") {
-				s.note("backup.dir is on another file system than /var/lib; a service can keep a file of a backup open for writing and grow it past the limits, which only a quota or the same file system bounds (docs/operations.md#backups)")
+				s.note("backup.dir is on another file system than /var/lib; a service can keep a file of a backup open for writing and grow it past the limits, which only a quota or the same file system bounds (docs/host-components.md#backups)")
 			}
 			a.checkBackupTools(s, b.Tools)
 		}

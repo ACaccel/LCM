@@ -308,7 +308,7 @@ describe("host controls", () => {
     const fetch = vi.fn(async () => json(unconfigured)); vi.stubGlobal("fetch", fetch);
     render(wrap(<SecurityHost />));
     expect(await screen.findByText(sec.hostNotConfigured)).toBeTruthy();
-    expect(screen.getByRole("link", { name: sec.hostSetupLink }).getAttribute("href")).toContain("docs/operations.md");
+    expect(screen.getByRole("link", { name: sec.hostSetupLink }).getAttribute("href")).toContain("docs/host-components.md#security-component");
     expect(screen.queryByRole("button", { name: sec.scheduleAction })).toBeNull();
     const interval = hostStatusQuery().refetchInterval as (query: { state: { data?: HostStatus } }) => number | false;
     expect(interval({ state: { data: unconfigured } })).toBe(false);

@@ -1,129 +1,141 @@
-# 發展路線圖
+English | [繁體中文](zh-TW/roadmap.md)
 
-更新日期：2026-11-14。本文只列尚未完成的工作與可能的發展方向，是長期優先順序與需求範圍的唯一來源，不是交期承諾。已交付的能力與交付狀態見 [README](../README.md)；目前行為與限制以 [資源](resources.md)、[機器](machines.md)、[服務](services.md)、[Policy](policies.md)、[架構](architecture.md)、[操作](operations.md)與[遷移](migration.md)文件為準。
+# Roadmap
 
-## 近程：主機平台後續
+This page lists only unfinished work and possible directions. It is the single source for long-term priorities and the scope of requirements, not a delivery commitment.
 
-- **多實例顯示**：`lcm get` 的實例欄、控制台檢查分頁的實例與暫停標示、plan 列出維持停止的實例。
-- **備份 worker 帳號**：只有 MongoDB 來源的備份 worker 改用服務以外的帳號執行；目前服務帳號在工具執行期間可讀到 `backup.env` 的連線字串。
-- **自帶 root helper 的服務**：先設計並確認「服務自有 helper」的 adapter 與統一操作協定，再把這類服務改由 LCM 管理。
+What exists today is in the [README status](../README.md#status). Current behavior and limits are governed by [resources](resources.md), [machines](machines.md), [services](services.md), [policies](policies.md), [architecture](architecture.md), [operations](operations.md) and [migration](migration.md).
 
-## 近程：安全自動化與可重現決策
+## Near term: host platform follow-ups
 
-### 進階護欄、核准與受控復原
+- **Multi-instance display.** An instance column in `lcm get`, instances and a paused marker in the console checks tab, and a plan that lists the instances kept stopped.
+- **Backup worker account.** For MongoDB-source backups only, run the backup worker under an account other than the service's own. Today the service account can read the connection string in `backup.env` while the tool runs.
+- **Services with their own root helper.** First design and confirm an adapter and a unified operation protocol for service-owned helpers. Then move such services under LCM management.
 
-在既有時段限制之外，補齊可持久化的 cooldown、動作預算、穩定性判斷與 circuit breaker。實體機器維護的必要閘門已交付；完整的通用核准中心獨立交付。
+## Near term: safe automation and reproducible decisions
 
-提供核准節點、API 與控制台流程，涵蓋核准、拒絕、逾時、重啟恢復與操作者稽核。核准綁定實際審閱的請求，執行前重新檢查前置條件，不得繞過鎖、護欄或操作來源限制。
+### Advanced guardrails, approvals and controlled recovery
 
-完成「穩定異常 → 限次重啟軟體 → 新健康結果驗證 → 超限停止並通知」及觀察／決策／執行／驗證的閉迴路範例。這些範例不授權自動重開整台機器。驗收需包含假時鐘的邊界測試、核准續跑與過期，以及失敗時停止動作的端對端情境。
+Beyond the existing time windows, add durable cooldown, action budgets, stability judgement and circuit breakers. Machine maintenance already has its own required gate; a complete generic approval center is delivered separately from it.
 
-### 決策重播與 Policy 測試
+- Approval nodes, an API and a console flow cover approve, reject, timeout, restart recovery and operator audit.
+- An approval binds to the exact request that was reviewed. Preconditions are re-checked before execution. An approval must not bypass locks, guardrails or operation-source limits.
+- Examples to complete: "stable anomaly, bounded software restarts, verification with a new health result, stop and notify when the limit is exceeded", and the closed loop observe, decide, execute, verify. They do not authorize automatic reboot of a whole machine.
+- Acceptance: boundary tests with a fake clock, approval resume and expiry, and an end-to-end scenario in which a failure stops the action.
 
-保存觸發資料、必要讀取結果、時間輸入、狀態快照、判斷、護欄結果與操作請求。以錄下的輸入重跑指定 policy 版本，以模擬或錄製結果取代寫入，再比較新舊決策差異。
+### Decision replay and policy testing
 
-提供 lcm replay、*.test.yaml 情境、可納入 CI 的 lcm test，以及控制台重播結果。以即時狀態預覽 policy 與歷史重播分開定義；現有 action dry-run 與 engine 中斷恢復不等同重播或模擬。
+Persist trigger data, required read results, time inputs, state snapshots, decisions, guardrail results and operation requests. Re-run a chosen policy version on the recorded inputs, replace writes with simulated or recorded results, and compare old and new decisions.
 
-待操作副作用與紀錄契約穩定後交付。驗收需證明固定輸入可重現決策、缺失資料有明確結果，且測試／重播不能送出真實寫入。
+- Deliver `lcm replay`, `*.test.yaml` scenarios, an `lcm test` usable in CI, and replay results in the console.
+- Previewing a policy against live state is defined separately from replaying history. The existing action dry-run and engine interruption recovery are neither replay nor simulation.
+- Delivered after operation side effects and the recording contract are stable.
+- Acceptance: fixed inputs reproduce decisions, missing data gives an explicit result, and tests and replay cannot send real writes.
 
-## 後續：更多控制對象與資源協作
+## Later: more targets and resource collaboration
 
-### SSH 遠端 Linux 實體機器
+### SSH remote Linux machines
 
-移出當期實作；待本機監控、操作與維護契約穩定後再納管其他既有 Linux 實體機器。不是只增加 Host 設定就視為可用。
+Adopt other existing Linux machines only after the local monitoring, operation and maintenance contracts are stable. Adding host configuration alone does not make a machine "usable".
 
-- 直接 SSH 使用 pinned host key、明確帳號／identity／timeout 與最小權限，不接受任意 ProxyCommand、forwarding 或未知 host key；secret 不出現在文件／日誌。
-- SSH host key 驗證通道，設備身分識別目標，boot ID 識別一次開機；處理同機 alias、cloned identity、位址／host key 改變、OS 重裝與設備替換，不自動接續危險操作。
-- 推薦固定受限 helper 與有 schema 的 structured stdin；OpenSSH 遠端命令不等同本機 argv 隔離，不提供任意 root shell。連線可達、OS 觀測與 power 權限分開，無 helper 不假稱已觀測 OS。
-- 沿用 durable operation／收據／去重／未知結果／維護語意；SSH 斷線不等於 off，只有 SSH 不能 power-on。整機 power 仍限直接管理員手動。
-- 辨識控制端本機與 gateway／storage 等必要控制依賴，避免遠端通道繞過同機安全保護；未處理的危險依賴操作預設拒絕。
-- 未納管工作負載標示 partial，明確保存人工維護準備。遠端 Machine 不自動成為 Service 可部署 Host；軟體執行位置另行設計。
-- 使用不同設備身分的測試目標驗收 host key／權限、helper 版本、斷線／未知接受狀態、reconnect 非 reboot、去重與控制端復原；不能只用本機 SSH 冒充不同設備。
+- Direct SSH uses a pinned host key, an explicit account, identity and timeout, and least privilege. It accepts no arbitrary ProxyCommand, forwarding or unknown host key. Secrets never appear in documents or logs.
+- The SSH host key verifies the channel; device identity is a separate target; the boot ID identifies one boot. Same-machine aliases, cloned identity, address or host-key changes, OS reinstalls and device replacement must not automatically continue dangerous operations.
+- Use a fixed restricted helper with schema'd structured stdin. OpenSSH remote commands are not equal to local argv isolation, and there is no arbitrary root shell. Reachability, OS observation and power permission are separate, and without a helper LCM does not pretend to observe the OS.
+- Reuse durable operations, receipts, deduplication, unknown-outcome and maintenance semantics. An SSH disconnect is not "off", SSH alone cannot power on, and whole-machine power stays direct-administrator-manual.
+- Identify the control host itself and required control dependencies such as gateway or storage, so a remote channel cannot bypass same-machine safeguards. Unhandled dangerous dependent operations are refused by default.
+- Unmanaged workloads are marked partial and manual maintenance readiness is recorded. A remote Machine does not automatically become a deployable Service host; where software runs is designed separately.
+- Acceptance needs a test target with a different device identity: host key and permission, helper version, disconnect and unknown-accept states, reconnect is not reboot, deduplication, and control-host recovery. Local SSH cannot stand in for a different device.
 
-### 深入機器監控與外部觀測
+### Deeper machine monitoring and external observation
 
-本機首版只提供有限狀態／事件與短期歷史。後續依需求評估：
+The local machine type offers limited state and events and a short history. Further work is evaluated on demand:
 
-- lm-sensors 溫度／風扇與 smartmontools 磁碟健康 collector：先驗證硬體／driver／權限，不自動探測、改 driver、自測或喚醒休眠磁碟。
-- Netdata 儀表板連結／connector，或 node_exporter＋Prometheus 的長期指標整合；依現有環境選用，不重建監控平台。現有 Prometheus check 查詢 API 與 exporter /metrics 分開。
-- 完整日誌搜尋、較長保留、高頻指標與集中式 journal 由專門工具承擔；新增 LCM 整合時另定來源驗證、去敏感、容量與告警可靠性契約。
-- 獨立外部監控端偵測 LCM／工作站離線；同機程序無法在自身關機時即時告警。可靠通知／重播與持久訂閱需另案設計，不把現有 SSE 當成可靠佇列。
+- **lm-sensors and smartmontools collectors** for temperature, fans and disk health. Verify hardware, driver and permissions first. No auto-probing, driver changes, self-tests or waking sleeping disks.
+- **Netdata or Prometheus.** A Netdata dashboard link or connector, or node_exporter with Prometheus for long-term metrics, chosen to fit the existing environment. LCM does not rebuild a monitoring platform. The Prometheus check queries an API and is separate from an exporter's `/metrics`.
+- **Logs and high-frequency metrics.** Full log search, longer retention, high-frequency metrics and centralized journals belong to dedicated tools. A new LCM integration needs its own contract for source verification, redaction, capacity and alert reliability.
+- **External monitor.** An independent monitor detects an offline LCM or workstation, because a process on the same host cannot alert in real time while the host shuts down. Reliable notification, replay and durable subscriptions need a separate design; the current SSE stream is not a reliable queue.
 
-### Resource 模型後續
+### Resource model follow-ups
 
-統一模型與關係已交付，其餘依實際需求評估：
+The unified model and relations exist. The rest is evaluated on actual need:
 
-- 跨資源維護編排：依關係排定停止與恢復順序，保留明確失敗停止點；退役、解除納管、停止執行與實際銷毀仍是不同操作。
-- 群組操作擴及服務以外的型別：需各型別先有可重複、可驗證的操作語意；整機電源與路由器重開仍限管理員直接操作。
-- 新型別依下列項目各自交付，沿用同一文件、階段、健康與 operation 契約，不另建平行模型。
+- **Cross-resource maintenance orchestration.** Order stop and recovery by relations, with explicit failure stop points. Retire, unmanage, stop executing and actual destruction remain different operations.
+- **Group actions beyond services.** Each type first needs repeatable, verifiable operation semantics. Whole-machine power and router reboot stay direct-administrator-only.
+- **New types.** Each is delivered separately on the same document, phase, health and operation contract, without a parallel model.
 
-### 雲端 VM、遠端軟體與其他資源
+### Cloud VMs, remote software and other resources
 
-- **雲端 VM**：依實際需求選供應商，先納管既有 VM。確認帳號／region scope、穩定身分、非同步任務、權限與完成證據；建立／刪除、配額、費用與 snapshot restore 另定範圍。
-- **遠端軟體服務**：在機器 SSH 通道穩定後，明確定義 status、checks、source checkout、build、install、backup 與 jobs 的執行位置；不支援的遠端能力拒絕執行，不能靜默改在本機執行。
-- **獨立電源通道**：BMC/Redfish 或獨立 Wake-on-LAN 發送端須有硬體、網路、權限與真實 off/on 證據。喚醒封包送出不等於已開機；不得假定目前工作站具備這些條件。
-- **資料庫**：需要專屬維護與資料復原語意時再增加類型；釐清實例／邏輯資料庫、備份一致性、restore 目標與防覆寫。
-- **儲存與備份目標**：區分 volume、NAS、snapshot 與備份，定義一致性、保留清理及安全刪除。
-- **網路設備**：小米路由器的觀測與受控重開已交付；其他廠牌、設定備份／推送／驗證與復原管道仍待評估，變更須避免切斷控制端（以 `controlPath` 關係標示）。
-- **憑證**：串接既有 CA/provider，提供到期、renew、發佈與 reload 驗證，不另建 CA。
-- **排程作業與資源群組**：先判斷 policy、run-job、標籤是否已足夠；確實需要獨立身分與生命週期時才新增。
+- **Cloud VMs.** Pick a provider by real need and adopt existing VMs first. Confirm account and region scope, stable identity, async tasks, permissions and completion evidence. Create and delete, quota, cost and snapshot restore are scoped separately.
+- **Remote software services.** After the machine SSH channel is stable, define where status, checks, source checkout, build, install, backup and jobs run. Unsupported remote capabilities are refused, never silently run locally.
+- **Independent power channel.** BMC/Redfish or an independent Wake-on-LAN sender needs hardware, network, permission and real off/on evidence. A sent wake packet is not proof of boot. Do not assume the current workstation has these.
+- **Databases.** Add a type only when dedicated maintenance and data-recovery semantics are needed. Clarify instance versus logical database, backup consistency, restore target and overwrite protection.
+- **Storage and backup targets.** Distinguish volume, NAS, snapshot and backup. Define consistency, retention cleanup and safe deletion.
+- **Network devices.** Xiaomi router observation and controlled reboot exist. Other brands, config backup, push and verify, and recovery channels are still to be evaluated. Changes must not cut the controller off; mark such paths with a `controlPath` relation.
+- **Certificates.** Integrate with an existing CA or provider for expiry, renewal, publishing and reload verification. LCM does not build a CA.
+- **Scheduled jobs and resource groups.** First judge whether policies, run-job and labels are enough. Add a type only when an independent identity and lifecycle are really needed.
 
-Linux 非 systemd 的控制、其他作業系統、sleep／hibernate、RTC、OS 安裝／更新、provisioning、強制電源操作、RBAC 與 HA 都需獨立需求與驗收。多使用者授權、controller ownership、fencing、資料儲存及故障模型不能由現有單程序架構默認保證。
+### Not scheduled
 
-## 後續：維運決策與設定協作
+Non-systemd Linux control, other operating systems, sleep and hibernate, RTC, OS install and update, provisioning, forced power operations, RBAC and HA each need separate requirements and acceptance. Multi-user authorization, controller ownership, fencing, data storage and the failure model cannot be assumed from the current single-process architecture.
 
-### SLO 與錯誤預算
+## Later: operations decisions and config collaboration
 
-支援可用率與延遲目標、滾動時間窗的錯誤預算、控制台呈現及 policy 條件，例如預算不足時暫停部署。先定義缺失／過期資料與維護期間的計算語意。
+### SLOs and error budgets
 
-沿用現有 checks 與外部指標來源，不擴充成完整指標資料庫或儀表板平台。驗收涵蓋時間窗計算與資料不足時的 policy 行為。
+Support availability and latency targets, rolling-window error budgets, console presentation and policy conditions, for example pausing a deployment when the budget is low. First define the computation semantics for missing or stale data and for maintenance periods.
 
-### 從控制台送出 Git PR
+Reuse existing checks and external metric sources; do not grow into a full metrics database or dashboard platform. Acceptance covers window computation and policy behavior when data is insufficient.
 
-將 Git 管理文件的控制台修改送成 PR，保留 ownership、drift、衝突處理與樂觀鎖。使用獨立 checkout 與新 branch，不直接寫入來源 branch，也不碰操作者的工作目錄。
+### Git PRs from the console
 
-文件與 ownership 契約穩定後可獨立於 SLO／重播開發。驗證並行 Git 修改、過期版本、權限不足、secret 遮蔽及 PR 建立失敗不遺失編輯。功能交付前仍以 export 回到 Git。
+Turn console edits to Git-managed documents into a pull request, keeping ownership, drift, conflict handling and optimistic locking. Use a separate checkout and a new branch; never write to the source branch or touch the operator's working directory.
 
-## 選用：MCP 與 AI 管理
+This can be developed independently of SLOs and replay once the document and ownership contracts are stable. Verify concurrent Git changes, stale versions, insufficient permission, secret masking, and that a failed PR creation loses no edits. Until it is delivered, `lcm export` is the way back to Git.
 
-預設關閉，不能成為一般機器管理或確定性 policy 執行的依賴。
+## Optional: MCP and AI management
 
-### 受管制的 MCP 工具
+Off by default. MCP and AI management must never become a dependency of ordinary machine management or deterministic policy execution.
 
-先提供查詢機器／資源、時間軸、決策與 run 的結構化、去敏感工具，補齊唯讀權限與每個 actor 的活動紀錄。未來寫入工具必須走相同 operation、核准、護欄與稽核路徑，不能成為另一條控制通道。
+### Governed MCP tools
 
-驗收包含越權拒絕、secret 排除、操作者歸屬及操作限制。MCP client 不可取得 secret、變更權限或修改稽核紀錄。
+First provide read-only, structured, redacted tools to query machines and resources, the timeline, decisions and runs, with complete read-only permission and per-actor activity records. Future write tools must use the same operation, approval, guardrail and audit paths; they cannot become another control channel.
 
-### 受監督的 AI 執行器
+Acceptance: out-of-scope calls are refused, secrets are excluded, operator attribution and operation limits hold. An MCP client cannot get secrets, change permissions or edit the audit log.
 
-模型執行維持獨立、可替換的 worker，支援遠端或本機 provider。初期採監督模式，能完全關閉並限制每輪／每日用量；AI 失敗或額度耗盡不影響一般 policy。
+### Supervised AI executor
 
-對話先以控制台為主，訊息整合依需求增加。AI 不可修改自己的權限、護欄、預算或稽核，不可執行不可逆動作；整機電源的手動限制仍有效，除非另案重新設計。
+Model execution stays an independent, replaceable worker that supports remote or local providers. It starts in supervised mode, can be fully disabled, and is bounded per round and per day. An AI failure or exhausted quota does not affect ordinary policies.
 
-### 調查、彙報與提案
+Conversation is console-first; messaging integrations are added on demand. AI cannot change its own permissions, guardrails, budget or audit, and cannot run irreversible actions. The manual restriction on whole-machine power stays unless redesigned separately.
 
-提供附依據的事故調查、每日摘要、操作與 policy 提案。新 policy 先 validate／test；有重播能力後，附上可設定歷史範圍的決策比較再送審。ai.analyze 若納入 policy，其輸出需符合 schema 與允許選項，仍經一般護欄。
+### Investigation, reporting and proposals
 
-遙測文字視為不可信輸入。讀過原始日誌／告警的工作階段，其寫入必須人工核准；只需結構化資料的情境不傳入多餘原文。保存去敏感的模型輸入／輸出供重播使用；新模型／prompt 的實際比較另行執行並計算用量。
+Provide incident investigation with evidence, daily summaries, and operation and policy proposals. New policies are validated and tested first. Once replay exists, attach a decision comparison over a configurable history range before review. If `ai.analyze` becomes part of policies, its output must match a schema and allowed options and still go through ordinary guardrails.
 
-可寫入的 AI 提案依賴核准、可靠 operation、權限與稽核；附重播證據的 policy 提案再依賴決策紀錄與模擬。跨系統代表與 A2A 屬研究候選，待有明確互通需求再評估。
+Telemetry text is untrusted input. A session that has read raw logs or alerts needs manual approval for its writes, and scenarios that need only structured data do not receive extra raw text. Redacted model input and output are stored for replay; comparing new models or prompts is run separately and its usage counted.
 
-## 技術債
+Writable AI proposals depend on approval, reliable operations, permissions and audit. Policy proposals with replay evidence additionally depend on decision records and simulation. Cross-system delegation and A2A are research candidates until a concrete interoperability need appears.
 
-不影響行為，視需要處理：資源詳情 DTO 仍依型別帶 `machine`／`router`／`service` 欄位；資源列表的服務仍逐筆讀取部署版本，總覽仍逐筆讀取狀態；機器與路由器的動作可用性仍直接查詢 Git 擁有權。
+## Technical debt
 
-## 已評估、暫不做
+Behavior-neutral; handle as needed:
 
-- **文件指令的完整權限隔離**：`lcm` 帳號的 sudo 範圍都是固定操作，沒有任意 root；另建執行帳號並重做自我部署代價高、收益小。能寫文件者可觸及的範圍寫在[架構文件](architecture.md#security-model)。
+- The resource detail DTO still carries `machine`, `router` and `service` fields per type.
+- The resource list still reads each service's deployed version one by one, and the overview still reads state one by one.
+- Machine and router action availability still queries Git ownership directly.
 
-## 待釐清需求與發佈要求
+## Evaluated, not planned
 
-以下是待查核的歷史需求，不是已確認缺陷，也不自動成為其他工作的前置條件：
+- **Full privilege isolation of document commands.** The `lcm` account's sudo scope consists only of fixed operations, with no arbitrary root. A separate execution account and a reworked self-deploy would cost a lot for little gain. What a document writer can reach is described in [architecture.md](architecture.md#security-model).
 
-- Module 刪除，以及修改 Module 對已部署 dependent policy 的版本與重新部署語意。
-- Policy 停用、undeploy、刪除或離線期間改動後的 trigger state 清理。
-- Trigger Git runner 與其他指令執行路徑的權限／執行邊界。
-- Policy 層級 failure handler、target／label selection 的原定需求與現有行為差異。
-- 選用的 Prometheus metrics 暴露，與目前 Prometheus health check 分開評估。
+## Requirements to clarify
 
-確認缺口後建立具驗收條件的 task，已滿足者結案。版本發佈時維護 CHANGELOG，並更新各自負責行為的正式文件，不重新開啟已完成的舊驗收。
+These are historical requirements to be checked, not confirmed defects, and not prerequisites for other work:
+
+- Module deletion, and the version and redeploy semantics when a Module changes for deployed dependent policies.
+- Trigger state cleanup after a policy is disabled, undeployed, deleted or changed while offline.
+- Permission and execution boundaries of the trigger Git runner and other command execution paths.
+- A policy-level failure handler, and differences between the originally planned and the current behavior of target and label selection.
+- Optional Prometheus metrics exposure, evaluated separately from the current Prometheus health check.
+
+After a gap is confirmed, create a task with acceptance criteria; close those already satisfied.

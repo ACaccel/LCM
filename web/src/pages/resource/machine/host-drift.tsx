@@ -3,8 +3,8 @@ import { hostComponentsQuery } from "../../../api/queries";
 import type { HostComponent, HostFile } from "../../../api/types";
 import { s } from "../../../strings";
 
-// The operations guide owns the update procedure.
-const updateGuide = "https://github.com/ACaccel/lcm/blob/main/docs/operations.md#rerunning-checking-and-updates";
+// The install guide owns the update procedure.
+const updateGuide = "https://github.com/ACaccel/lcm/blob/main/docs/install.md#rerun-and-check";
 
 /**
  * Files in the given states, with the component they belong to. A component

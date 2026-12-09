@@ -2,7 +2,7 @@
 # Install LCM on this host, or bring an installation up to date. Idempotent.
 #   sudo deploy/bootstrap.sh [options]        (--help lists them)
 # A wrapper around "lcm host init" (first run only) and "lcm host apply",
-# which do the work. Docs: docs/operations.md#install
+# which do the work. Docs: docs/install.md#install-a-new-host
 set -Eeuo pipefail
 umask 022
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C

@@ -1,4 +1,4 @@
-# LCM deploying itself. Applied by deploy/seed.sh; docs/operations.md
+# LCM deploying itself. Applied by deploy/seed.sh; docs/install.md#self-deploy
 # explains the flow and the trust boundary.
 #
 # Adapter command: lcm.service is LCM itself, so LCM must not stop or restart

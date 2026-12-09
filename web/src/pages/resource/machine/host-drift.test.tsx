@@ -37,7 +37,7 @@ describe("host drift notice", () => {
     expect(screen.getByText("/etc/systemd/system/lcm.service")).toBeTruthy();
     expect(screen.getByText("make build && sudo bin/lcm host apply")).toBeTruthy();
     expect(screen.getByText(/不要執行 sudo lcm host apply/)).toBeTruthy();
-    expect(screen.getByRole("link", { name: "更新步驟說明" }).getAttribute("href")).toContain("docs/operations.md#rerunning-checking-and-updates");
+    expect(screen.getByRole("link", { name: "更新步驟說明" }).getAttribute("href")).toContain("docs/install.md#rerun-and-check");
     // A component that is not installed by choice is no drift, and unreadable files are no alarm.
     expect(screen.queryByText("/usr/local/libexec/lcm-machine-power")).toBeNull();
     expect(screen.queryByText("/etc/sudoers.d/lcm")).toBeNull();

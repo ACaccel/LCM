@@ -2,7 +2,7 @@
 # Remove LCM from this host. Data, configuration and toolchains stay unless
 # --purge is given; the operator's token file is never touched.
 #   sudo deploy/uninstall.sh [--purge] [--ts-port PORT]
-# Docs: docs/operations.md#uninstall
+# Docs: docs/install.md#uninstall
 set -Eeuo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
 

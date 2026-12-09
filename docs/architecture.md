@@ -2,20 +2,24 @@ English | [繁體中文](zh-TW/architecture.md)
 
 # Architecture
 
-LCM is one Go process (`lcm serve`) with one SQLite database. The HTTP API, the web console, the policy engine, the resource registry, the service catalog, the health monitor, the machine and router managers and the trigger watchers all run inside it. Setup and configuration are in the [README](../README.md), the shared resource model in [resources.md](resources.md), type behavior in [services.md](services.md) and [machines.md](machines.md), policies in [policies.md](policies.md), and running it on a host in [operations.md](operations.md).
+LCM is one Go process (`lcm serve`) with one SQLite database. The HTTP API, the web console, the policy engine, the resource registry, the service catalog, the health monitor, the machine and router managers, the security module and the trigger watchers all run inside it.
+
+This page is for maintainers: how the components fit together, the rules of the store and the engine, the security model, and the decisions that are costly to reverse. Resource behavior is in [resources.md](resources.md), [services.md](services.md), [machines.md](machines.md) and [routers.md](routers.md); running LCM is in [operations.md](operations.md).
 
 ## Components and data flow
 
 ```mermaid
 flowchart LR
     UI[Web console / CLI / scripts] -->|REST, SSE| API[internal/api]
-    Ext[Alertmanager, Uptime Kuma, GitHub, heartbeats] -->|webhooks| API
+    Ext[Alertmanager, Uptime Kuma, Gatus, GitHub, heartbeats] -->|webhooks| API
+    Col[security collector] -->|ingest| API
     API --> Res[resource store]
     API --> Cat[catalog + Manager]
     API --> Eng[engine]
     API --> CS[configsync]
     API --> Mach[machine manager]
     API --> Rtr[router manager]
+    API --> Sec[security]
     Git[(git repos)] --> CS
     CS --> Res
     CS --> Eng
@@ -31,6 +35,9 @@ flowchart LR
     Eng -->|lifecycle.* nodes| Cat
     Eng -->|notify, http, ci.status| Out[Discord, ntfy, webhooks, GitHub]
     Cat -->|execx| Host[systemd, docker, shell commands]
+    Cat -->|fixed requests| DH[deploy helper, root]
+    Sec -->|typed requests| SH[security host helper, root]
+    Sec -->|durable outbox| Konata[Konata relay]
     Mon -->|probes| Svc[checks]
     Mach -->|native snapshots, bounded journal reads| OS[local Linux]
     Mach -->|explicit admin power handoff| Helper[restricted root helper + receipts]
@@ -38,61 +45,172 @@ flowchart LR
     Rtr -->|allowlisted HTTP API| Router[Xiaomi router]
     Res & Mach & Rtr -->|resource changes, observations| Hub
     Bus --> Hub[event hub] -->|SSE| UI
-    Res & Cat & Eng & Mon & CS & Mach & Rtr --> DB[(SQLite)]
+    Res & Cat & Eng & Mon & CS & Mach & Rtr & Sec --> DB[(SQLite)]
 ```
 
-A typical loop: a health check fails, `monitor` publishes a `health.changed` signal, `trigger.signal` starts a run of a deployed policy, the policy's `lifecycle.restart` node asks the `Manager` for the action, the manager takes the resource lock, moves the lifecycle state, runs the runtime command through `execx` and writes the timeline and audit entries. Every step is visible in the event stream.
+A typical loop: a health check fails, `monitor` publishes a `health.changed` signal, `trigger.signal` starts a run of a deployed policy, its `lifecycle.restart` node asks the `Manager` for the action, the manager takes the resource lock, moves the lifecycle state, runs the runtime command through `execx` and writes the timeline and audit entries. Every step is visible in the event stream.
+
+### Components
+
+Package names below are directories of `internal/`. All code lives there except `cmd/`, `examples/examples.go` and `deploy/deploy.go`; there is no public Go API.
+
+**Process and storage**
 
 | Component | Responsibility |
 |---|---|
-| `internal/app` | Builds all components in dependency order, registers the resource types, loads connections, recovers machine/router operations and gates, runs observation, triggers, monitor/config sync, retention and reconciliation, and shuts down in reverse. The only place that connects components. |
-| `internal/api` | HTTP handlers, middleware, error envelope and the OpenAPI document; handlers parse, call a component and map errors. |
-| `internal/store` | SQLite with one writer connection and a reader pool; numbered migrations applied at startup (0014 converts Service/Machine data to resources in Go and SQL), with rejection of a newer schema. |
-| `internal/engine` | Compiles policies into plans and runs them; checkpoints every node so runs survive restarts. |
-| `internal/resource` | Resource registry for every type: immutable IDs, versioned `lcm/v2` documents, phases, archives, relations, impact and the type facade (`Type`, `TypeHooks`) the other components implement ([resources](resources.md)). |
-| `internal/resource/operation` | Durable operation mechanics shared by machines and routers: creation under an idempotency key, compare-and-swap saves that write the change event and audit entry in the same transaction and skip unchanged rows, closing abandoned operations and resolve checks. Each type keeps its own submission and evidence. |
-| `internal/catalog` | The service type: lifecycle state machine, deployments, timeline, group actions; the `Manager` performs actions under a durable lock and reconciles states with the runtimes ([services](services.md#lifecycle-states-and-actions)). |
-| `internal/runtime` | Adapters that control processes (systemd, docker, compose, command, external) and declare which actions each configuration supports. |
-| `internal/monitor` | Health checks, history, rollups, health aggregation and alert ingestion. |
-| `internal/machine` | The machine type: snapshots, native health, journal checkpoints, history, maintenance and durable power operations; `observe/` provides bounded read-only probes, `power/` the restricted root helper protocol and independent receipt store. |
-| `internal/router` | The router type: per-router observation loops, native health and durable reboot operations; `xiaomi/` is the allowlisted client of the router's web API ([routers](resources.md#routers)). |
-| `internal/connection` | Loads and validates the host connections file; documents name connections but cannot widen them. |
-| `internal/trigger` | `trigger.*` nodes and the watchers behind them (signals, git polling, cron, webhooks). |
-| `internal/configsync` | Policy-as-code: applies documents from files or git, tracks ownership, drift and conflicts. |
-| `internal/events` | Event hub behind the SSE stream: bounded, filtered subscriptions fed by the signal bus, engine observers, resource changes and machine/router observations. |
+| `app` | Builds all components in dependency order, registers the resource types, loads connections, recovers machine and router operations and gates, runs observation, triggers, monitor and config sync, retention and reconciliation, and shuts down in reverse. The only place that connects components. |
+| `config` | Environment and flag configuration, validation, slog setup. |
+| `store` | SQLite with one writer connection and a reader pool. Numbered migrations in `migrations/` are applied at startup, and a newer schema is rejected. `storetest` opens a temp-dir database for tests. |
+| `selfbackup` | Backups of LCM's own database and secret files, written by the server itself without privileges ([operations.md](operations.md#backup-and-restore)). |
+| `retention` | Cross-component retention as bounded SQL batches: document versions and their references, finished operations, failed-login audit entries. |
+| `clock` | Injectable clock (`Real`, `Fake`) and clock-driven context timeouts; code with expiry or time windows takes it so tests never sleep. |
+| `buildinfo` | Version metadata. |
 
-**Retention ownership.** Each component prunes the tables it owns (engine runs, catalog timeline and deployments, monitor results, security incidents, the resource store's snapshots, points and events) from the hourly job in `internal/app`. `internal/retention` owns the rules whose references cross components, as plain SQL. Every prune deletes in bounded batches, one write transaction per batch, so the single writer connection is never held for long; anything still in use or unresolved is never deleted. Limits are in the [configuration](../README.md#configuration).
+**Identity, secrets and audit**
 
-Every type shares one registry and write path; type-specific work runs in the type's hooks inside the store's write transaction, so there is never a second copy of a resource that could overwrite the first. `internal/app` connects the rest of the store's collaborators after construction:
+| Component | Responsibility |
+|---|---|
+| `auth` | Password hashing, sessions, API tokens, and the `Actor` with its context helpers. |
+| `audit` | Audit log writer and reader. |
+| `secret` | Secret resolution from files and environment; values never logged. |
+| `message` | `Message` (code, parameters, English text) for server text that clients translate. |
 
-- **Change subscriptions** (`Store.Subscribe`): after a commit, each subscriber receives the change on its own goroutine, in commit order, never coalesced or dropped; a subscriber that falls behind a bounded queue makes writers wait. Subscribers may read the store but not write to it; `Close` drains the queues. The event hub (followed by the machine type's staged control events), the router loops and the monitor sync subscribe. A phase change that must take effect before the call returns (forgetting monitor state) is done by the type's `ChangePhase`, not by a subscriber.
-- **Phase guard** (`resource.PhaseGuard`): checked inside every phase change transaction; config sync's guard refuses to unmanage an owned resource.
+**Resources and types**
 
-The monitor combines checks with the native health machines and routers report. Observations, health baselines, journal events and cursors commit together before best-effort SSE publication as `observation` events keyed by immutable ID. A data-directory file lock permits only one `serve` process; startup recovers machine and router operations and maintenance gates before enabling writes and automation. The shared Gate and durable maintenance row protect local writes; this is a single-controller design, not a distributed lease or HA protocol. The [Machine contract](machines.md) owns identity, freshness, retention and completion semantics.
+| Component | Responsibility |
+|---|---|
+| `model` | `lcm/v2` Resource, Policy and Module documents: strict decoding, normalization, structural validation, the resource type registry and the `lcm/v1` converter. |
+| `resource` | Resource registry for every type: immutable IDs, versioned documents, phases, archives, relations, impact and guard, and the type facade (`Type`, `TypeHooks`) the type packages implement. Also observation retention with per-resource ceilings. |
+| `resource/operation` | Durable operation mechanics shared by machines and routers: creation under an idempotency key, compare-and-swap saves that write the change event and audit entry in the same transaction and skip unchanged rows, closing abandoned operations and resolve checks. Each type keeps its own submission and evidence. |
+| `catalog` | The service type: lifecycle state machine, deployments, timeline, group actions. The `Manager` performs actions under a durable lock and reconciles states with the runtimes ([services.md](services.md#lifecycle-states-and-actions)). |
+| `runtime` | Adapters that control processes (systemd, docker, compose, command, external, managed over the deploy helper) and `CapabilitiesOf`, the actions a configuration supports. |
+| `machine` | The machine type: identity, snapshots and minute points, health transitions, journal checkpoints, maintenance and durable power operations. `observe` has bounded read-only probes; `power` the restricted privileged protocol and independent receipt store. |
+| `router` | The router type: per-router observation loops, native health and durable reboot operations. `xiaomi` is the allowlisted client of the router's web API; `xiaomitest` its simulator ([routers.md](routers.md)). |
+| `connection` | Loads and validates the host connections file; documents name connections but cannot widen them. |
+| `maintenance` | The local write gate held across resource, service and config-sync writes, persisted across machine maintenance and shared by all components. |
+| `lock` | Durable named locks with expiry. |
+
+**Automation**
+
+| Component | Responsibility |
+|---|---|
+| `engine` | Compiles policies into plans and runs them; checkpoints every node so runs survive restarts. `enginetest` is the test harness. |
+| `expr` | Expression and `{{ }}` template compiler over expr-lang, with static reference extraction. |
+| `node` | Node SDK: `Spec[P]` (including `ResourceProp`, the prop naming the resource a node acts on), the registry, props schema reflection and validation, `RunContext`. |
+| `nodes/core`, `flow`, `guard`, `lifecycle`, `network`, `notify`, `stateful` | Node types: built-in flow, data and module nodes; waiting and polling; time windows; `lifecycle.*` over the catalog manager; HTTP and CI requests; notifications; state and lock nodes. `nodes/internal` holds their shared HTTP and polling helpers. |
+| `trigger` | `trigger.*` nodes and the manager running signal, git, cron and webhook watchers. |
+| `state` | Per-policy key-value state and the `state` expression variable. |
+| `modules` | Versioned module store, also the engine's module resolver. |
+| `templates` | Built-in policy templates: descriptors and the renderer over `examples/templates/*.yaml`. |
+| `configsync` | Policy-as-code: applies Resource, Policy and Module documents from files or git, tracks ownership, drift and conflicts, and runs the sync loop. |
+
+**Observation and events**
+
+| Component | Responsibility |
+|---|---|
+| `monitor` | Health checks, history, rollups, health aggregation combining checks with native machine and router health, and alert ingestion. `alert` parses Alertmanager, Uptime Kuma, Gatus and generic payloads. |
+| `signal` | In-process signal bus (check, health, lifecycle, alert, `resource.config.*`); signals carry `resource` and `resourceType`; lossy by design. |
+| `events` | Event hub behind SSE: bounded, filtered subscriptions fed by the bus, engine and catalog hooks, resource changes and machine and router observations. |
+| `execx` | Command execution with bounded lifetime and a minimal environment, with a `Fake` for tests; also the only way git runs. |
+
+**Host, privileges and security**
+
+| Component | Responsibility |
+|---|---|
+| `hostsetup` | `lcm host`: host configuration (`/etc/lcm/host.json`), validation before any change, converging steps over an `FS` and `Runner` with in-memory fakes in tests, optional components, and installed-versus-embedded status. |
+| `deployhelper` | The restricted root deploy helper (`lcm deploy-helper`: build, install, activate, unit control, ledger), its sudo client and a fake. The protocol is in `protocol.go`. |
+| `ingress` | Route presentation options and the deterministic renderer of LCM's nginx site; standard library only, shared by the model, host setup and the deploy helper. |
+| `upgrademarker` | Format of `<data dir>/host-upgrade.json`, the dependency-free file `lcm host upgrade` leaves and the server consumes at start to record the upgrade as a deployment. |
+| `security` | Bounded security incidents and traffic, operator handling, notification settings and the durable Konata outbox. |
+| `securityhost` | Typed preview, apply and query client and durable intent for the security component's restricted helper. |
+
+**Interfaces and delivery**
+
+| Component | Responsibility |
+|---|---|
+| `api` | HTTP handlers (one file per resource), middleware chain, error envelope and `openapi.yaml`. Handlers parse, call a component and map errors ([api.md](api.md)). |
+| `client` | HTTP client of the API behind the `lcm` client commands; sends the token to the configured server only. |
+| `webui` | Embeds `dist/` (the built console) and serves it with SPA fallback, caching and CSP. |
+| `docscheck` | Tests for the Markdown documentation: links and anchors, translations, language and paragraph length. |
+
+Outside `internal/`: `cmd/lcm` (entry point and subcommands, [cli.md](cli.md)), `web/` (the React console), `deploy/` (host installation files embedded for `lcm host apply`) and `examples/` (example and template documents).
+
+### Retention ownership
+
+Each component prunes the tables it owns (engine runs, catalog timeline and deployments, monitor results, security incidents, the resource store's snapshots, points and events) from the job in `internal/app` that runs every `LCM_PRUNE_INTERVAL`. `internal/retention` owns the rules whose references cross components, as plain SQL.
+
+Every prune deletes in bounded batches, one write transaction per batch, so the single writer connection is never held for long. Anything still in use or unresolved is never deleted. The limits are in [operations.md](operations.md#configuration).
+
+### Console build
+
+The console is a Vite project in `web/`. Its output goes to `internal/webui/dist`, which the binary embeds; `make web` builds it and `make build` does so when Node is installed. Without Node, `make build` and `go build` still work and the console answers with a page that says how to build it: the committed `internal/webui/dist/.gitkeep` keeps the embed valid.
+
+## Resource store
+
+Every resource type shares one registry and one write path. Type-specific work runs in the type's hooks inside the store's write transaction, so there is never a second copy of a resource that could overwrite the first. `internal/app` connects the store's other collaborators after construction.
+
+### Change subscriptions and the phase guard
+
+- **Change subscriptions** (`Store.Subscribe`). After a commit, each subscriber receives the change on its own goroutine, in commit order, never coalesced or dropped. A subscriber that falls behind a bounded queue makes writers wait. Subscribers may read the store but not write to it, and `Close` drains the queues.
+- **Subscribers.** The event hub (followed by the machine type's staged control events), the router loops and the monitor sync subscribe.
+- **Changes that must be visible before the call returns,** such as forgetting monitor state on a phase change, are done by the type's `ChangePhase`, not by a subscriber.
+- **Phase guard** (`resource.PhaseGuard`). Checked inside every phase change transaction. Config sync's guard refuses to unmanage an owned resource.
+
+### Observation and single controller
+
+- The monitor combines checks with the native health that machines and routers report.
+- Observations, health baselines, journal events and cursors commit together, before best-effort SSE publication as `observation` events keyed by immutable ID.
+- A data-directory file lock permits only one `serve` process.
+- Startup recovers machine and router operations and maintenance gates before it enables writes and automation.
+- The shared gate and the durable maintenance row protect local writes. This is a single-controller design, not a distributed lease or an HA protocol.
+- The machine contract in [machines.md](machines.md) owns identity, freshness, retention and completion semantics.
 
 ## Engine semantics
 
-The rules (compile checks, dead-path elimination, join modes, retries, suspend and resume, recovery, concurrency modes) are written down in [`internal/engine/doc.go`](../internal/engine/doc.go), which is the authority. In short:
+The rules (compile checks, dead-path elimination, join modes, retries, suspend and resume, recovery, concurrency modes) are written in [`internal/engine/doc.go`](../internal/engine/doc.go), which is the authority. In short:
 
 - A policy is a graph of nodes started by one trigger node. Props are expressions over `trigger`, `nodes`, `params`, `run`, `state` and `resource`.
-- Nodes pick an output port; the edges of other ports are dead, and dead paths resolve without running. A node waits for all live inbound edges (`joinMode: all`) or the first (`any`).
-- Waiting (`wait.until`, `flow.wait`, CI polling) parks the node on a timer without holding a worker; parked runs survive restarts.
-- Write nodes record a running row before they act and carry an idempotency key, so a node interrupted by a crash does not act twice; interrupted runs resume or abort according to `onInterrupt`.
+- Nodes pick an output port. The edges of other ports are dead, and dead paths resolve without running. A node waits for all live inbound edges (`joinMode: all`) or the first (`any`).
+- Waiting (`wait.until`, `flow.wait`, CI polling) parks the node on a timer without holding a worker. Parked runs survive restarts.
+- Write nodes record a running row before they act and carry an idempotency key, so a node interrupted by a crash does not act twice. Interrupted runs resume or abort according to `onInterrupt`.
 - Concurrency per policy is `queue`, `drop`, `replace` or `parallel`.
 
-The `resource` variable maps each managed and retired resource name to `{ name, type, adapter, phase, state, health, checks.<name>.{status, message, critical, sinceMs, lastResultMs} }`, so a policy can wait for health without probing the resource itself. Paused checks (of a service instance an operator stopped) are left out. Templates compare `lastResultMs` with the end of the deployment so a stale "healthy" is never mistaken for recovery.
+The `resource` variable maps each managed and retired resource name to `{ name, type, adapter, phase, state, health, checks.<name>.{status, message, critical, sinceMs, lastResultMs} }`, so a policy can wait for health without probing the resource itself ([policies.md](policies.md#resources-in-policies)).
+
+- Paused checks (of a service instance an operator stopped) are left out.
+- Templates compare `lastResultMs` with the end of the deployment, so a stale "healthy" is never mistaken for recovery.
 
 ## Security model
 
 LCM restarts services and runs commands, so it is a high-privilege system. The design keeps that power narrow and visible.
 
-**Process and listener.** It listens on `127.0.0.1` by default and warns otherwise. It speaks plain HTTP; remote access goes through a TLS proxy ([remote access](operations.md#remote-access)). Cross-origin browser requests are refused, and console responses carry a restrictive `Content-Security-Policy` (same-origin scripts; inline styles allowed for CodeMirror and React Flow).
+### Process and listener
 
-**Execution permissions.** LCM runs as an unprivileged user. Anything it executes (service `build`, `install`, `backup` and `jobs` commands, command runtimes, command health checks) runs as that user through `execx`, with a short environment allowlist (`PATH`, `HOME`, `XDG_RUNTIME_DIR` and a few more) so LCM's own variables never reach children. Whoever can write a service Resource document (an admin session or token, or a config-sync repository) can therefore make LCM run commands as that user: treat write access to those documents like shell access to the LCM user. That includes every sudo rule the user holds (`self-install`, the systemctl rule and, where installed, the machine power and security host helpers): a document command can call a helper directly, without the maintenance confirmation and audit entry the API path records.
+- LCM listens on `127.0.0.1` by default and warns otherwise. It speaks plain HTTP; remote access goes through a TLS proxy ([install.md](install.md#remote-access)).
+- Cross-origin browser requests are refused. Console responses carry a restrictive `Content-Security-Policy`: same-origin scripts, with inline styles allowed for CodeMirror and React Flow.
+- Do not set `NoNewPrivileges=yes` on LCM's own unit; it would disable `sudo`.
 
-**Managed services.** The build, install, run, backup and restore of a `managed` service never run as the `lcm` user: LCM sends fixed requests to the restricted [deploy helper](operations.md#deploy-helper), which acts as root only on what the service's `host.json` grant allows (ports, runtimes, inputs, groups, units, `backup.tools`); a document only chooses among what is granted. Builds and data operations run as the service's own accounts in sandboxes, and LCM's own database is backed up by the server without privileges ([backups](operations.md#backups)).
+### Execution permissions
 
-**Ingress.** The nginx site is written only by root: `lcm host apply` or the deploy helper's `ingress.apply` renders it as a whole from `host.json` (domain, prefixes, ports, static directories) and the services' route options, which select fixed templates and never carry nginx syntax. The site is tested with `nginx -t`, reloaded, probed and put back on any failure; the first application disables one named hand-made site, and only an administrator's `host apply` does that ([ingress](operations.md#ingress)).
+LCM runs as an unprivileged user. Anything it executes (service `build`, `install`, `backup` and `jobs` commands, command runtimes, command health checks) runs as that user through `execx`, with a short environment allowlist: `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `TZ`, `TMPDIR`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `DOCKER_HOST` and `DOCKER_CONFIG`. LCM's own variables never reach children.
+
+Whoever can write a service Resource document (an admin session or token, or a config-sync repository) can make LCM run commands as that user. Treat write access to those documents like shell access to the LCM user.
+
+That includes every sudo rule the user holds: `self-install`, the systemctl rule and, where installed, the machine power and security host helpers. A document command can call a helper directly, without the maintenance confirmation and audit entry the API path records.
+
+### Managed services
+
+The build, install, run, backup and restore of a `managed` service never run as the `lcm` user. LCM sends fixed requests to the restricted [deploy helper](host-components.md#deploy-helper), which acts as root only on what the service's `host.json` grant allows: ports, runtimes, inputs, groups, units and `backup.tools`. A document only chooses among what is granted.
+
+Builds and data operations run as the service's own accounts in sandboxes. LCM's own database is backed up by the server without privileges ([backup and restore](operations.md#backup-and-restore)).
+
+### Ingress
+
+The nginx site is written only by root: `lcm host apply` or the deploy helper's `ingress.apply` renders it as a whole from `host.json` (domain, prefixes, ports, static directories) and the services' route options, which select fixed templates and never carry nginx syntax.
+
+The site is tested with `nginx -t`, reloaded, probed and put back on any failure. The first application disables one named hand-made site, and only an administrator's `host apply` does that ([host-components.md](host-components.md#ingress)).
+
+### systemd units and sudo
 
 System-scope systemd units are controlled with a configured prefix, `sudo -n` by default (`LCM_SYSTEMCTL_PRIVILEGE`). A sudoers rule limits it to start, stop and restart of the units LCM may touch; status queries need no privilege. User-scope units (`scope: user`) use `systemctl --user` and need nothing. Example `/etc/sudoers.d/lcm`:
 
@@ -103,24 +221,61 @@ Cmnd_Alias LCM_UNITS = \
 lcm ALL=(root) NOPASSWD: LCM_UNITS
 ```
 
-The standard installation grants `self-install` with one fixed argument for [self-deploy](operations.md#self-deploy): it installs the binary built in LCM's own checkout and restarts and verifies LCM from a separate systemd unit, for equal storage schemas only ([upgrade](operations.md#upgrade)).
+- The standard installation grants `self-install` with one fixed argument for [self-deploy](install.md#self-deploy). It installs the binary built in LCM's own checkout and restarts and verifies LCM from a separate systemd unit, for equal storage schemas only ([upgrade](operations.md#upgrade)).
+- Machine power defaults to disabled and needs a [separately authorized helper](host-components.md#machine-power-helper): a fixed no-argument wrapper running a pinned helper, with its own permanent receipt ledger.
+- Only direct administrator requests confirmed with a reason and the machine name can use machine power. No policy node exists for it, and receipts prove handoff, not completion ([machines.md](machines.md#maintenance-and-power-requests)).
+- Because sudo rules live on the host, a document cannot widen them. Allowlists, the privilege prefix and the reachable units are host configuration and are never read from a document.
 
-Machine power defaults disabled and needs a [separately authorized helper](operations.md#local-machine-power-helper): a fixed no-argument wrapper running a pinned helper, with its own permanent receipt ledger. Only direct administrator requests confirmed with a reason and the machine name can use it, no policy node exists, and receipts prove handoff, not completion ([machines](machines.md#maintenance-and-power-requests), [helper contract](../internal/machine/power/README.md)).
+### Connections
 
-Because the rule lives on the host, a document cannot widen it: allowlists, the privilege prefix and the reachable units are host configuration and are never read from a document.
+Network-reached resources (routers) use connections from the host's `LCM_CONNECTIONS_FILE`, which only the host administrator can change ([resources.md](resources.md#connections)).
 
-**Connections.** Network-reached resources (routers) use connections from the host's `LCM_CONNECTIONS_FILE`, which only the host administrator can change: it and every directory above it must be owned by root and not writable by group or others, and it is not a document, not synced from Git and not writable through the API. A document can only name a connection; the connection decides which resources may use it (`allowResources`) and which writes are allowed (`allowActions`); both are allowlists, so an empty list allows nothing. Passwords are secret names resolved at startup and never logged, audited or returned; `GET /connections` returns no address or username. The router client calls a fixed endpoint allowlist that excludes password-returning endpoints ([routers](resources.md#routers)). Router reboots, like machine power, are direct administrator requests only. Do not set `NoNewPrivileges=yes` on LCM's own unit; it would disable `sudo`.
+- The file and every directory above it must be owned by root and not writable by group or others. It is not a document, not synced from Git and not writable through the API.
+- A document can only name a connection. The connection decides which resources may use it (`allowResources`) and which writes are allowed (`allowActions`). Both are allowlists, so an empty list allows nothing.
+- Connection passwords are secret names resolved at startup, never logged, audited or returned. `GET /connections` returns no address or user name.
+- The router client calls a fixed endpoint allowlist that excludes password-returning endpoints ([routers.md](routers.md#endpoints-and-limitations)).
+- Router reboots, like machine power, are direct administrator requests only.
 
-**Authentication and token scopes.** The admin account is created from the CLI only (`lcm admin set-password`, passwords are hashed with argon2id). Browsers use a session cookie; scripts use bearer tokens. Tokens have a scope: `admin` reaches the whole API except token management, `ingest` reaches only alert, heartbeat and webhook endpoints and `GET /auth/me`. Creating and revoking tokens needs a session, so a leaked token can never mint more tokens. Webhook listeners with an `hmacSecret` and the GitHub endpoint (with `LCM_GITHUB_WEBHOOK_SECRET`) accept a valid HMAC signature instead of a token. Failed logins are rate limited per client address; `X-Forwarded-For` counts only from proxies listed in `LCM_TRUSTED_PROXIES` ([remote access](operations.md#remote-access)).
+### Authentication and token scopes
 
-**Secrets.** Secrets are files, one per secret, in `LCM_SECRETS_DIR` (regular files of mode 0600; a looser mode, a symlink or another file type is refused), with environment variables `LCM_SECRET_<NAME>` as a fallback. Documents and policies refer to a secret by name (`urlSecret`, `tokenSecret`, ...); the value is read when a node runs and is kept out of logs, audit details, run traces and API responses.
+- The admin account is created from the CLI only (`lcm admin set-password`); passwords are hashed with argon2id.
+- Browsers use a session cookie; scripts use bearer tokens ([api.md](api.md#authentication)).
+- A token has a scope. `admin` reaches the whole API except token management. `ingest` reaches only the alert, heartbeat and webhook endpoints, and `GET /auth/me`.
+- Creating and revoking tokens needs a session, so a leaked token can never mint more tokens.
+- Webhook listeners with an `hmacSecret`, and the GitHub endpoint (with `LCM_GITHUB_WEBHOOK_SECRET`), accept a valid HMAC signature instead of a token.
+- Failed logins are rate limited per client address. `X-Forwarded-For` counts only from proxies listed in `LCM_TRUSTED_PROXIES` ([install.md](install.md#remote-access)).
 
-**Audit.** Every state-changing action writes an audit entry with the actor (user, token, system or policy run). CLI commands that open the database directly are recorded as `system` / `cli`.
+### Secrets and audit
 
-**Config ownership.** Documents applied from a git config source belong to that source. Edits in the web console take effect at once and mark the resource drifted; a new commit never overwrites a drifted resource and never deletes anything (conflicts and orphans are reported). Git runs only through `execx` with a fixed environment, in LCM's own clones under the data directory.
+- Secrets are files, one per secret, in `LCM_SECRETS_DIR`: regular files of mode 0600; a looser mode, a symlink or another file type is refused. Environment variables `LCM_SECRET_<NAME>` are the fallback.
+- Documents and policies refer to a secret by name (`urlSecret`, `tokenSecret`, ...). The value is read when a node runs and is kept out of logs, audit details, run traces and API responses.
+- Every state-changing action writes an audit entry with the actor: user, token, system or policy run. CLI commands that open the database directly are recorded as `system` and `cli` ([cli.md](cli.md#local-commands)).
+
+### Config ownership
+
+Documents applied from a git config source belong to that source. Edits in the web console take effect at once and mark the resource drifted. A new commit never overwrites a drifted resource and never deletes anything; conflicts and orphans are reported ([policies.md](policies.md#policy-as-code)). Git runs only through `execx` with a fixed environment, in LCM's own clones under the data directory.
+
+## Package contracts
+
+Some interfaces are specified next to their code. These files are the authority for their subsystem:
+
+| Contract | Covers |
+|---|---|
+| [`internal/engine/doc.go`](../internal/engine/doc.go) | Policy compilation and run semantics. |
+| [`internal/deployhelper/protocol.go`](../internal/deployhelper/protocol.go) | The deploy helper protocol: operations, fields, replies, error codes, ledger. |
+| [`internal/machine/power/README.md`](../internal/machine/power/README.md) | The restricted power helper: coordinator API, protocol, receipts. |
+| [`internal/machine/observe/README.md`](../internal/machine/observe/README.md) | The machine observation contract: probe limits, coverage, journal polling and checkpoints. |
+| [`deploy/security/README.md`](../deploy/security/README.md) | The security component's helper: privileged paths, limits, protected receipts and recovery procedures. |
 
 ## Key decisions
 
-**Security notification tiers.** Each incident is classified when it is stored, by source and fingerprint, as `immediate`, `sustained` or `record`. The default preset `important` notifies `immediate` incidents at once, `sustained` ones only after a grace period, and `record` ones never ([notification tiers](security.md#notification-tiers)). Severity alone sent a notification for every routine collector delay. The rejected alternative was per-rule severity overrides, which leave the tuning to the operator. The tier is stored with the incident, so a change to the classification must also reclassify stored incidents (`classifyStored`).
+Choices that are costly to reverse, or that a maintainer would likely undo without knowing the reason.
 
-**Translated text: dictionaries and message codes.** The console keeps all UI text in two typed dictionaries, English and Traditional Chinese, that must match key for key. The server never sends localized text: it sends a `message.Message` (a stable code, parameters and English text for the CLI, logs and unknown codes), and a published code never changes meaning. `dictionaries.test.ts` and `server-codes.test.ts` enforce completeness. The rejected alternative was server-side translation by `Accept-Language`, which would put UI wording in Go.
+**Security notification tiers.**
+- Decision: each incident is classified when stored, by source and fingerprint, as `immediate`, `sustained` or `record`. The default preset `important` notifies `immediate` at once, `sustained` only after a grace period, and `record` never ([security.md](security.md#notification-tiers)).
+- Reason: severity alone sent a notification for every routine collector delay. Rejected alternative: per-rule severity overrides, which leave the tuning to the operator.
+- Consequence: the tier is stored with the incident, so a change to the classification must also reclassify stored incidents (`classifyStored`).
+
+**Translated text: dictionaries and message codes.**
+- Decision: the console keeps all UI text in two typed dictionaries, English and Traditional Chinese, that must match key for key. The server never sends localized text; it sends a `message.Message` (a stable code, parameters and English text for the CLI, logs and unknown codes), and a published code never changes meaning.
+- Reason: `dictionaries.test.ts` and `server-codes.test.ts` enforce completeness. Rejected alternative: server-side translation by `Accept-Language`, which would put UI wording in Go.

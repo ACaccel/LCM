@@ -23,9 +23,6 @@ const root = "../.."
 // README.md and docs/*.md.
 const translations = "docs/zh-TW"
 
-// untranslated pages are written in Traditional Chinese only.
-var untranslated = []string{"docs/roadmap.md"}
-
 func sources(t *testing.T) []string {
 	t.Helper()
 	pages, err := filepath.Glob(filepath.Join(root, "docs", "*.md"))
@@ -35,9 +32,7 @@ func sources(t *testing.T) []string {
 	out := []string{"README.md"}
 	for _, p := range pages {
 		rel, _ := filepath.Rel(root, p)
-		if !slices.Contains(untranslated, filepath.ToSlash(rel)) {
-			out = append(out, filepath.ToSlash(rel))
-		}
+		out = append(out, filepath.ToSlash(rel))
 	}
 	return out
 }
