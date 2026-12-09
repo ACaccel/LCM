@@ -94,6 +94,9 @@ const s = {
     run: "run",
     invalidJson: "不是有效的 JSON",
     otherFields: "其他欄位（請在 YAML 中編輯）",
+    moreActions: "更多",
+    filter: "篩選",
+    technicalDetails: "技術細節",
   },
   login: {
     title: "登入 LCM",

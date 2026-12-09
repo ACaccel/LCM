@@ -788,3 +788,147 @@ dl.kv dd {
 .required-mark {
   color: var(--destructive);
 }
+
+/* Shared: "More" menu, collapsed details, quick filter chips. */
+.action-menu {
+  position: relative;
+  display: inline-block;
+}
+
+.action-menu .menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 30;
+  min-width: 190px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--card-foreground);
+  box-shadow: var(--shadow);
+}
+
+.action-menu .menu button {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.action-menu .menu button:hover:not(:disabled),
+.action-menu .menu button:focus-visible {
+  background: var(--muted);
+  outline: none;
+}
+
+.action-menu .menu button:disabled {
+  color: var(--muted-foreground);
+  cursor: default;
+}
+
+.action-menu .menu button.danger {
+  color: var(--destructive);
+}
+
+.action-menu .menu hr {
+  width: 100%;
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.disclosure {
+  margin-top: 12px;
+}
+
+.disclosure > summary {
+  cursor: pointer;
+  color: var(--muted-foreground);
+  font-size: 0.9em;
+}
+
+.disclosure-body {
+  margin-top: 8px;
+}
+
+.chip-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card);
+  color: inherit;
+  font: inherit;
+  font-size: 0.9em;
+  cursor: pointer;
+  list-style: none;
+}
+
+.chip::-webkit-details-marker {
+  display: none;
+}
+
+.chip[aria-pressed="true"],
+.chip.active {
+  border-color: var(--primary);
+  background: var(--accent-surface);
+  color: var(--accent-surface-foreground);
+}
+
+.chip .count {
+  color: var(--muted-foreground);
+}
+
+.chip[aria-pressed="true"] .count {
+  color: inherit;
+}
+
+.chip-more {
+  position: relative;
+}
+
+.chip-popover {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 4px);
+  z-index: 30;
+  min-width: 240px;
+  max-width: min(360px, calc(100vw - 32px));
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+
+.chip-trailing {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+}

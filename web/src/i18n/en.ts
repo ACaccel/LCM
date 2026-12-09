@@ -94,6 +94,9 @@ const s = {
     run: "run",
     invalidJson: "Not valid JSON",
     otherFields: "Other fields (edit them in YAML)",
+    moreActions: "More",
+    filter: "Filter",
+    technicalDetails: "Technical details",
   },
   login: {
     title: "Sign in to LCM",
