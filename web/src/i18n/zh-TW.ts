@@ -348,7 +348,10 @@ const s = {
     done: "已變更納管階段",
   },
   relations: {
-    help: "文件 spec.relations 宣告的關係。",
+    title: "關係",
+    help: "關係寫在文件的 spec.relations：依賴（dependsOn，要對方正常才能運作）、承載於（runsOn，跑在對方上面）、控制路徑（controlPath，LCM 要經過對方才連得到它）。",
+    none: "沒有宣告關係，也沒有其他受管資源依賴它。",
+    noneHelp: "停止、重開或關機前，LCM 會依這些關係列出會受影響的資源，並要求確認。",
     graph: "依賴關係圖",
     outgoing: "宣告的關係",
     empty: "這個資源沒有宣告關係。",

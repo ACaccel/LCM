@@ -178,7 +178,7 @@ The delivery tab refreshes every 15 seconds.
 
 ### History tab
 
-The tab starts with two closed sections, *Applied policies* (the deployed policies that act on the resource or listen to it, with *Apply template*) and *Relations and impact*. Below is the resource's timeline, with checkbox filters by kind, a from/to date-time filter, grouping by day and *Load more*.
+The tab starts with two closed sections, *Applied policies* (the deployed policies that act on the resource or listen to it, with *Apply template*) and *Relations and impact*. A resource that declares no relations and that no managed resource depends on shows one short panel there instead of the three tables. Below is the resource's timeline, with checkbox filters by kind, a from/to date-time filter, grouping by day and *Load more*.
 
 For machines and routers, stored observation events are one more kind, *Observation*, merged into the list by the time they occurred. Timeline and events are separate lists with their own cursors; the console holds back older entries of one list until the other has loaded past them, so loading more never reorders what is shown. Selecting only *Observation* reads only events (`kind=observation` in the address).
 

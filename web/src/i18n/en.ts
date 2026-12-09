@@ -348,7 +348,10 @@ const s = {
     done: "Management phase changed",
   },
   relations: {
-    help: "Relations declared in the document's spec.relations.",
+    title: "Relations",
+    help: "Relations are written in the document's spec.relations: depends on (dependsOn, needs the target to work), runs on (runsOn, runs on top of the target), control path (controlPath, LCM reaches it through the target).",
+    none: "No relations are declared and no other managed resource depends on it.",
+    noneHelp: "Before stopping, restarting or shutting down, LCM lists the resources these relations affect and asks for confirmation.",
     graph: "Dependency graph",
     outgoing: "Declared relations",
     empty: "This resource declares no relations.",
