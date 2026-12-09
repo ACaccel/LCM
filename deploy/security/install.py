@@ -6,9 +6,8 @@ directory, next to the runtime.py and helper.py of the same build, and passes
 the wanted state as one JSON object on stdin. Every action prints one JSON
 object on stdout:
 
-  plan, apply              converge the component (install, adopt, upgrade)
+  plan, apply              converge the component (install, upgrade)
   remove-plan, remove      remove the active parts, keep baseline and reports
-  cleanup-plan, cleanup    remove the known leftovers of earlier installers
   revert-plan, revert      undo the last recorded transaction
 
 The *-plan actions change nothing. Every change of apply, remove and revert is
@@ -77,9 +76,6 @@ ENDPOINT_PATH = '/api/v1/hooks/security'
 # the root operation has the lock and is done.
 CONTROL_LOCK = Path('/run/lcm-security.lock')
 PENDING = Path('/run/lcm-security.pending')
-# The lock of the helper this component replaces; adoption holds it so the
-# old helper cannot change files meanwhile.
-LEGACY_HELPER_LOCK = HELPER_STATE / 'control.lock'
 LOCK_WAIT = 60
 # Finished transactions kept for review and revert; older ones are removed,
 # with the file copies (including a token) they hold.
@@ -87,19 +83,6 @@ KEEP_TRANSACTIONS = 10
 # LCM's own root tools, the only trees "review" reads.
 TOOL_PATHS = ('/usr/local/bin/lcm', str(LIB))
 TOOL_DIRS = ('/usr/local/libexec',)
-# Files of the installers this component replaces. Adoption converts or
-# removes them in its first recorded transaction.
-LEGACY_HOOKS = Path('/etc/nginx/workstation-security')
-LEGACY_HOOK_FILES = ('card-api-10-observation.conf', 'card-socket-10-observation.conf')
-LEGACY_LOGROTATE_STATE = Path('/var/lib/workstation-security-nginx-20261101/logrotate.status')
-# The exact leftovers "cleanup" removes; anything else is only reported.
-LEFTOVER_UNITS = ('workstation-security-ssh-auth-rollback.service', 'workstation-security-ssh-auth-rollback.timer')
-LEFTOVER_DIRS = tuple('/var/lib/workstation-security-' + suffix for suffix in (
-    '20261101', 'deploy-20261029', 'nginx-20261101', 'lcm-20261101', 'lcm-repair-20261101',
-    'repair-20261101', 'completion-20261102', 'ssh-auth-20261029')) + tuple('/var/lib/lcm-security-' + suffix for suffix in (
-    'console-20261102', 'console-release-20261102'))
-LEFTOVER_FAMILIES = ('workstation-security-', 'lcm-security-')
-OWN_STATE_DIRS = ('/var/lib/workstation-security', str(HELPER_STATE))
 
 WATCH_CATEGORIES = ('accounts', 'ssh', 'sudoers', 'cron', 'systemd', 'deploy', 'nginx')
 WATCHES = {
@@ -1009,40 +992,16 @@ class Component:
         if policy.get('machineId') != self.inputs['machineId']:
             raise Blocked('the installed helper policy is for Machine {!r}, the configuration names {!r}; '
                           'review which Machine this host is'.format(policy.get('machineId'), self.inputs['machineId']))
-        if policy.get('version') not in (1, self.H.POLICY_VERSION):
+        if policy.get('version') != self.H.POLICY_VERSION:
             raise Blocked('{} has an unknown version; review it'.format(self.H.POLICY))
         return policy
-
-    def legacy_limits(self, plan: Plan) -> list[dict]:
-        """Thresholds of the replaced Nginx observation files, so that
-        adoption keeps the reviewed values."""
-        try:
-            conf = self.host.read(self.H.NGINX_CONF).decode()
-            hooks = {name: self.host.read(LEGACY_HOOKS / name).decode() for name in LEGACY_HOOK_FILES}
-            limits = []
-            for category in self.H.CATEGORIES:
-                hook = hooks['card-socket-10-observation.conf' if category == 'socket' else 'card-api-10-observation.conf']
-                rate = re.findall(r'limit_req_zone \$ws_security_' + category + r'_key zone=ws_security_' + category
-                                  + r':2m rate=([1-9][0-9]*r/[ms]);', conf)
-                burst = re.findall(r'limit_req zone=ws_security_' + category + r' burst=([0-9]+) nodelay;', hook)
-                connections = re.findall(r'limit_conn ws_security_' + category + r'_conn ([0-9]+);', hook)
-                if len(rate) != 1 or len(burst) != 1 or len(connections) != 1:
-                    raise ValueError(category)
-                limits.append({'category': category, 'rate': rate[0], 'burst': int(burst[0]),
-                               'connections': int(connections[0])})
-            return self.H.valid_limits(limits)
-        except (Failure, OSError, ValueError, self.H.Failure):
-            plan.notes.append('the replaced Nginx thresholds could not be read; the defaults apply')
-            return [dict(item) for item in self.H.DEFAULT_LIMITS]
 
     def policy(self, plan: Plan, previous: dict | None, files: dict) -> dict:
         nginx = None
         if self.nginx:
             limits = None
-            if previous is not None and previous.get('version') == self.H.POLICY_VERSION and previous.get('nginx'):
+            if previous is not None and previous.get('nginx'):
                 limits = self.H.valid_limits(previous['nginx'].get('limits'))
-            elif self.host.exists(LEGACY_HOOKS):
-                limits = self.legacy_limits(plan)
             nginx = {'services': list(self.inputs.get('services', [])),
                      'limits': limits or [dict(item) for item in self.H.DEFAULT_LIMITS]}
         policy = {'version': self.H.POLICY_VERSION, 'machineId': self.inputs['machineId'],
@@ -1228,12 +1187,6 @@ class Component:
         if collector is not None and collector.get('machineId') != self.inputs['machineId']:
             raise Blocked('the installed collector reports for Machine {!r}, the configuration names {!r}; '
                           'review which Machine this host is'.format(collector.get('machineId'), self.inputs['machineId']))
-        legacy_hooks = []
-        if self.host.exists(LEGACY_HOOKS):
-            legacy_hooks = self.host.listdir(LEGACY_HOOKS)
-            unknown = sorted(set(legacy_hooks) - set(LEGACY_HOOK_FILES))
-            if unknown:
-                raise Blocked('{} holds files no installer made ({}); review and move them'.format(LEGACY_HOOKS, ', '.join(unknown)))
         watches = self.watches(plan)
         files = self.wanted_files(ids, watches)
         policy = self.policy(plan, previous, files)
@@ -1255,10 +1208,6 @@ class Component:
             if existing != merged:
                 plan.add('set {} in {}'.format(', '.join(sorted(settings)), path),
                          lambda tx, path=path, merged=merged, mode=mode: change_file(tx, path, merged, mode))
-        if self.nginx and not self.host.exists(LOGROTATE_DIR / 'status') and self.host.exists(LEGACY_LOGROTATE_STATE):
-            state = self.host.read(LEGACY_LOGROTATE_STATE, 65536)
-            plan.add('copy the log rotation state {} to {}'.format(LEGACY_LOGROTATE_STATE, LOGROTATE_DIR / 'status'),
-                     lambda tx: write_data(self.host, LOGROTATE_DIR / 'status', state, 0o600))
         self.vendor_timer_steps(plan)
         self.audit_log_steps(plan, gid)
         if units_changed:
@@ -1277,16 +1226,13 @@ class Component:
             plan.add('check the AIDE configuration', lambda tx: self.host.run(
                 ['/usr/bin/aide', '--config', str(self.H.AIDE_CONFIG), '--config-check']))
         if self.nginx:
-            self.nginx_steps(plan, policy, legacy_hooks)
-        elif self.host.exists(LEGACY_HOOKS):
-            raise Blocked('{} exists but Nginx is not installed; review it'.format(LEGACY_HOOKS))
+            self.nginx_steps(plan, policy)
         else:
             plan.notes.append('Nginx is not installed; traffic observation is off')
         policy_bytes = canonical(policy)
         current = self.host.read_optional(self.H.POLICY, 65536)
         if current is None or json.loads(current) != policy:
-            what = 'convert {} to version {}'.format(self.H.POLICY, self.H.POLICY_VERSION) if previous and previous.get('version') == 1 \
-                else ('write ' if current is None else 'update ') + str(self.H.POLICY)
+            what = ('write ' if current is None else 'update ') + str(self.H.POLICY)
             plan.add(what, lambda tx: change_file(tx, self.H.POLICY, policy_bytes, 0o600))
         elif self.host.info(self.H.POLICY).st_mode & 0o077:
             plan.add('set {} to 0600'.format(self.H.POLICY), lambda tx: change_meta(tx, self.H.POLICY, 0o600, 0, 0))
@@ -1381,18 +1327,13 @@ class Component:
     def load_rules(self) -> None:
         load_rules(self.host, self.H)
 
-    def nginx_steps(self, plan: Plan, policy: dict, legacy_hooks: list[str]) -> None:
+    def nginx_steps(self, plan: Plan, policy: dict) -> None:
         """The Nginx files, ordered so that every state between two steps
         passes nginx -t: replaced hooks go before the configuration that
         defined their zones, the configuration comes before the hooks that
         use its zones."""
         wanted = self.H.nginx_files(policy['nginx'])
         sub = Plan()
-        for name in legacy_hooks:
-            path = LEGACY_HOOKS / name
-            sub.add('remove the replaced hook ' + str(path), lambda tx, path=path: remove_path(tx, path))
-        if self.host.exists(LEGACY_HOOKS):
-            sub.add('remove the empty directory ' + str(LEGACY_HOOKS), lambda tx: remove_path(tx, LEGACY_HOOKS))
         # Hook files of services no longer granted; only our own file names.
         names = {category + '-10-observation.conf' for category in self.H.CATEGORIES}
         for service in self.host.listdir(self.H.HOOKS):
@@ -1471,7 +1412,7 @@ class Component:
 
 
 # ---------------------------------------------------------------------------
-# Removal, cleanup and revert.
+# Removal and revert.
 
 
 def removal_plan(host: Host, helper) -> Plan:
@@ -1562,81 +1503,6 @@ def unload_optional_audit(host: Host) -> None:
     host.run(['/usr/sbin/augenrules'])
 
 
-def references(host: Host, needle: str) -> list[str]:
-    """Configuration files that name a path, so that cleanup never removes
-    something an installed unit or job still uses."""
-    found = []
-    roots = [SYSTEMD, Path('/etc/logrotate.d'), Path('/etc/cron.d')]
-    candidates = [Path('/etc') / name for name in host.listdir('/etc') if name.startswith('logrotate')]
-    for root in roots:
-        for name in host.listdir(root):
-            path = root / name
-            info = host.info(path)
-            if info is None or stat.S_ISLNK(info.st_mode):
-                continue
-            if stat.S_ISDIR(info.st_mode):
-                candidates += [path / child for child in host.listdir(path)]
-            else:
-                candidates.append(path)
-    for path in candidates:
-        info = host.info(path)
-        if info is None or not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE:
-            continue
-        if Path(path).name in LEFTOVER_UNITS:
-            continue
-        try:
-            named = needle.encode() in host.read(path)
-        except (Failure, OSError):
-            # What cannot be read safely might name the path.
-            named = True
-        if named:
-            found.append(str(path))
-    return found
-
-
-def cleanup_plan(host: Host) -> Plan:
-    plan = Plan()
-    for unit in LEFTOVER_UNITS:
-        path = SYSTEMD / unit
-        if not host.exists(path):
-            continue
-        enabled, active = (host.run(['/usr/bin/systemctl', command, '--quiet', unit], check=False).code == 0
-                           for command in ('is-enabled', 'is-active'))
-        if enabled or active:
-            plan.add('stop and disable ' + unit, lambda tx, unit=unit: set_unit(tx, unit, False, False))
-        plan.add('remove ' + str(path), lambda tx, path=path: remove_path(tx, path))
-    if plan.steps:
-        plan.add('reload the systemd configuration', lambda tx: host.run(['/usr/bin/systemctl', 'daemon-reload']))
-    for directory in LEFTOVER_DIRS:
-        info = host.info(directory)
-        if info is None:
-            continue
-        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode) or (host.real and info.st_uid != 0):
-            plan.manual.append('{} is not a root-owned directory; review it by hand'.format(directory))
-            continue
-        users = references(host, directory)
-        if users:
-            plan.manual.append('{} is still named by {}; run "lcm host apply" first'.format(directory, ', '.join(users)))
-            continue
-        plan.add('remove {} (with its content)'.format(directory), lambda tx, directory=directory: remove_tree(tx, directory))
-    for name in host.listdir('/var/lib'):
-        path = '/var/lib/' + name
-        if name.startswith(LEFTOVER_FAMILIES) and path not in LEFTOVER_DIRS and path not in OWN_STATE_DIRS:
-            plan.notes.append('{} is not a known leftover and was left alone; review it by hand'.format(path))
-    return plan
-
-
-def remove_tree(tx: Transaction, directory: str) -> None:
-    """Remove a leftover tree. rmtree works on descriptors and never follows a
-    link inside the tree; the removal is recorded, not backed up."""
-    tx.host.trusted(Path(directory).parent)
-    tx.manifest['entries'].append({'path': directory, 'kind': 'tree', 'before': {'exists': True}, 'after': {'exists': False}})
-    tx.save()
-    if not shutil.rmtree.avoids_symlink_attacks:
-        raise Failure('this Python cannot remove a tree without following links')
-    shutil.rmtree(tx.host.p(directory))
-
-
 def revert_plan(host: Host, helper, identity: str | None) -> Plan:
     plan = Plan()
     candidates = [name for name in transactions(host)
@@ -1650,9 +1516,6 @@ def revert_plan(host: Host, helper, identity: str | None) -> Plan:
     if manifest.get('state') == 'reverted':
         plan.notes.append('transaction {} is already reverted'.format(identity))
         return plan
-    if any(entry.get('kind') == 'tree' for entry in manifest['entries']):
-        plan.manual.append('transaction {} removed leftover trees; they cannot be restored'.format(identity))
-        return plan
     done, conflicts = restore_entries(host, manifest, dry=True, helper=helper)
     for path in conflicts:
         plan.manual.append('{} changed after transaction {}; review it by hand'.format(path, identity))
@@ -1665,7 +1528,7 @@ def revert_plan(host: Host, helper, identity: str | None) -> Plan:
 
     # Reverting the install itself removes the component. The optional files
     # the helper created since, which no entry records, go with it, unless a
-    # policy of an earlier installation existed (an adoption), which owns them.
+    # policy of an earlier installation existed, which owns them.
     created = {entry['path'] for entry in manifest['entries'] if not entry['before'].get('exists')}
     recorded = {entry['path'] for entry in manifest['entries']}
     plan.removes_component = host.exists(HELPER) and str(HELPER) in created
@@ -1921,8 +1784,6 @@ def run_action(host: Host, helper, action: str, inputs: dict, sources: dict[str,
             prepared = result['changes']
         else:
             prepared = []
-        if host.exists(LEGACY_HELPER_LOCK):
-            plan.locks.insert(0, LEGACY_HELPER_LOCK)
         result = execute(host, plan, 'apply', after=(lambda: component.verify(plan)) if plan.steps else None)
         result['changes'] = prepared + result['changes']
         return result
@@ -1930,10 +1791,6 @@ def run_action(host: Host, helper, action: str, inputs: dict, sources: dict[str,
         plan = removal_plan(host, helper)
         plan.helper = helper
         return plan.result() if action == 'remove-plan' else execute(host, plan, 'remove')
-    if action in ('cleanup-plan', 'cleanup'):
-        plan = cleanup_plan(host)
-        plan.helper = helper
-        return plan.result() if action == 'cleanup-plan' else execute(host, plan, 'cleanup')
     if action in ('revert-plan', 'revert'):
         plan = revert_plan(host, helper, transaction)
         if action == 'revert-plan' or plan.manual or not plan.steps:
@@ -1969,12 +1826,12 @@ def root_operation(host: Host):
         host.remove(PENDING)
 
 
-ACTIONS = ('plan', 'apply', 'remove-plan', 'remove', 'cleanup-plan', 'cleanup', 'revert-plan', 'revert',
+ACTIONS = ('plan', 'apply', 'remove-plan', 'remove', 'revert-plan', 'revert',
            'baseline', 'review', 'verify', 'status')
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description='Install, adopt, upgrade or remove the LCM security component.')
+    parser = argparse.ArgumentParser(description='Install, upgrade or remove the LCM security component.')
     parser.add_argument('action', choices=ACTIONS)
     parser.add_argument('--transaction', help='revert this transaction instead of the last one')
     parser.add_argument('--reviewed-source', action='store_true')
@@ -2005,7 +1862,7 @@ def main() -> int:
             directory = Path(__file__).resolve().parent
             sources = read_sources(directory) if args.action in ('plan', 'apply') else {}
             helper = load_helper(directory) if args.action != 'status' else None
-            if args.action in ('remove-plan', 'remove', 'cleanup-plan', 'cleanup', 'revert-plan', 'revert') and helper is None:
+            if args.action in ('remove-plan', 'remove', 'revert-plan', 'revert') and helper is None:
                 raise Failure('helper.py is missing next to install.py')
             print(json.dumps(run_action(host, helper, args.action, inputs, sources, args.transaction)))
         return 0

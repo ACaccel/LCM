@@ -430,7 +430,7 @@ func (a *applier) removeSecurity(ctx context.Context, s *step) error {
 	return nil
 }
 
-// SecurityOptions control SecurityCleanup and SecurityRevert.
+// SecurityOptions control SecurityRevert.
 type SecurityOptions struct {
 	// Check lists what would change without changing anything.
 	Check bool
@@ -438,16 +438,6 @@ type SecurityOptions struct {
 	// selects the last one.
 	Transaction string
 	Out         io.Writer
-}
-
-// SecurityCleanup removes the known leftovers of the installers the
-// security component replaced; anything else is only reported.
-func SecurityCleanup(ctx context.Context, h Host, o SecurityOptions) (Result, error) {
-	action := "cleanup"
-	if o.Check {
-		action = "cleanup-plan"
-	}
-	return securityMaintenance(ctx, h, o, "security cleanup", action)
 }
 
 // SecurityRevert undoes the last recorded transaction of the security

@@ -142,7 +142,7 @@ One of `--port`, `--instance`, `--publish`, or `--external` with `--static` is r
 
 ### host security
 
-`lcm host security cleanup|revert (--check|--apply) [--transaction id]` runs as root. `cleanup` removes the known leftovers of installers the security component replaced. `revert` undoes the security installer's last recorded transaction (`--transaction` names another one), including the sudoers rule and settings around an installation it removes ([host-components.md](host-components.md#security-component)). Give exactly one of `--check` and `--apply`.
+`lcm host security revert (--check|--apply) [--transaction id]` runs as root. It undoes the security installer's last recorded transaction (`--transaction` names another one), including the sudoers rule and settings around an installation it removes ([host-components.md](host-components.md#security-component)). Give exactly one of `--check` and `--apply`.
 
 ## Document commands
 

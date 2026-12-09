@@ -18,8 +18,8 @@ import sys
 import tempfile
 
 VERSION = 1
-# Policy version 2 pins only files this component renders. Version 1 also
-# pinned another project's Nginx snippet; install.py converts it on adoption.
+# Policy version 2 pins only files this component renders; install.py refuses
+# any other version.
 POLICY_VERSION = 2
 BASE = Path('/var/lib/lcm-security-host')
 POLICY = Path('/etc/lcm/security-host/policy.json')

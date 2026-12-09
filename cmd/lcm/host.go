@@ -252,43 +252,32 @@ func (a *app) promptRestoring(f *os.File) (string, error) {
 	return a.promptPassword(f)
 }
 
-// hostSecurity runs the security component's maintenance: "cleanup" removes
-// the known leftovers of the installers it replaced, "revert" undoes the
-// last recorded installer transaction.
+// hostSecurity runs the security component's maintenance: "revert" undoes
+// the last recorded installer transaction.
 func (a *app) hostSecurity(ctx context.Context, args []string) error {
-	if len(args) == 0 || (args[0] != "cleanup" && args[0] != "revert") {
-		return usagef("host security: expected subcommand cleanup or revert")
+	if len(args) == 0 || args[0] != "revert" {
+		return usagef("host security: expected subcommand revert")
 	}
-	sub := args[0]
-	fs := flag.NewFlagSet("host security "+sub, flag.ContinueOnError)
+	fs := flag.NewFlagSet("host security revert", flag.ContinueOnError)
 	fs.SetOutput(a.stderr)
 	check := fs.Bool("check", false, "report what would change without changing anything (exit status 3 when something would)")
 	apply := fs.Bool("apply", false, "make the changes")
-	var transaction *string
-	if sub == "revert" {
-		transaction = fs.String("transaction", "", "the transaction to undo (default: the last applied one)")
-	}
+	transaction := fs.String("transaction", "", "the transaction to undo (default: the last applied one)")
 	pos, err := parseArgs(fs, args[1:])
 	if err != nil {
 		return err
 	}
 	if len(pos) > 0 {
-		return usagef("host security %s: unexpected argument %q", sub, pos[0])
+		return usagef("host security revert: unexpected argument %q", pos[0])
 	}
 	if *check == *apply {
-		return usagef("host security %s: give exactly one of --check and --apply", sub)
+		return usagef("host security revert: give exactly one of --check and --apply")
 	}
 	h, err := a.hostEnv()
 	if err != nil {
 		return err
 	}
-	opts := hostsetup.SecurityOptions{Check: *check, Out: a.stdout}
-	run := hostsetup.SecurityCleanup
-	if sub == "revert" {
-		opts.Transaction = *transaction
-		run = hostsetup.SecurityRevert
-	}
-	res, err := run(ctx, h, opts)
+	res, err := hostsetup.SecurityRevert(ctx, h, hostsetup.SecurityOptions{Check: *check, Transaction: *transaction, Out: a.stdout})
 	if err != nil {
 		return err
 	}

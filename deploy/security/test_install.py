@@ -351,7 +351,7 @@ class InstallerTests(unittest.TestCase):
         self.assertFalse(self.exists(I.SYSTEMD / I.COLLECTOR))
 
     def test_rollback_restores_watches_and_restarts_the_collector(self):
-        self.legacy()
+        self.existing()
         self.system.rules |= {'-w /etc/passwd -p wa -k wssec_accounts', '-w /opt/old-tool -p wa -k wssec_deploy'}
         put(self.root, str(H.AUDIT_CORE), '-w /etc/passwd -p wa -k wssec_accounts\n-w /opt/old-tool -p wa -k wssec_deploy\n', 0o600)
         before = set(self.system.rules)
@@ -383,8 +383,7 @@ class InstallerTests(unittest.TestCase):
         def release(descriptors):
             events.append(('release', len(descriptors)))
             real_release(descriptors)
-        self.legacy()
-        put(self.root, str(I.LEGACY_HELPER_LOCK), '', 0o600)
+        self.existing()
         original = self.system.__call__
         def record(argv, timeout=120, stdin=None):
             if argv[:1] == [str(I.NGINX)]:
@@ -394,10 +393,10 @@ class InstallerTests(unittest.TestCase):
         with patch.object(I, 'hold', hold), patch.object(I, 'release', release), \
                 patch.object(I.Component, 'verify', side_effect=I.Failure('helper unavailable')), self.assertRaises(I.Failure):
             self.run_action('apply')
-        self.assertEqual(events[0], ('hold', [str(I.LEGACY_HELPER_LOCK), str(H.NGINX_LOCK)]))
+        self.assertEqual(events[0], ('hold', [str(H.NGINX_LOCK)]))
         # Both nginx tests, the change's and the rollback's, ran while held.
         self.assertEqual([e for e in events if e[0] == 'nginx'], [('nginx', '-t'), ('nginx', '-t')])
-        self.assertEqual(events[-1], ('release', 2))
+        self.assertEqual(events[-1], ('release', 1))
         # The lock files stay usable; nothing else holds them now.
         os.close(I.lock(self.host, H.NGINX_LOCK, 'busy'))
 
@@ -514,48 +513,42 @@ class InstallerTests(unittest.TestCase):
             with self.subTest(field=field, value=value), self.assertRaises(I.Failure):
                 I.validate_inputs(dict(INPUT, **{field: value}), 'apply')
 
-    # -- adoption of the installation this component replaces ---------------------
+    # -- upgrade of an existing installation ---------------------------------------
 
-    def legacy(self):
-        """The layout the previous installers left, with example values."""
+    def existing(self):
+        """An earlier installation with data, operator settings and files
+        this build renders differently."""
+        limits = [{'category': c, 'rate': r, 'burst': b, 'connections': n}
+                  for c, r, b, n in (('auth', '60r/m', 7, 8), ('api', '20r/s', 7, 8), ('upload', '10r/m', 7, 8), ('socket', '5r/s', 9, 10))]
         files = {
             '/var/lib/workstation-security/aide/aide.db': b'reviewed baseline database',
             '/var/lib/workstation-security/collector/state.json': b'{"version":1}\n',
             '/var/lib/workstation-security/reports/aide-status.json': b'{"result":"clean"}\n',
             '/var/lib/lcm-security-host/operations/request-a.json': b'{"journal":true}\n',
             '/var/lib/lcm-security-host/approvals/request-a.json': b'{"receipt":true}\n',
-            '/var/lib/workstation-security-nginx-20261101/logrotate.status': b'logrotate state - version 2\n',
-            str(I.TOKEN): b'lcm_adopted-token\n',
+            str(I.TOKEN): b'lcm_existing-token\n',
             str(I.COLLECTOR_CONFIG): json.dumps({'machineId': 'machine-a', 'tokenFile': str(I.TOKEN)}).encode(),
             str(I.SYSTEMD / I.COLLECTOR): b'[Service]\nExecStart=old\n',
-            str(I.SYSTEMD / I.ROTATE_SERVICE): b'ExecStart=/usr/sbin/logrotate --state /var/lib/workstation-security-nginx-20261101/logrotate.status\n',
             str(H.AIDE_DROPIN): b'[Timer]\nOnCalendar=\nOnCalendar=*-*-* 09:35:00\n',
-            str(H.NGINX_CONF): ''.join(
-                'limit_req_zone $ws_security_{0}_key zone=ws_security_{0}:2m rate={1};\n'.format(c, r)
-                for c, r in (('auth', '60r/m'), ('api', '20r/s'), ('upload', '10r/m'), ('socket', '5r/s'))).encode(),
-            str(I.LEGACY_HOOKS / 'card-api-10-observation.conf'): ''.join(
-                'limit_req zone=ws_security_{0} burst=7 nodelay;\nlimit_conn ws_security_{0}_conn 8;\n'.format(c)
-                for c in ('auth', 'api', 'upload')).encode(),
-            str(I.LEGACY_HOOKS / 'card-socket-10-observation.conf'):
-                b'limit_req zone=ws_security_socket burst=9 nodelay;\nlimit_conn ws_security_socket_conn 10;\n',
+            str(H.NGINX_CONF): b'# rendered by an earlier build\n',
         }
-        policy = {'version': 1, 'machineId': 'machine-a', 'files': {'/etc/nginx/snippets/other.conf': '0' * 64},
+        policy = {'version': H.POLICY_VERSION, 'machineId': 'machine-a', 'files': {},
                   'optionalFiles': {str(H.AIDE_DROPIN): hashlib.sha256(files[str(H.AIDE_DROPIN)]).hexdigest()},
                   'schedule': {'hour': 9, 'minute': 35},
                   'profiles': {'aide': {'reviewed-baseline': {'enabled': True, 'required': True}},
                                'audit': {'core': {'enabled': True, 'required': True},
                                          'hosts': {'enabled': False, 'required': False,
-                                                   'content': '-w /etc/hosts -p wa -k wssec_optional_hosts\n'}}}}
+                                                   'content': '-w /etc/hosts -p wa -k wssec_optional_hosts\n'}}},
+                  'nginx': {'services': ['web'], 'limits': limits}}
         files[str(H.POLICY)] = json.dumps(policy).encode()
         for path, content in files.items():
             put(self.root, path, content, 0o640 if path == str(I.TOKEN) else 0o600)
-        os.chmod(self.root / str(I.LEGACY_HOOKS).lstrip('/'), 0o700)
         for unit in (I.COLLECTOR, I.AUDIT_TIMER, I.AIDE_TIMER, I.ROTATE_TIMER, 'auditd.service'):
             self.system.units[unit] = {'enabled': True, 'active': True}
         return files
 
-    def test_adoption_keeps_baseline_state_token_and_approvals(self):
-        files = self.legacy()
+    def test_upgrade_keeps_baseline_state_token_and_approvals(self):
+        files = self.existing()
         result = self.run_action('apply')
         self.assertEqual(result['manual'], [])
         self.assertFalse(result['tokenMissing'])
@@ -565,8 +558,6 @@ class InstallerTests(unittest.TestCase):
                      str(I.TOKEN), str(H.AIDE_DROPIN)):
             self.assertEqual(self.read(path), files[path], path)
         self.assertEqual(self.mode(I.TOKEN), 0o600)
-        self.assertFalse(self.exists(I.LEGACY_HOOKS))
-        self.assertEqual(self.read(I.LOGROTATE_DIR / 'status'), b'logrotate state - version 2\n')
         self.assertIn(b'/var/lib/workstation-security/logrotate/status', self.read(I.SYSTEMD / I.ROTATE_SERVICE))
         policy = json.loads(self.read(H.POLICY))
         self.assertEqual(policy['version'], 2)
@@ -575,19 +566,17 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(policy['optionalFiles'], {str(H.AIDE_DROPIN): hashlib.sha256(files[str(H.AIDE_DROPIN)]).hexdigest()})
         self.assertEqual({item['category']: (item['rate'], item['burst'], item['connections']) for item in policy['nginx']['limits']},
                          {'auth': ('60r/m', 7, 8), 'api': ('20r/s', 7, 8), 'upload': ('10r/m', 7, 8), 'socket': ('5r/s', 9, 10)})
-        self.assertIn('convert {} to version 2'.format(H.POLICY), result['changes'])
-        # Every state between two Nginx steps passes nginx -t: the replaced
-        # hooks go before the configuration that defined their zones, the new
-        # configuration before the hooks that use its zones.
+        self.assertIn('update {}'.format(H.POLICY), result['changes'])
+        # Every state between two Nginx steps passes nginx -t: the
+        # configuration comes before the hooks that use its zones.
         manifest = json.loads(self.read(I.TRANSACTIONS / result['transaction'] / 'manifest.json'))
         order = [entry['path'] for entry in manifest['entries']]
-        self.assertLess(order.index(str(I.LEGACY_HOOKS / 'card-api-10-observation.conf')), order.index(str(H.NGINX_CONF)))
         self.assertLess(order.index(str(H.NGINX_CONF)), order.index(str(H.hook_path('web', 'api'))))
         self.assertIn(['/usr/bin/systemctl', 'restart', I.COLLECTOR], self.system.calls)
         self.assertEqual(self.run_action('plan')['changes'], [])
 
-    def test_adoption_is_reverted_from_its_manifest(self):
-        files = self.legacy()
+    def test_upgrade_is_reverted_from_its_manifest(self):
+        files = self.existing()
         before = tree(self.root)
         self.run_action('apply')
         plan = self.run_action('revert-plan')
@@ -597,15 +586,15 @@ class InstallerTests(unittest.TestCase):
         for path in files:
             key = path.lstrip('/')
             self.assertEqual(after.get(key), before[key], path)
-        # Only records, data and lock files stay: the transaction, copied
-        # rotation state, reports and recorded permissions.
+        # Only records, data and lock files stay: the transaction, reports
+        # and recorded permissions.
         added = {path for path in set(after) - set(before)
                  if not path.startswith('var/lib/workstation-security/backups')}
         self.assertTrue(all(path.startswith(('var/lib/workstation-security/', 'var/log/nginx/', 'run/')) for path in added), added)
         self.assertEqual(self.run_action('revert-plan')['changes'], [])
 
     def test_revert_refuses_files_changed_since(self):
-        self.legacy()
+        self.existing()
         self.run_action('apply')
         put(self.root, str(H.NGINX_CONF), '# edited later\n')
         plan = self.run_action('revert')
@@ -666,8 +655,8 @@ class InstallerTests(unittest.TestCase):
         plan = self.run_action('revert-plan')
         self.assertFalse(plan['componentRemoved'])
 
-    def test_adoption_refuses_another_machine(self):
-        self.legacy()
+    def test_apply_refuses_another_machine(self):
+        self.existing()
         policy = json.loads(self.read(H.POLICY))
         policy['machineId'] = 'machine-b'
         put(self.root, str(H.POLICY), json.dumps(policy), 0o600)
@@ -676,13 +665,17 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("Machine 'machine-b'", result['manual'][0])
         self.assertEqual(tree(self.root), before)
 
-    def test_adoption_refuses_unknown_legacy_hooks(self):
-        self.legacy()
-        put(self.root, str(I.LEGACY_HOOKS / 'other.conf'), '# by hand\n')
+    def test_apply_refuses_an_unknown_policy_version(self):
+        self.existing()
+        policy = json.loads(self.read(H.POLICY))
+        policy['version'] = 1
+        put(self.root, str(H.POLICY), json.dumps(policy), 0o600)
+        before = tree(self.root)
         result = self.run_action('apply')
-        self.assertIn('other.conf', result['manual'][0])
+        self.assertIn('unknown version', result['manual'][0])
+        self.assertEqual(tree(self.root), before)
 
-    # -- removal and cleanup ------------------------------------------------------------
+    # -- removal --------------------------------------------------------------------
 
     def test_removal_keeps_baseline_reports_and_journal(self):
         self.system.vendor = {'dailyaidecheck.timer'}
@@ -705,46 +698,6 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(self.mode(I.AUDIT_LOG_DIR), 0o700)
         self.assertTrue(result['notes'])
         self.assertEqual(self.run_action('remove-plan')['changes'], [])
-
-    def leftovers(self):
-        for directory in I.LEFTOVER_DIRS:
-            put(self.root, directory + '/state.json', '{}')
-        for unit in I.LEFTOVER_UNITS:
-            put(self.root, str(I.SYSTEMD / unit), 'ExecStart=/var/lib/workstation-security-ssh-auth-20261029/runner.py\n')
-        put(self.root, '/var/lib/lcm-security-other/x', 'x')
-
-    def test_cleanup_removes_only_the_known_leftovers(self):
-        self.leftovers()
-        put(self.root, str(I.SYSTEMD / I.ROTATE_SERVICE), 'ReadWritePaths=/var/lib/workstation-security-nginx-20261101\n')
-        before = tree(self.root)
-        plan = self.run_action('cleanup-plan')
-        self.assertEqual(tree(self.root), before)
-        self.assertEqual(plan['manual'], ['/var/lib/workstation-security-nginx-20261101 is still named by {}; '
-                                          'run "lcm host apply" first'.format(I.SYSTEMD / I.ROTATE_SERVICE)])
-        self.assertIn('/var/lib/lcm-security-other is not a known leftover and was left alone; review it by hand',
-                      plan['notes'])
-        self.assertEqual(self.run_action('cleanup')['changes'], [])
-        (self.root / str(I.SYSTEMD / I.ROTATE_SERVICE).lstrip('/')).unlink()
-        result = self.run_action('cleanup')
-        self.assertEqual(result['manual'], [])
-        for directory in I.LEFTOVER_DIRS:
-            self.assertFalse(self.exists(directory), directory)
-        for unit in I.LEFTOVER_UNITS:
-            self.assertFalse(self.exists(I.SYSTEMD / unit))
-        self.assertTrue(self.exists('/var/lib/lcm-security-other/x'))
-        self.assertEqual(self.run_action('cleanup-plan')['changes'], [])
-
-    def test_cleanup_never_follows_a_link(self):
-        outside = put(self.root, '/srv/keep/file', 'keep')
-        (self.root / 'var/lib/workstation-security-20261101').symlink_to(outside.parent)
-        plan = self.run_action('cleanup')
-        self.assertIn('not a root-owned directory', plan['manual'][0])
-        self.assertTrue(outside.exists())
-        os.unlink(self.root / 'var/lib/workstation-security-20261101')
-        put(self.root, '/var/lib/workstation-security-20261101/link-target', 'x')
-        (self.root / 'var/lib/workstation-security-20261101/escape').symlink_to(outside.parent)
-        self.run_action('cleanup')
-        self.assertTrue(outside.exists())
 
 
 if __name__ == '__main__':

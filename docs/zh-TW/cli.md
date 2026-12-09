@@ -142,7 +142,7 @@ sudo bin/lcm host allow <service> --port N [--runtime R]... [--input NAME=PATH].
 
 ### host security
 
-`lcm host security cleanup|revert (--check|--apply) [--transaction id]` 以 root 執行。`cleanup` 移除資安元件所取代的安裝程式遺留的已知殘留。`revert` 復原資安安裝程式最後一筆記錄的 transaction（`--transaction` 可指定另一筆），包含它所移除的安裝周邊的 sudoers 規則與設定（[host-components.md](host-components.md#security-component)）。`--check` 與 `--apply` 必須恰好給一個。
+`lcm host security revert (--check|--apply) [--transaction id]` 以 root 執行。它會復原資安安裝程式最後一筆記錄的 transaction（`--transaction` 可指定另一筆），包含它所移除的安裝周邊的 sudoers 規則與設定（[host-components.md](host-components.md#security-component)）。`--check` 與 `--apply` 必須恰好給一個。
 
 ## 文件指令
 

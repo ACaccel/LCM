@@ -318,14 +318,14 @@ func TestSecurityRevertThatKeepsTheComponentKeepsItsGrant(t *testing.T) {
 func TestSecurityMaintenance(t *testing.T) {
 	th := newTestHost(t)
 	th.r.sec.replies = map[string]securityReply{
-		"cleanup-plan": {Changes: []string{"remove /var/lib/workstation-security-deploy-20261029 (with its content)"},
-			Notes: []string{"/var/lib/lcm-security-console-20261102 is not a known leftover and was left alone; review it by hand"}},
+		"revert-plan": {Changes: []string{"restore /etc/audit/auditd.conf"},
+			Notes: []string{"the integrity scope changed"}},
 		"revert": {Manual: []string{"/etc/nginx/conf.d/20-workstation-security.conf changed after transaction " + testTransaction}},
 	}
 	var out bytes.Buffer
-	res, err := SecurityCleanup(context.Background(), th.host, SecurityOptions{Check: true, Out: &out})
-	if err != nil || res.Changes != 1 || !strings.Contains(out.String(), "security cleanup: would change: remove /var/lib/workstation-security-deploy-20261029") ||
-		!strings.Contains(out.String(), "note: /var/lib/lcm-security-console-20261102 is not a known leftover") {
+	res, err := SecurityRevert(context.Background(), th.host, SecurityOptions{Check: true, Out: &out})
+	if err != nil || res.Changes != 1 || !strings.Contains(out.String(), "security revert: would change: restore /etc/audit/auditd.conf") ||
+		!strings.Contains(out.String(), "note: the integrity scope changed") {
 		t.Fatalf("%+v %v\n%s", res, err, out.String())
 	}
 	out.Reset()
@@ -333,19 +333,19 @@ func TestSecurityMaintenance(t *testing.T) {
 	if err != nil || res.Manual != 1 || !strings.Contains(out.String(), "needs manual action: /etc/nginx/conf.d/20-workstation-security.conf changed") {
 		t.Fatalf("%+v %v\n%s", res, err, out.String())
 	}
-	if !slices.Equal(th.r.sec.actions, []string{"cleanup-plan", "revert --transaction " + testTransaction}) {
+	if !slices.Equal(th.r.sec.actions, []string{"revert-plan", "revert --transaction " + testTransaction}) {
 		t.Errorf("installer actions = %v", th.r.sec.actions)
 	}
 	if _, err := SecurityRevert(context.Background(), th.host, SecurityOptions{Transaction: "../x"}); err == nil {
 		t.Error("a malformed transaction ID was passed on")
 	}
 	th.host.Privileged = false
-	if _, err := SecurityCleanup(context.Background(), th.host, SecurityOptions{}); err == nil || !strings.Contains(err.Error(), "must run as root") {
-		t.Errorf("unprivileged cleanup: %v", err)
+	if _, err := SecurityRevert(context.Background(), th.host, SecurityOptions{}); err == nil || !strings.Contains(err.Error(), "must run as root") {
+		t.Errorf("unprivileged revert: %v", err)
 	}
 	th.host.Privileged = true
 	th.host.Executable = Binary
-	if _, err := SecurityCleanup(context.Background(), th.host, SecurityOptions{}); err == nil || !strings.Contains(err.Error(), "self-deployed binary") {
-		t.Errorf("self-deployed cleanup: %v", err)
+	if _, err := SecurityRevert(context.Background(), th.host, SecurityOptions{}); err == nil || !strings.Contains(err.Error(), "self-deployed binary") {
+		t.Errorf("self-deployed revert: %v", err)
 	}
 }
