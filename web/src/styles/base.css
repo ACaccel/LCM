@@ -552,11 +552,17 @@ table.table {
 
 .ev {
   display: grid;
-  grid-template-columns: 76px 12px 1fr;
+  grid-template-columns: 76px 12px minmax(0, 1fr);
   gap: 8px;
   align-items: start;
   padding: 7px 0;
   border-bottom: 1px solid var(--border);
+}
+
+/* Long unbroken text (a check's command output) wraps instead of widening
+   the entry past a phone screen. */
+.ev > div {
+  overflow-wrap: anywhere;
 }
 
 .ev:last-child {
