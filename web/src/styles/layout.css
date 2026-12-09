@@ -331,3 +331,142 @@ svg.spark {
     grid-template-columns: 1fr;
   }
 }
+
+/* Command palette (Ctrl K) */
+
+.palette-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.palette-hint:hover {
+  color: var(--foreground);
+  border-color: var(--primary);
+}
+
+kbd {
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.palette-backdrop {
+  align-items: flex-start;
+  padding-top: min(14vh, 120px);
+}
+
+.palette {
+  display: flex;
+  flex-direction: column;
+  width: min(640px, 100%);
+  max-height: min(70vh, 560px);
+  background: var(--card);
+  color: var(--card-foreground);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.palette-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.palette-input input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-size: 15px;
+}
+
+.palette [role="listbox"],
+.palette [role="listbox"] ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.palette [role="listbox"] {
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.palette-section {
+  padding: 8px 14px 2px;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.palette-option {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 7px 14px;
+  cursor: pointer;
+}
+
+.palette-option[aria-selected="true"] {
+  background: var(--muted);
+}
+
+.palette-option .label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.palette-option .hint {
+  flex: none;
+  max-width: 55%;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  text-align: right;
+}
+
+.palette-empty {
+  padding: 12px 14px;
+  margin: 0;
+}
+
+.palette-keys {
+  padding: 6px 14px;
+  border-top: 1px solid var(--border);
+  font-size: 11.5px;
+}
+
+@media (max-width: 640px) {
+  .palette-option {
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .palette-option .hint {
+    max-width: 100%;
+    text-align: left;
+  }
+
+  .palette-keys {
+    display: none;
+  }
+}

@@ -1,10 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
 import { client, unwrap } from "../api/client";
 import { EventStream } from "../api/events";
 import type { Actor } from "../api/types";
+import { CommandPalette } from "../components/command-palette";
 import { LiveContext } from "../live";
 import { s } from "../strings";
 
@@ -29,8 +30,26 @@ function useEventStream() {
   return useSyncExternalStore(stream.subscribe, stream.getSnapshot);
 }
 
+/** Ctrl K or Cmd K opens the command palette from any page. */
+function usePaletteShortcut(open: () => void) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        open();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+}
+
 export function Shell({ actor, children }: { actor: Actor; children: ReactNode }) {
   const live = useEventStream();
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const openPalette = useCallback(() => setPaletteOpen(true), []);
+  const closePalette = useCallback(() => setPaletteOpen(false), []);
+  usePaletteShortcut(openPalette);
   const qc = useQueryClient();
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -52,6 +71,9 @@ export function Shell({ actor, children }: { actor: Actor; children: ReactNode }
           </NavLink>
         ))}
         <div className="nav-foot">
+          <button type="button" className="palette-hint" onClick={openPalette}>
+            <kbd>{s.palette.hintKeys}</kbd> {s.palette.hintLabel}
+          </button>
           <span title={live === "open" ? s.live.connected : s.live.reconnecting}>
             <span className={`live-dot ${live === "open" ? "on" : "retry"}`} aria-hidden="true" />
             {live === "open" ? s.live.connected : live === "connecting" ? s.live.connecting : s.live.reconnecting}
@@ -65,6 +87,7 @@ export function Shell({ actor, children }: { actor: Actor; children: ReactNode }
       <main>
         <LiveContext.Provider value={live}>{children}</LiveContext.Provider>
       </main>
+      <CommandPalette open={paletteOpen} onClose={closePalette} />
     </div>
   );
 }
