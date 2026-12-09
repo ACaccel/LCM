@@ -1,3 +1,6 @@
+# Applied by deploy/seed.sh, which replaces the trigger's repo and ciRepo with
+# the repository of /etc/lcm/host.json (CI checks are off for a repository that
+# is not on GitHub); the values here are the upstream default.
 # Scenario 1: deploy every new commit of a branch once CI is green.
 #
 # trigger.git -> (CI check) -> deploy window -> (lifecycle.backup) ->

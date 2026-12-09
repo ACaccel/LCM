@@ -37,6 +37,19 @@ func seedScript(t *testing.T, env []string, commands string) (int, string) {
 	return 0, ""
 }
 
+const defaultRepository = "https://github.com/ACaccel/LCM.git"
+
+// hostConfig writes a host configuration naming repository (omitted when
+// empty) and returns its path.
+func hostConfig(t *testing.T, repository string) string {
+	t.Helper()
+	body := `{"operator":"alice"}`
+	if repository != "" {
+		body = `{"operator":"alice","repository":"` + repository + `"}`
+	}
+	return writeFile(t, t.TempDir(), "host.json", body, 0o600)
+}
+
 func writeFile(t *testing.T, dir, name, content string, mode os.FileMode) string {
 	t.Helper()
 	p := filepath.Join(dir, name)
@@ -108,8 +121,8 @@ func TestSeedRenderPolicy(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(deployDir, "lcm-auto-deploy.yaml")
 	dest := filepath.Join(dir, "policy.yaml")
-	render := `render_policy "$SRC" "$DEST"`
-	base := []string{"SRC=" + src, "DEST=" + dest}
+	render := `read_repository && render_policy "$SRC" "$DEST"`
+	base := []string{"SRC=" + src, "DEST=" + dest, "LCM_HOST_CONFIG=" + hostConfig(t, defaultRepository)}
 	tracked := readDeploy(t, "lcm-auto-deploy.yaml")
 
 	// Notifications are off unless both variables are set.
@@ -148,6 +161,8 @@ func TestSeedRenderPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The tracked file starts with a note on what seed.sh substitutes.
+	got = got[strings.Index(string(got), "# Scenario 1:"):]
 	if string(got) != string(want) {
 		t.Fatalf("rendered policy differs from the template rendering with the konata parameters:\n%s", got)
 	}
@@ -159,6 +174,105 @@ func TestSeedRenderPolicy(t *testing.T) {
 	} {
 		if code, out := seedScript(t, append(base, env...), render); code == 0 {
 			t.Errorf("%s: accepted (%s)", name, out)
+		}
+	}
+}
+
+func TestSeedRenderRepository(t *testing.T) {
+	dir := t.TempDir()
+	policy := filepath.Join(dir, "policy.yaml")
+	service := filepath.Join(dir, "service.yaml")
+	render := `read_repository && render_service "$SVC" "$SVCOUT" && render_policy "$SRC" "$POL"`
+	env := func(repo string) []string {
+		return []string{
+			"LCM_HOST_CONFIG=" + hostConfig(t, repo), "SVC=" + filepath.Join(deployDir, "lcm-self.service.yaml"),
+			"SVCOUT=" + service, "SRC=" + filepath.Join(deployDir, "lcm-auto-deploy.yaml"), "POL=" + policy,
+		}
+	}
+	read := func(p string) string {
+		t.Helper()
+		b, err := os.ReadFile(p) //nolint:gosec // test path
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+
+	t.Run("github fork", func(t *testing.T) {
+		code, out := seedScript(t, env("https://github.com/fork-owner/my-lcm"), render)
+		if code != 0 {
+			t.Fatalf("exit %d\n%s", code, out)
+		}
+		svc, pol := read(service), read(policy)
+		for _, want := range []string{"      url: https://github.com/fork-owner/my-lcm\n"} {
+			if !strings.Contains(svc, want) {
+				t.Errorf("service lacks %q:\n%s", want, svc)
+			}
+		}
+		for _, want := range []string{"        repo: https://github.com/fork-owner/my-lcm\n", "    ciRepo: fork-owner/my-lcm\n", "    requireCI: true\n"} {
+			if !strings.Contains(pol, want) {
+				t.Errorf("policy lacks %q", want)
+			}
+		}
+		if strings.Contains(svc+pol, "ACaccel") {
+			t.Error("the upstream repository is still named")
+		}
+	})
+
+	t.Run("fork with notifications", func(t *testing.T) {
+		e := append(env("https://github.com/fork-owner/my-lcm.git"), "LCM_SEED_NOTIFY_URL=http://127.0.0.1:4100/n/x", "LCM_SEED_NOTIFY_TOKEN_SECRET=relay-key")
+		if code, out := seedScript(t, e, render); code != 0 {
+			t.Fatalf("exit %d\n%s", code, out)
+		}
+		pol := read(policy)
+		for _, want := range []string{"        repo: https://github.com/fork-owner/my-lcm.git\n", "    ciRepo: fork-owner/my-lcm\n", "    notifyUrl: http://127.0.0.1:4100/n/x\n", "    notifyTokenSecret: relay-key\n"} {
+			if !strings.Contains(pol, want) {
+				t.Errorf("policy lacks %q", want)
+			}
+		}
+	})
+
+	t.Run("not on github", func(t *testing.T) {
+		code, out := seedScript(t, env("https://git.example.org/team/lcm.git"), render)
+		if code != 0 || !strings.Contains(out, "will not wait for CI") {
+			t.Fatalf("exit %d\n%s", code, out)
+		}
+		pol := read(policy)
+		for _, want := range []string{"        repo: https://git.example.org/team/lcm.git\n", "    ciRepo: \"\"\n", "    requireCI: false\n"} {
+			if !strings.Contains(pol, want) {
+				t.Errorf("policy lacks %q", want)
+			}
+		}
+		if !strings.Contains(read(service), "      url: https://git.example.org/team/lcm.git\n") {
+			t.Error("service url not substituted")
+		}
+	})
+
+	t.Run("tracked document changed", func(t *testing.T) {
+		bad := writeFile(t, t.TempDir(), "service.yaml", "spec:\n  config:\n    source:\n      url: https://example.org/x.git\n", 0o600)
+		e := append(env("https://github.com/fork-owner/my-lcm"), "SVC="+bad)
+		if code, out := seedScript(t, e, render); code == 0 || !strings.Contains(out, "no longer has the line") {
+			t.Errorf("exit %d\n%s", code, out)
+		}
+	})
+}
+
+func TestSeedRejectsBadRepository(t *testing.T) {
+	missingFile := filepath.Join(t.TempDir(), "absent.json")
+	cases := map[string]string{
+		"no repository":    hostConfig(t, ""),
+		"credentials":      hostConfig(t, "https://user:pw@github.com/a/b.git"),
+		"http":             hostConfig(t, "http://github.com/a/b.git"),
+		"dot dot":          hostConfig(t, "https://github.com/a/../b.git"),
+		"quote":            hostConfig(t, `https://github.com/a/b"x`),
+		"not json":         writeFile(t, t.TempDir(), "host.json", "nope", 0o600),
+		"missing file":     missingFile,
+		"non-string value": writeFile(t, t.TempDir(), "host.json", `{"repository":5}`, 0o600),
+	}
+	for name, cfg := range cases {
+		code, out := seedScript(t, []string{"LCM_HOST_CONFIG=" + cfg}, "read_repository")
+		if code == 0 || !strings.Contains(out, "seed:") {
+			t.Errorf("%s: exit %d, output %q, want a seed failure", name, code, out)
 		}
 	}
 }
@@ -197,13 +311,14 @@ esac
 	writeFile(t, bin, "curl", "#!/bin/sh\ncase \"$*\" in *down.example*) exit 22 ;; esac\nexit 0\n", 0o700)
 	writeFile(t, bin, "docker", "#!/bin/sh\nexit 1\n", 0o700)
 	token := writeFile(t, dir, "token", "synthetic\n", 0o600)
+	hostCfg := hostConfig(t, defaultRepository)
 	inv := writeFile(t, dir, "inventory", "service web ^web(-.+)?\\.service$ http://127.0.0.1:8080/health\nservice gone ^gone\\.service$\ncontainer cache cache http://down.example/\n", 0o600)
 
 	script, err := filepath.Abs(filepath.Join(deployDir, "seed.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := func(inventory string) string {
+	run := func(inventory string, extra ...string) (string, error) {
 		t.Helper()
 		if err := os.RemoveAll(applied); err != nil {
 			t.Fatal(err)
@@ -215,12 +330,19 @@ esac
 		cmd.Env = []string{
 			"PATH=" + bin + ":" + os.Getenv("PATH"), "HOME=" + dir, "APPLIED=" + applied,
 			"LCM_BIN=" + filepath.Join(bin, "lcm"), "LCM_TOKEN_FILE=" + token, "LCM_SEED_INVENTORY=" + inventory,
+			"LCM_HOST_CONFIG=" + hostCfg,
 		}
+		cmd.Env = append(cmd.Env, extra...)
 		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	mustRun := func(inventory string) string {
+		t.Helper()
+		out, err := run(inventory)
 		if err != nil {
 			t.Fatalf("seed.sh: %v\n%s", err, out)
 		}
-		return string(out)
+		return out
 	}
 	read := func(n int) string {
 		t.Helper()
@@ -231,7 +353,7 @@ esac
 		return string(b)
 	}
 
-	out := run(inv)
+	out := mustRun(inv)
 	monitored := read(0)
 	for _, want := range []string{"name: web\n", `unit: "web.service"`, `unit: "web-worker.service"`, `url: "http://127.0.0.1:8080/health"`, "adapter: external"} {
 		if !strings.Contains(monitored, want) {
@@ -246,15 +368,34 @@ esac
 	if !strings.Contains(out, "gone: no units on this host") || !strings.Contains(out, "cache: no such container") {
 		t.Errorf("output lacks the skipped entries:\n%s", out)
 	}
+	if got := read(1); got != strings.TrimSuffix(string(readDeploy(t, "lcm-self.service.yaml")), "\n")+"\n" {
+		t.Errorf("service applied differently from the tracked file for the default repository:\n%s", got)
+	}
 	if got := read(2); got != string(readDeploy(t, "lcm-auto-deploy.yaml")) {
 		t.Errorf("policy applied with notifications configured by default:\n%s", got)
 	}
 
-	out = run(filepath.Join(dir, "no-such-inventory"))
+	out = mustRun(filepath.Join(dir, "no-such-inventory"))
 	if !strings.Contains(out, "none (no inventory") {
 		t.Errorf("missing inventory not reported:\n%s", out)
 	}
 	if entries, _ := os.ReadDir(applied); len(entries) != 2 {
 		t.Errorf("applied %d documents without an inventory, want the service and the policy", len(entries))
+	}
+
+	// A host configuration without a valid repository stops seed.sh before it applies anything.
+	badCfg := hostConfig(t, "")
+	if err := os.RemoveAll(applied); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(applied, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	hostCfg = badCfg
+	if out, err := run(inv); err == nil || !strings.Contains(out, "no repository") {
+		t.Errorf("seed.sh accepted a host configuration without a repository: %v\n%s", err, out)
+	}
+	if entries, _ := os.ReadDir(applied); len(entries) != 0 {
+		t.Errorf("applied %d documents despite the invalid host configuration", len(entries))
 	}
 }

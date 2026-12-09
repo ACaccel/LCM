@@ -128,7 +128,12 @@ func TestDeployPolicyIsTheTemplateRendering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := readDeploy(t, "lcm-auto-deploy.yaml"); !bytes.Equal(got, want) {
+	got := readDeploy(t, "lcm-auto-deploy.yaml")
+	// The file starts with a note on what seed.sh substitutes; the rest is the rendering.
+	if i := bytes.Index(got, []byte("# Scenario 1:")); i > 0 {
+		got = got[i:]
+	}
+	if !bytes.Equal(got, want) {
 		t.Fatalf("deploy/lcm-auto-deploy.yaml is not the rendering of the auto-deploy template with deployPolicyParams; replace it with:\n%s", want)
 	}
 }

@@ -25,11 +25,11 @@ LCM 以無特權的系統帳號 `lcm` 執行。標準安裝只授予該帳號一
 
 ### 前置需求
 
-- 使用 systemd 的 Linux，以及 `sudo`、`git`、`curl`、`make` 和 `jq`（`seed.sh` 與 `--ts-host` 會用到）。
+- 使用 systemd 的 Linux，以及 `sudo`、`git`、`curl`、`make` 和 `jq`（`seed.sh` 與 `--ts-host` 會用到）。選用元件假設主機屬於 Debian 或 Ubuntu 系列：ingress 站台沿用 Debian 的 nginx 配置（`sites-available` 與 `sites-enabled`），資安元件則用 `apt-get` 安裝套件。
 - 一個非 root 的 operator 帳號。
 - Go 1.26+ 與 Node.js 24 工具鏈，預設放在 operator 的 `~/.local/{go,node}`。它們用來建置 LCM，並複製到 `/opt/lcm/toolchain` 供 self-deploy 使用。
-- Tailscale，已登入並啟用 HTTPS 憑證。沒有它時 `host apply` 會拒絕執行；其他架構請見[手動安裝](#手動安裝)。
-- 儲存庫是公開的，所以 clone 與 CI 檢查都不需要憑證。
+- Tailscale，已登入並啟用 HTTPS 憑證：console 透過 `tailscale serve` 發布，沒有 `tailscale` 指令時 `host apply` 會拒絕執行。其他架構請見[手動安裝](#手動安裝)。
+- 一個公開的儲存庫作為部署來源（`repository` 鍵，見 [Self-deploy](#self-deploy)）：clone 與 CI 檢查都不使用憑證。
 
 只有選用元件才需要：
 
@@ -89,7 +89,7 @@ sudo bin/lcm host init --operator alice --deploy \
 | Key | `host init` 旗標（預設值） | 意義 |
 |---|---|---|
 | `operator` | `--operator`（`$SUDO_USER`） | 非 root 的管理員帳號：擁有要複製的工具鏈，並取得第一個 API token |
-| `repository` | `--repository`（`https://github.com/ACaccel/LCM.git`） | 不含憑證的 https URL，self-deploy 會 clone 到 `work/lcm` |
+| `repository` | `--repository`（`https://github.com/ACaccel/LCM.git`） | 不含憑證的 https URL，self-deploy 會 clone 到 `work/lcm` 並從它部署，分支為 `main`（見 [Self-deploy](#self-deploy)） |
 | `toolchains.go`、`toolchains.node` | `--go-root`、`--node-root`（`~OPERATOR/.local/{go,node}`） | 工具鏈的絕對路徑目錄。它們與其上層目錄不可是符號連結，必須由 root 或 operator 擁有，且其他人不可寫入。會複製到 `/opt/lcm/toolchain` |
 | `tailscale.port` | `--ts-port`（`9443`） | `tailscale serve` 的 HTTPS 埠 |
 | `components.machinePower` | `--machine-power`（`false`） | 安裝[機器電源 helper](host-components.md#machine-power-helper) |
@@ -151,7 +151,9 @@ sudo bin/lcm host init --operator alice --deploy \
    deploy/seed.sh
    ```
 
-   它會套用本機清單中選用的[僅監控服務](#僅監控服務)，套用 self-deploy 服務 [`deploy/lcm-self.service.yaml`](../../deploy/lcm-self.service.yaml)，在還沒有部署紀錄時記錄目前 `main` 的第一次部署（回復需要這筆紀錄），並套用 policy [`deploy/lcm-auto-deploy.yaml`](../../deploy/lcm-auto-deploy.yaml)。除非你設定通知，否則這個 policy 不會傳送任何通知（見 [self-deploy 通知](#self-deploy-通知)）。`seed.sh` 可以重複執行；沒有變動的文件會維持不變。
+   它會從主機設定（`LCM_HOST_CONFIG`，預設 `/etc/lcm/host.json`）讀取 `repository`，缺少或無效時會在變更任何東西之前停止。它會套用本機清單中選用的[僅監控服務](#僅監控服務)，套用 self-deploy 服務 [`deploy/lcm-self.service.yaml`](../../deploy/lcm-self.service.yaml)，在還沒有部署紀錄時記錄該儲存庫目前 `main` 的第一次部署（回復需要這筆紀錄），並套用 policy [`deploy/lcm-auto-deploy.yaml`](../../deploy/lcm-auto-deploy.yaml)。
+
+   兩份文件都以代入儲存庫後的渲染副本套用；追蹤中的檔案不會變動。除非你設定通知，否則這個 policy 不會傳送任何通知（見 [self-deploy 通知](#self-deploy-通知)）。`seed.sh` 可以重複執行；沒有變動的文件會維持不變。
 
 6. 用 `lcm apply -f workstation.yaml` 把這台主機註冊為機器（見 [machines.md](machines.md#註冊與設定)），並記下它的 immutable ID：`lcm get resources workstation -o json`，欄位 `id`。
 7. 對每個被管理的服務，以 root 授權並放好它的機密：
@@ -260,6 +262,12 @@ Root 只執行經過審查的 checkout 所建置的版本，因為能推送到 `
 `self-install` 會立刻結束，所以部署在 LCM 重新啟動之前就被記錄為完成。基於同樣的原因，這個 runtime 只有 status 指令（不提供 start、stop 與 restart），部署也會略過它的 restart 步驟。
 
 驗證只還原二進位檔，不還原資料庫。這就是為什麼要有結構相等的防護。
+
+### 儲存庫
+
+Self-deploy 跟隨[主機設定](#主機設定)的 `repository` 鍵，分支為 `main`。Fork 在 `host apply` 之前設定自己的 URL（`host init --repository`，或編輯 `host.json`）即可，不必修改追蹤中的檔案：`host apply` 會把該儲存庫 clone 到 `work/lcm`，`seed.sh` 則把它代入 `lcm` 服務的 `source.url` 與 policy 的 git trigger。請在第一次 apply 之前決定好：`host apply` 會拒絕 origin 不同的 checkout。主控台的文件連結也會指向同一個儲存庫（限 GitHub）。
+
+CI 閘門使用 GitHub API，所以需要位於 `https://github.com/OWNER/REPO` 的儲存庫。這時 `seed.sh` 會把 policy 的 `ciRepo` 設為 `OWNER/REPO`。其他儲存庫則把 `ciRepo` 設為空字串、`requireCI` 設為 `false`，部署不會等待 CI。
 
 ### 結構變更
 

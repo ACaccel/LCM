@@ -6,6 +6,8 @@
 # Uses the admin token in LCM_TOKEN_FILE (default ~/.config/lcm/token, written
 # by bootstrap.sh), the server LCM_SERVER (default http://127.0.0.1:7800) and
 # the client LCM_BIN (default /usr/local/bin/lcm).
+# The repository to deploy from is the `repository` field of the host
+# configuration LCM_HOST_CONFIG (default /etc/lcm/host.json); the branch is main.
 # Optional inputs:
 #   LCM_SEED_INVENTORY    local inventory of monitoring-only services (default
 #                         ~/.config/lcm/seed-inventory; see deploy/seed-inventory.example)
@@ -19,7 +21,8 @@ shopt -u patsub_replacement 2>/dev/null || true
 
 deploy_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 lcm=${LCM_BIN:-/usr/local/bin/lcm}
-repo_url=https://github.com/ACaccel/LCM.git
+host_config=${LCM_HOST_CONFIG:-/etc/lcm/host.json}
+repository=
 export LCM_SERVER=${LCM_SERVER:-http://127.0.0.1:7800}
 export LCM_TOKEN_FILE=${LCM_TOKEN_FILE:-$HOME/.config/lcm/token}
 inventory=${LCM_SEED_INVENTORY:-$HOME/.config/lcm/seed-inventory}
@@ -162,23 +165,78 @@ monitored_container() {
 	[[ -z $checks ]] || service_doc "$name" "$checks"
 }
 
-# render_policy SRC DEST: copy the auto-deploy policy and, when both
-# LCM_SEED_NOTIFY_URL and LCM_SEED_NOTIFY_TOKEN_SECRET are set, point its
-# notifications at that konata route. The tracked file stays unchanged.
+# read_repository: set repository from the host configuration. The value
+# must pass the same check as `lcm host init`: an https URL without
+# credentials, and only characters that are safe to write into YAML unescaped.
+read_repository() {
+	local value
+	[[ -r $host_config ]] || die "cannot read the host configuration $host_config (set LCM_HOST_CONFIG)"
+	value=$(jq -er '.repository | strings' "$host_config" 2>/dev/null) ||
+		die "$host_config has no repository string"
+	[[ $value =~ ^https://[A-Za-z0-9./_-]+$ && $value != *..* ]] ||
+		die "repository in $host_config must be an https URL without credentials (got '$value')"
+	repository=$value
+}
+
+# github_slug: print OWNER/REPO when repository is a GitHub repository, the
+# only forge the ci.status node can query.
+github_slug() {
+	local slug=${repository#https://github.com/}
+	[[ $slug != "$repository" ]] || return 1
+	slug=${slug%.git}
+	[[ $slug =~ ^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$ ]] || return 1
+	printf '%s' "$slug"
+}
+
+# subst_line TEXT OLD NEW: print TEXT with the whole line OLD replaced by NEW.
+# Dies when OLD is not a line of TEXT, so a changed tracked file is noticed.
+subst_line() {
+	local text=$1 old=$2 new=$3
+	[[ $text == *$'\n'"$old"$'\n'* ]] || die "the tracked document no longer has the line '$old'"
+	printf '%s' "${text/$'\n'"$old"$'\n'/$'\n'"$new"$'\n'}"
+}
+
+# The upstream repository the tracked documents name.
+upstream_url=https://github.com/ACaccel/LCM.git
+upstream_slug=ACaccel/LCM
+
+# render_service SRC DEST: copy the self-deploy service with source.url set
+# to the configured repository. The tracked file stays unchanged.
+render_service() {
+	local text
+	text=$(<"$1")
+	text=$(subst_line "$text" "      url: $upstream_url" "      url: $repository") || exit 1
+	printf '%s\n' "$text" >"$2"
+}
+
+# render_policy SRC DEST: copy the auto-deploy policy with the git trigger on
+# the configured repository and CI checks on its GitHub slug (off when the
+# repository is not on GitHub), and, when both LCM_SEED_NOTIFY_URL and
+# LCM_SEED_NOTIFY_TOKEN_SECRET are set, point its notifications at that
+# konata route. The tracked file stays unchanged.
 render_policy() {
-	local src=$1 dest=$2 url=${LCM_SEED_NOTIFY_URL:-} secret=${LCM_SEED_NOTIFY_TOKEN_SECRET:-} text
+	local src=$1 dest=$2 url=${LCM_SEED_NOTIFY_URL:-} secret=${LCM_SEED_NOTIFY_TOKEN_SECRET:-} text slug
+	local notify=1
 	if [[ -z $url || -z $secret ]]; then
 		[[ -z $url && -z $secret ]] || note "notifications stay off: set both LCM_SEED_NOTIFY_URL and LCM_SEED_NOTIFY_TOKEN_SECRET"
-		cp -- "$src" "$dest"
-		return
+		notify=0
+	else
+		valid_url "$url" || die "LCM_SEED_NOTIFY_URL is not an http(s) URL without credentials"
+		[[ $secret =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || die "LCM_SEED_NOTIFY_TOKEN_SECRET is not a valid secret name"
 	fi
-	valid_url "$url" || die "LCM_SEED_NOTIFY_URL is not an http(s) URL without credentials"
-	[[ $secret =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || die "LCM_SEED_NOTIFY_TOKEN_SECRET is not a valid secret name"
 	text=$(<"$src")
-	[[ $text == *$'\n    notifyUrl: ""\n'* && $text == *$'\n    notifyTokenSecret: ""\n'* ]] ||
-		die "$src no longer has empty notifyUrl and notifyTokenSecret parameters"
-	text=${text/$'\n    notifyUrl: ""\n'/$'\n    notifyUrl: '"$url"$'\n'}
-	text=${text/$'\n    notifyTokenSecret: ""\n'/$'\n    notifyTokenSecret: '"$secret"$'\n'}
+	text=$(subst_line "$text" "        repo: $upstream_url" "        repo: $repository") || exit 1
+	if slug=$(github_slug); then
+		text=$(subst_line "$text" "    ciRepo: $upstream_slug" "    ciRepo: $slug") || exit 1
+	else
+		note "$repository is not a GitHub repository: deployments will not wait for CI"
+		text=$(subst_line "$text" "    ciRepo: $upstream_slug" '    ciRepo: ""') || exit 1
+		text=$(subst_line "$text" "    requireCI: true" "    requireCI: false") || exit 1
+	fi
+	if ((notify)); then
+		text=$(subst_line "$text" '    notifyUrl: ""' "    notifyUrl: $url") || exit 1
+		text=$(subst_line "$text" '    notifyTokenSecret: ""' "    notifyTokenSecret: $secret") || exit 1
+	fi
 	printf '%s\n' "$text" >"$dest"
 }
 
@@ -187,6 +245,7 @@ main() {
 	for tool in "$lcm" git jq curl systemctl; do
 		command -v "$tool" >/dev/null || die "missing required tool: $tool"
 	done
+	read_repository
 	[[ -r $LCM_TOKEN_FILE ]] || die "no token file $LCM_TOKEN_FILE; run deploy/bootstrap.sh or set LCM_TOKEN_FILE"
 	curl -fsS --max-time 5 "$LCM_SERVER/api/v1/health" >/dev/null || die "LCM at $LCM_SERVER is not healthy"
 	work=$(mktemp -d)
@@ -209,17 +268,16 @@ main() {
 	fi
 
 	log "self-deploy service lcm"
-	# The first deployment below reads the head of repo_url; LCM clones and
-	# fetches source.url, so both must name the same repository.
-	grep -qxF "      url: $repo_url" "$deploy_dir/lcm-self.service.yaml" ||
-		die "deploy/lcm-self.service.yaml does not set source.url: $repo_url"
-	apply "$deploy_dir/lcm-self.service.yaml"
+	# The first deployment below reads the head of the repository; LCM clones
+	# and fetches source.url, which the rendered document sets to the same one.
+	render_service "$deploy_dir/lcm-self.service.yaml" "$work/lcm-self.service.yaml"
+	apply "$work/lcm-self.service.yaml"
 	deployed=$("$lcm" get resources lcm -o json | jq -r '.service.deployedVersion // ""')
 	if [[ -n $deployed ]]; then
 		note "already deployed at $deployed"
 	else
-		sha=$(git ls-remote -- "$repo_url" refs/heads/main | cut -f1)
-		[[ $sha =~ ^[0-9a-f]{40}$ ]] || die "cannot read the head of main from $repo_url"
+		sha=$(git ls-remote -- "$repository" refs/heads/main | cut -f1)
+		[[ $sha =~ ^[0-9a-f]{40}$ ]] || die "cannot read the head of main from $repository"
 		note "first deployment of main at $sha (builds the console and the binary; takes a few minutes)"
 		"$lcm" resource action lcm deploy --version "$sha" --wait ||
 			die "the first deployment failed; its log is on the service page of the web console"

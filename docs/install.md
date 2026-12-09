@@ -25,11 +25,11 @@ Four components are off by default and switched on in the host configuration. Ea
 
 ### Prerequisites
 
-- Linux with systemd, `sudo`, `git`, `curl`, `make`, and `jq` (needed by `seed.sh` and `--ts-host`).
+- Linux with systemd, `sudo`, `git`, `curl`, `make`, and `jq` (needed by `seed.sh` and `--ts-host`). The optional components assume a Debian or Ubuntu family host: the ingress site follows Debian's nginx layout (`sites-available` and `sites-enabled`) and the security component installs its packages with `apt-get`.
 - An operator account that is not root.
 - Go 1.26+ and Node.js 24 toolchains, by default in the operator's `~/.local/{go,node}`. They build LCM and are copied to `/opt/lcm/toolchain` for self-deploy.
-- Tailscale, signed in with HTTPS certificates enabled. `host apply` refuses to run without it; for other layouts see [Manual install](#manual-install).
-- The repository is public, so neither the clone nor the CI check needs credentials.
+- Tailscale, signed in with HTTPS certificates enabled: the console is published with `tailscale serve`, and `host apply` refuses to run without the `tailscale` command. For other layouts see [Manual install](#manual-install).
+- A public repository to deploy from (the `repository` key, see [Self-deploy](#self-deploy)): neither the clone nor the CI check uses credentials.
 
 Needed only for optional components:
 
@@ -89,7 +89,7 @@ sudo bin/lcm host init --operator alice --deploy \
 | Key | `host init` flag (default) | Meaning |
 |---|---|---|
 | `operator` | `--operator` (`$SUDO_USER`) | Non-root administrator account: owns the toolchains to copy and gets the first API token |
-| `repository` | `--repository` (`https://github.com/ACaccel/LCM.git`) | https URL without credentials that self-deploy clones into `work/lcm` |
+| `repository` | `--repository` (`https://github.com/ACaccel/LCM.git`) | https URL without credentials that self-deploy clones into `work/lcm` and deploys from, branch `main` (see [Self-deploy](#self-deploy)) |
 | `toolchains.go`, `toolchains.node` | `--go-root`, `--node-root` (`~OPERATOR/.local/{go,node}`) | Absolute toolchain directories. They and their ancestors must not be symbolic links, must be owned by root or the operator and writable by no one else. Copied to `/opt/lcm/toolchain` |
 | `tailscale.port` | `--ts-port` (`9443`) | HTTPS port of `tailscale serve` |
 | `components.machinePower` | `--machine-power` (`false`) | Install the [machine power helper](host-components.md#machine-power-helper) |
@@ -151,7 +151,9 @@ These steps take a fresh machine to a running console with the self-deploy servi
    deploy/seed.sh
    ```
 
-   It applies the optional [monitoring-only services](#monitoring-only-services) of a local inventory, applies the self-deploy service [`deploy/lcm-self.service.yaml`](../deploy/lcm-self.service.yaml), records a first deployment of the current `main` if there is none (a rollback needs one), and applies the policy [`deploy/lcm-auto-deploy.yaml`](../deploy/lcm-auto-deploy.yaml). The policy sends no notifications unless you configure them ([Self-deploy notifications](#self-deploy-notifications)). `seed.sh` can be rerun; unchanged documents stay unchanged.
+   It reads `repository` from the host configuration (`LCM_HOST_CONFIG`, default `/etc/lcm/host.json`) and stops before changing anything when it is missing or invalid. It applies the optional [monitoring-only services](#monitoring-only-services) of a local inventory, applies the self-deploy service [`deploy/lcm-self.service.yaml`](../deploy/lcm-self.service.yaml), records a first deployment of the current `main` of that repository if there is none (a rollback needs one), and applies the policy [`deploy/lcm-auto-deploy.yaml`](../deploy/lcm-auto-deploy.yaml).
+
+   Both documents are applied as rendered copies with the repository substituted; the tracked files stay unchanged. The policy sends no notifications unless you configure them ([Self-deploy notifications](#self-deploy-notifications)). `seed.sh` can be rerun; unchanged documents stay unchanged.
 
 6. Register the host as a machine with `lcm apply -f workstation.yaml` (see [machines.md](machines.md#registration-and-configuration)) and note its immutable ID: `lcm get resources workstation -o json`, field `id`.
 7. For each managed service, as root, grant it and put its secrets in place:
@@ -260,6 +262,12 @@ The `lcm` service builds and installs LCM like any other service. The auto-deplo
 `self-install` exits at once, so the deployment is recorded as finished before LCM restarts. For the same reason the runtime has only a status command (start, stop and restart are not offered) and the deployment skips its restart step.
 
 Verification restores only the binary, not the database. That is why the schema-equality guard exists.
+
+### Repository
+
+Self-deploy follows the `repository` key of the [host configuration](#host-configuration), branch `main`. A fork sets its own URL before `host apply` (`host init --repository`, or edit `host.json`) and needs no change to tracked files: `host apply` clones that repository into `work/lcm`, and `seed.sh` substitutes it as the `lcm` service's `source.url` and the policy's git trigger. Choose it before the first apply: `host apply` refuses a checkout whose origin differs. The console's documentation links point to the same repository when it is on GitHub.
+
+CI gating uses the GitHub API, so it needs a repository on `https://github.com/OWNER/REPO`. `seed.sh` then sets the policy's `ciRepo` to `OWNER/REPO`. For any other repository it sets `ciRepo` to an empty string and `requireCI` to `false`, and deployments do not wait for CI.
 
 ### Schema changes
 
