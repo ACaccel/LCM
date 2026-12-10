@@ -31,18 +31,40 @@ LCM_SECURITY_TOKEN_SECRET=konata-key
 |---|---|
 | `LCM_SECURITY_ENABLED` | `true` 會開啟 incident 接收。需要 `LCM_SECURITY_MACHINE_ID`。 |
 | `LCM_SECURITY_MACHINE_ID` | 已註冊本機機器的 `id`（不是可變更的顯示名稱）。 |
-| `LCM_SECURITY_KONATA_URL` | relay 的通知路由。 |
-| `LCM_SECURITY_TOKEN_SECRET` | 存放 relay bearer 值的 LCM secret 名稱。實際的值留在現有的 secrets 目錄。 |
+| `LCM_SECURITY_KONATA_URL` | 選用。通知轉發服務的路由（[通知轉發服務](#通知轉發服務)）。 |
+| `LCM_SECURITY_TOKEN_SECRET` | 選用。存放轉發服務 bearer 值的 LCM secret 名稱。實際的值留在現有的 secrets 目錄。 |
 
 1. 先註冊本機機器（[機器](machines.md#註冊與設定)），並記下它的 `id`。
-2. 要啟用投遞，先為預期的私人頻道設定 Konata 路由，再同時設定 `LCM_SECURITY_KONATA_URL` 與 `LCM_SECURITY_TOKEN_SECRET`。
+2. 需要的話，設定[通知轉發服務](#通知轉發服務)。
 3. 重新啟動 LCM。設定不一致時，啟動會失敗。
 
-- 兩個投遞變數要不都設，要不都不設。只設其中一個時，LCM 會拒絕啟動。
-- relay URL 必須是以 HTTP 連線的明確 loopback 位址（`127.0.0.1` 或 `::1`），路徑為單一的 `/notifications/<route>`，且不含憑證、query 或 fragment。adapter 會拒絕轉址。
-- 兩個投遞變數都不設時，會啟用觀測與接收，但不送出訊息。此時 incident 的投遞狀態顯示為 `disabled`。
-- 進入不投遞模式時，會以原子方式取消先前所有待送的佇列，並把那些投遞標為停用。之後再啟用投遞，不會重播那些積壓。
 - `LCM_SECURITY_ENABLED=false` 會停止接收、輪詢與投遞，取消待送的投遞，並保留現有的 incident 歷史。
+
+### 通知轉發服務
+
+送出資安通知是選用功能。沒有轉發服務時，LCM 仍會記錄每個 incident 並顯示在主控台，只是 incident 的投遞狀態顯示為 `disabled`。LCM 不依賴任何特定的轉發服務。
+
+LCM 開發時搭配的轉發服務是 Konata：一個另外部署的 Discord bot，它的通知轉發外掛會把每則訊息貼到設定好的 Discord 頻道。任何實作下列規格的本機服務都可以取代它。
+
+**請求規格。** 每個 incident，LCM 會送出：
+
+- `PUT <LCM_SECURITY_KONATA_URL>/<incident id>`，帶 `Authorization: Bearer <secret 的值>` 與 JSON 內容：`title`、`summary`、`status`（incident 未結束時為 `failed`，解除或結束後為 `succeeded`）、`stages`（空清單）與 `occurredAt`（RFC 3339）。
+- incident id 就是訊息的 key。之後用同一個 key 送出的 PUT 必須更新同一則訊息，而不是發新訊息，這樣重試與狀態變化才安全。
+- 任何 2xx 回應都算送達。轉址會被拒絕，每次嘗試十秒逾時（[投遞與上限](#投遞與上限)）。
+
+**需求。**
+
+- URL 必須是以 HTTP 連線的明確 loopback 位址（`127.0.0.1` 或 `::1`），路徑為單一的 `/notifications/<route>`，且不含憑證、query 或 fragment。因此轉發服務要和 LCM 在同一台主機上。
+- 兩個投遞變數要不都設，要不都不設。只設其中一個時，LCM 會拒絕啟動。
+
+**設定。**
+
+1. 在轉發服務中，為要接收訊息的私人頻道定義一個路由（Konata 是在 bot 設定的 `notificationRoutes` 加一筆），並記下它的 API key。
+2. 把 key 存成 LCM secret（[檔案、機密與程式](operations.md#檔案機密與程式)）。
+3. 把 `LCM_SECURITY_KONATA_URL` 設為路由的 URL，`LCM_SECURITY_TOKEN_SECRET` 設為 secret 的名稱，然後重新啟動 LCM。
+4. 從主控台送出[通知測試](#通知測試)。
+
+**移除。** 刪除這兩個變數並重新啟動 LCM，再刪除 secret。進入不投遞模式時，會以原子方式取消待送的佇列，並把那些投遞標為停用；incident 歷史會保留。之後再啟用投遞，不會重播那些積壓。
 
 ## Incident
 
@@ -178,6 +200,7 @@ LCM 自己的變更使用 fingerprint `change:<category>:lcm`；其他變更維�
 - collector 會先結算視窗再送出。機器、服務與分類都相同的視窗，重試是冪等的；內容改變則回傳 409。
 - 流量歷史有自己的上限：100,000 列與三十天，足以容納六個分類、每分鐘解析度、超過七天的資料。
 - 平均值儲存為總和除以次數，絕不要對先前的平均值再取平均。
+- `requestTimeSumMs` 與 `requestTimeMaxMs` 量的是服務回應所花的時間：Nginx 的 `$upstream_header_time`（重試多個 upstream 時加總），Nginx 自己回應的請求則用 `$request_time`。WebSocket 或事件串流只計算建立連線的握手，不計算連線持續的時間。
 - `requestBytes` 是 Nginx 的 `request_length`，包含協定與標頭的額外開銷。`responseBytes` 是 `bytes_sent`，不只是回應內容。
 
 ### 流量查詢
@@ -200,7 +223,6 @@ LCM 自己的變更使用 fingerprint `change:<category>:lcm`；其他變更維�
 - 佇列溢位與過期會被計數並記錄在 incident 上。它們絕不會被當作成功的通知。
 - collector 需要自己有上限的重試佇列，以應付 LCM 停擺，並且應該顯示被拒絕的接收。
 
-- `requestTimeSumMs` 與 `requestTimeMaxMs` 量的是服務回應所花的時間：Nginx 的 `$upstream_header_time`（重試多個 upstream 時加總），Nginx 自己回應的請求則用 `$request_time`。WebSocket 或事件串流只計算建立連線的握手，不計算連線持續的時間。
 ### 儲存上限
 
 - 事件儲存最多保留 10,000 個 envelope 與三十天的歷史。incident 與條件 key 上限為 2,000。

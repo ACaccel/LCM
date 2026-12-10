@@ -31,18 +31,40 @@ LCM_SECURITY_TOKEN_SECRET=konata-key
 |---|---|
 | `LCM_SECURITY_ENABLED` | `true` turns on incident intake. Requires `LCM_SECURITY_MACHINE_ID`. |
 | `LCM_SECURITY_MACHINE_ID` | The `id` (not the mutable display name) of the registered local machine. |
-| `LCM_SECURITY_KONATA_URL` | The relay's notification route. |
-| `LCM_SECURITY_TOKEN_SECRET` | The name of the LCM secret that holds the relay's bearer value. The value stays in the existing secrets directory. |
+| `LCM_SECURITY_KONATA_URL` | Optional. The notification relay's route ([Notification relay](#notification-relay)). |
+| `LCM_SECURITY_TOKEN_SECRET` | Optional. The name of the LCM secret that holds the relay's bearer value. The value stays in the existing secrets directory. |
 
 1. Register the local machine first ([Machines](machines.md#registration-and-configuration)) and note its `id`.
-2. To enable delivery, configure a Konata route for the intended private channel first, then set both `LCM_SECURITY_KONATA_URL` and `LCM_SECURITY_TOKEN_SECRET`.
+2. Optionally set up the [notification relay](#notification-relay).
 3. Restart LCM. Startup fails when the settings are inconsistent.
 
-- Set both delivery variables or neither. LCM refuses to start with only one of them.
-- The relay URL must be a literal loopback address (`127.0.0.1` or `::1`) over HTTP, with one `/notifications/<route>` path and no credentials, query or fragment. The adapter refuses redirects.
-- Leaving both delivery variables out enables observation and intake without sending messages. Incidents then show delivery `disabled`.
-- Entering the no-delivery mode atomically cancels any earlier pending queue and marks those deliveries disabled. Enabling delivery later does not replay that backlog.
 - `LCM_SECURITY_ENABLED=false` stops intake, polling and delivery, cancels pending deliveries and keeps existing incident history.
+
+### Notification relay
+
+Sending security notifications is optional. Without a relay, LCM still records every incident and shows it in the console; incidents then show delivery `disabled`. LCM does not depend on any particular relay.
+
+The relay LCM was built with is Konata, a separately deployed Discord bot whose notification relay plugin posts each message to a configured Discord channel. Any local service that implements the contract below can take its place.
+
+**Request contract.** For each incident, LCM sends:
+
+- `PUT <LCM_SECURITY_KONATA_URL>/<incident id>` with `Authorization: Bearer <secret value>` and a JSON body: `title`, `summary`, `status` (`failed` while the incident is open, `succeeded` once it is resolved or ended), `stages` (an empty list) and `occurredAt` (RFC 3339).
+- The incident id is the message key. A later PUT with the same key must update the same message rather than post a new one, which makes retries and state changes safe.
+- Any 2xx response counts as delivered. Redirects are refused, and an attempt times out after ten seconds ([Delivery and limits](#delivery-and-limits)).
+
+**Requirements.**
+
+- The URL must be a literal loopback address (`127.0.0.1` or `::1`) over HTTP, with one `/notifications/<route>` path and no credentials, query or fragment. The relay therefore runs on the same host as LCM.
+- Set both delivery variables or neither. LCM refuses to start with only one of them.
+
+**Set up.**
+
+1. In the relay, define a route for the private channel the messages should reach (in Konata, an entry of `notificationRoutes` in the bot's configuration) and note its API key.
+2. Save the key as an LCM secret ([Files, secrets and programs](operations.md#files-secrets-and-programs)).
+3. Set `LCM_SECURITY_KONATA_URL` to the route URL and `LCM_SECURITY_TOKEN_SECRET` to the secret's name, then restart LCM.
+4. Send a [notification test](#notification-test) from the console.
+
+**Remove.** Delete both variables and restart LCM, then delete the secret. Entering the no-delivery mode atomically cancels the pending queue and marks those deliveries disabled; incident history stays. Enabling delivery again later does not replay that backlog.
 
 ## Incidents
 
@@ -178,6 +200,7 @@ Do not submit raw logs, query strings, bodies, cookies, tokens or command output
 - Collectors finalize a window before sending it. Identical machine, service and category windows retry idempotently; changed contents return 409.
 - Traffic history has its own bounds of 100,000 rows and thirty days, enough for more than seven days of six categories at minute resolution.
 - Store averages as sum over count, never as an average of earlier averages.
+- `requestTimeSumMs` and `requestTimeMaxMs` measure how long the service took to answer: Nginx `$upstream_header_time`, summed over retried upstreams, or `$request_time` for requests Nginx answered itself. A WebSocket or event stream counts its handshake, not the lifetime of the connection.
 - `requestBytes` is Nginx `request_length`, including protocol and header overhead. `responseBytes` is `bytes_sent`, not only response bodies.
 
 ### Traffic queries
@@ -200,7 +223,6 @@ Delivery is a durable outbox in SQLite.
 - Queue overflow and expiry are counted and recorded on incidents. They are never treated as successful notifications.
 - Collectors need their own bounded retry queue for LCM outages and should expose rejected intake.
 
-- `requestTimeSumMs` and `requestTimeMaxMs` measure how long the service took to answer: Nginx `$upstream_header_time`, summed over retried upstreams, or `$request_time` for requests Nginx answered itself. A WebSocket or event stream counts its handshake, not the lifetime of the connection.
 ### Storage bounds
 
 - The event store keeps at most 10,000 envelopes and thirty days of history. Incidents and condition keys are capped at 2,000.

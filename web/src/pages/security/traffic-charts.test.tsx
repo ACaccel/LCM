@@ -28,19 +28,19 @@ describe("traffic charts", () => {
     expect(requestSplit({ requests: 1, status429: 3, status5xx: 2 }).normal).toBe(0);
   });
 
-  it("draws one stacked chart for requests and one chart for bytes", () => {
+  it("draws one stacked chart for requests and line charts for response time and bytes", () => {
     const { container } = render(<TrafficCharts data={series([point(0, 10, 2, 1), point(1, 20), point(2, 5, 0, 5)])} />);
-    expect(screen.getAllByRole("group")).toHaveLength(2);
+    expect(screen.getAllByRole("group")).toHaveLength(3);
     // Segments: bar 0 has three, bar 1 one, bar 2 only the 5xx part (normal is 0).
     expect(container.querySelectorAll("rect.chart-bar.stacked")).toHaveLength(5);
-    expect(container.querySelectorAll("path.chart-path")).toHaveLength(2);
+    expect(container.querySelectorAll("path.chart-path")).toHaveLength(4);
   });
 
   it("leaves a missing bucket empty and breaks the bytes lines there", () => {
     const { container } = render(<TrafficCharts data={series([point(0, 1), point(1, 1), point(5, 1), point(6, 1)])} />);
     expect(container.querySelectorAll("rect.chart-bar.stacked")).toHaveLength(4);
-    // Two series, two runs each.
-    expect(container.querySelectorAll("path.chart-path")).toHaveLength(4);
+    // Four series (two timings, two byte counts), two runs each.
+    expect(container.querySelectorAll("path.chart-path")).toHaveLength(8);
   });
 
   it("describes a bucket by keyboard", () => {
@@ -49,7 +49,7 @@ describe("traffic charts", () => {
     fireEvent.focus(requests!);
     fireEvent.keyDown(requests!, { key: "Home" });
     const tip = screen.getByRole("status").textContent ?? "";
-    expect(tip).toContain("被限流（429）");
+    expect(tip).toContain("請求過多（429）");
     expect(tip).toContain("一般請求");
     expect(tip).toContain("7");
   });

@@ -17,7 +17,6 @@ export function NotificationSettings() {
   return (
     <section className="panel stack">
       <h2>{sec.notifications}</h2>
-      <p className="meta">{sec.notificationHelp}</p>
       <Async q={q}>
         {(value) => (
           <>
@@ -167,10 +166,12 @@ function Destination({ configured }: { configured: boolean }) {
   return (
     <div className="stack tight">
       <p className="state-line">
-        <span className={`dot d-${configured ? "ok" : "warn"}`} aria-hidden="true" />
-        <b>{t.destination}</b>
-        {s.punct.colon}
-        {configured ? t.destinationOn : t.destinationOff}
+        <span className={`dot d-${configured ? "ok" : "idle"}`} aria-hidden="true" />
+        <span>
+          <b>{t.destination}</b>
+          {s.punct.colon}
+          {configured ? t.destinationOn : t.destinationOff}
+        </span>
       </p>
       <p className="meta">
         {t.destinationHelp}{" "}
@@ -182,8 +183,8 @@ function Destination({ configured }: { configured: boolean }) {
   );
 }
 
-// The security page owns the notification channel configuration.
-const configurationGuide = docsUrl("docs/security.md#configuration");
+// The security page owns the relay contract, its setup and its removal.
+const configurationGuide = docsUrl("docs/security.md#notification-relay");
 
 const TEST_KEY = "lcm:security:notification-test";
 const TEST_TERMINAL = ["resolved", "succeeded", "failed", "completed", "expired", "cancelled"];

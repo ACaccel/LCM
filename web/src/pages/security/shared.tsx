@@ -8,7 +8,7 @@ import type { Category, DetectionState, HostAction, HostStatus, Severity, Source
 import { ErrorBox, Field } from "../../components/ui";
 import { docsUrl } from "../../lib/docs";
 import { formatDateTime } from "../../lib/format";
-import { s, sec, secLabels } from "../../strings";
+import { sec, secLabels } from "../../strings";
 
 /** A monitor older than this is shown as not updating. */
 const STALE_AFTER_MS = 300_000;
@@ -117,29 +117,17 @@ export function Metric({ label, value }: { label: string; value: ReactNode }) {
 }
 
 /** Renders a form of a host action, read-only with the reason when the helper cannot perform it. */
-export function Capability({
-  host,
-  action,
-  children,
-}: {
-  host: HostStatus;
-  action: HostAction;
-  children: (disabled: boolean) => ReactNode;
-}) {
+/** A helper's fixed English refusal in the console's language; unknown text is shown as it came. */
+export function helperReason(reason: string | undefined): string {
+  if (!reason) return "";
+  return sec.ui.host.helperReasons[reason] ?? reason;
+}
+
+/** Why the helper refuses an action right now; "" when it is allowed. */
+export function blockedReason(host: HostStatus, action: HostAction): string {
+  if (!host.available) return helperReason(host.reason) || sec.unavailable;
   const cap = host.capabilities?.find((item) => item.action === action);
-  const reason = !host.available ? host.reason || sec.unavailable : !cap?.enabled ? cap?.reason || sec.noCapability : "";
-  return (
-    <div className="stack">
-      <div>
-        {reason && (
-          <p className="banner warn">
-            {sec.readOnly}{s.punct.colon}{reason}
-          </p>
-        )}
-      </div>
-      {children(Boolean(reason))}
-    </div>
-  );
+  return cap?.enabled ? "" : helperReason(cap?.reason) || sec.noCapability;
 }
 
 // The host components guide owns the helper installation procedure.

@@ -9,7 +9,7 @@ import type { HostStatus, Incident, IncidentGroup, SecuritySettings, SecuritySta
 import { HandlingForm, availableActions } from "./incident-details";
 import { SecurityIncidents, groupTag, matchesFilter } from "./incidents";
 import { SecurityStatusLine, summarizeStatus } from "./status";
-import { ProfileForm, ScheduleForm, SecurityHost } from "./controls";
+import { ProfileForm, SecurityHost } from "./controls";
 import { HostActions } from "./host-actions";
 import { NotificationTest, SettingsForm, SettingsHistory } from "./notifications";
 import { coverage, trafficTotals, TrafficDisplay } from "./traffic";
@@ -379,7 +379,8 @@ describe("host controls", () => {
     expect(screen.getByText(sec.ui.host.auditLostValue)).toBeTruthy();
   });
   it("shows each setting as one summary row and opens its form on Adjust with the reason, preview flow intact", async () => {
-    vi.stubGlobal("fetch", async (request: Request) => (new URL(request.url).pathname.endsWith("/operations") ? json({ items: [], nextCursor: null }) : json(host)));
+    const all = ["aide.schedule", "audit.profile", "aide.check", "nginx.configure", "baseline.request"].map((action) => ({ action, enabled: true, reason: "" }));
+    vi.stubGlobal("fetch", async (request: Request) => (new URL(request.url).pathname.endsWith("/operations") ? json({ items: [], nextCursor: null }) : json({ ...host, capabilities: all })));
     render(wrap(<SecurityHost />));
     expect(await screen.findByText(sec.ui.host.rows.nginx)).toBeTruthy();
     expect(screen.queryByLabelText(sec.reason)).toBeNull();
@@ -403,9 +404,25 @@ describe("host controls", () => {
     expect((await screen.findAllByText(new RegExp(sec.ui.host.actions["baseline.request"]!))).length).toBeGreaterThan(0);
     expect((await screen.findByText(sec.operations)).closest("details")?.className).toBe("operations");
   });
-  it("shows helper absence as read-only and never sends a scan", () => {
-    const begin = vi.fn(); render(wrap(<ScheduleForm host={{ ...host, available: false, reason: "Helper not installed" }} begin={begin} />));
-    expect(screen.getByText(/Helper not installed/)).toBeTruthy(); expect((screen.getByRole("button", { name: sec.scheduleAction }) as HTMLButtonElement).disabled).toBe(true); expect(begin).not.toHaveBeenCalled();
+  it("shows helper absence once and opens no form", async () => {
+    vi.stubGlobal("fetch", async (request: Request) => (new URL(request.url).pathname.endsWith("/operations") ? json({ items: [], nextCursor: null }) : json({ ...host, available: false, reason: "Helper not installed" })));
+    render(wrap(<SecurityHost />));
+    expect(await screen.findByText(/Helper not installed/)).toBeTruthy();
+    expect(screen.getAllByText(/Helper not installed/)).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: sec.ui.host.run })).toBeNull();
+    expect(screen.queryByLabelText(sec.reason)).toBeNull();
+  });
+  it("explains a refused setting in words instead of opening an empty form", async () => {
+    const refused = "No optional profiles have been approved by the local administrator.";
+    const capabilities = [{ action: "nginx.configure", enabled: false, reason: "Nginx traffic observation is not installed on this host." }, { action: "audit.profile", enabled: false, reason: refused }, { action: "aide.schedule", enabled: true, reason: "" }];
+    vi.stubGlobal("fetch", async (request: Request) => (new URL(request.url).pathname.endsWith("/operations") ? json({ items: [], nextCursor: null }) : json({ ...host, capabilities, audit: { ...host.audit, profiles: [{ name: "core", enabled: true, required: true }] } })));
+    render(wrap(<SecurityHost />));
+    expect(await screen.findByText(sec.ui.host.helperReasons["Nginx traffic observation is not installed on this host."]!)).toBeTruthy();
+    expect(screen.getByText(sec.ui.host.rows.about.profilesFixed)).toBeTruthy();
+    expect(screen.getByText(sec.ui.host.rows.profilesSummary("core", s.common.none))).toBeTruthy();
+    expect(screen.queryByText(refused)).toBeNull();
+    // Only the schedule remains adjustable; scan and baseline are refused by the fixture's missing capabilities.
+    expect(screen.getAllByRole("button", { name: sec.ui.host.adjust })).toHaveLength(1);
   });
   it("keeps required profiles enabled and includes only typed profile changes", async () => {
     const begin = vi.fn(); render(wrap(<ProfileForm host={host} type="audit" begin={begin} />));

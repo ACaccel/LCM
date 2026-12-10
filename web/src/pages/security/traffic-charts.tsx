@@ -1,5 +1,5 @@
 import type { TrafficPoint, TrafficSeries } from "../../api/security";
-import { BarSeries, ChartFrame, ChartKey, TimeSeriesChart, TipRow, fmtBytes, fmtCount } from "../../components/chart";
+import { BarSeries, ChartFrame, ChartKey, TimeSeriesChart, TipRow, fmtBytes, fmtCount, fmtMs } from "../../components/chart";
 import { formatDateTime, formatTime } from "../../lib/format";
 import { s, sec } from "../../strings";
 
@@ -15,9 +15,10 @@ export function requestSplit(p: Pick<TrafficPoint, "requests" | "status429" | "s
 const rangeText = (from: number, to: number) => `${formatTime(new Date(from).toISOString())} – ${formatTime(new Date(to).toISOString())}`;
 
 /**
- * Two charts instead of one per metric: requests stacked by outcome, and the
- * request and response bytes as lines. Buckets without observations stay
- * empty; they are not zero traffic.
+ * Three charts instead of one per metric: requests stacked by outcome, the
+ * average and longest response time, and the request and response bytes.
+ * Buckets without observations stay empty; they are not zero traffic, and a
+ * bucket without requests has no response time.
  */
 export function TrafficCharts({ data }: { data: TrafficSeries }) {
   const items = [...data.items].filter((p) => Number.isFinite(Date.parse(p.windowStart))).sort((a, b) => Date.parse(a.windowStart) - Date.parse(b.windowStart));
@@ -31,6 +32,7 @@ export function TrafficCharts({ data }: { data: TrafficSeries }) {
   const last = items.at(-1);
   const bucketRange = (p: TrafficPoint) => `${formatDateTime(p.windowStart)} – ${formatTime(new Date(Date.parse(p.windowStart) + bucketMs).toISOString())}`;
   const bytes = (key: "requestBytes" | "responseBytes") => items.map((p, i) => ({ t: times[i] ?? 0, v: p[key] }));
+  const timing = (pick: (p: TrafficPoint) => number) => items.map((p, i) => ({ t: times[i] ?? 0, v: p.requests > 0 ? pick(p) : null }));
   return (
     <div className="stack">
       <section className="panel stack">
@@ -72,6 +74,20 @@ export function TrafficCharts({ data }: { data: TrafficSeries }) {
             { name: s.chart.traffic.normal, color: NORMAL, swatch: true },
             { name: sec.status429, color: THROTTLED, swatch: true },
             { name: sec.status5xx, color: SERVER_ERROR, swatch: true },
+          ]}
+        />
+      </section>
+      <section className="panel stack">
+        <h3>{s.chart.traffic.timeTitle}</h3>
+        <TimeSeriesChart
+          name={s.chart.traffic.timeTitle}
+          from={from}
+          to={to}
+          format={fmtMs}
+          gapMs={bucketMs * 1.5}
+          series={[
+            { name: sec.average, color: "var(--chart-1)", points: timing((p) => p.requestTimeSumMs / p.requests) },
+            { name: sec.maximum, color: "var(--chart-2)", dashed: true, points: timing((p) => p.requestTimeMaxMs) },
           ]}
         />
       </section>

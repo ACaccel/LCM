@@ -2,13 +2,13 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { hostStatusQuery } from "../../api/security";
-import type { HostAction, HostStatus, NginxLimit, Profile } from "../../api/security";
+import type { Category, HostAction, HostStatus, NginxLimit, Profile } from "../../api/security";
 import { Disclosure } from "../../components/disclosure";
 import { Async, Field } from "../../components/ui";
-import { s, sec } from "../../strings";
+import { s, sec, secLabels } from "../../strings";
 import { HostActions, Reason } from "./host-actions";
 import type { BeginHostAction } from "./host-actions";
-import { Capability, HostNotConfigured, UnknownReport, number, showTime, showValue } from "./shared";
+import { HostNotConfigured, UnknownReport, blockedReason, helperReason, number, showTime, showValue } from "./shared";
 
 /** The host control tab: conclusions first, then the rules, scans and schedule the helper can change. */
 export function SecurityHost() {
@@ -64,11 +64,8 @@ export function nginxConclusion(host: HostStatus): Conclusion {
 function ConclusionCard({ label, about, conclusion }: { label: string; about: string; conclusion: Conclusion }) {
   return (
     <div className="conclusion">
-      <span className="meta">
-        <b>{label}</b>
-        {s.punct.colon}
-        {about}
-      </span>
+      <span className="conclusion-label">{label}</span>
+      <span className="meta">{about}</span>
       <b>
         <span className={`dot d-${conclusion.dot}`} aria-hidden="true" /> {conclusion.value}
       </b>
@@ -147,7 +144,7 @@ function HostView({ host }: { host: HostStatus }) {
         <p className="banner warn">
           {sec.readOnly}
           {s.punct.colon}
-          {host.reason || sec.unavailable}
+          {helperReason(host.reason) || sec.unavailable}
         </p>
       )}
       <div className="conclusions">
@@ -265,19 +262,24 @@ function HostTechnical({ host }: { host: HostStatus }) {
   );
 }
 
-/** One setting as a summary line; its form opens on "Adjust" and keeps the reason, preview, confirm flow. */
+/**
+ * One setting as a summary line. Its form opens on the row's button; a row the
+ * helper refuses says why instead, and a row without a form has no button.
+ */
 function SettingRow({
   title,
   summary,
   about,
+  blocked = "",
   button = sec.ui.host.adjust,
   children,
 }: {
   title: string;
   summary: string;
-  about: string;
+  about?: string;
+  blocked?: string;
   button?: string;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -285,27 +287,36 @@ function SettingRow({
       <div className="head">
         <span className="grow">
           <b>{title}</b> <span className="meta">{summary}</span>
-          <span className="meta block">{about}</span>
+          {about && <span className="meta block">{about}</span>}
+          {blocked && <span className="meta block warn-text">{blocked}</span>}
         </span>
-        <button type="button" className="btn small" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? sec.close : button}
-        </button>
+        {children && (
+          <button type="button" className="btn small" aria-expanded={open} disabled={Boolean(blocked) && !open} onClick={() => setOpen(!open)}>
+            {open ? sec.close : button}
+          </button>
+        )}
       </div>
-      {open && <div className="body">{children}</div>}
+      {open && children && <div className="body">{children}</div>}
     </li>
   );
 }
 
-function enabledNames(...lists: (readonly Profile[])[]): string {
-  const names = lists.flat().filter((p) => p.enabled).map((p) => p.name);
-  return names.length ? names.join(s.punct.list) : s.common.none;
-}
+const names = (list: readonly Profile[]) =>
+  list
+    .filter((p) => p.enabled)
+    .map((p) => p.name)
+    .join(s.punct.list) || s.common.none;
+const hasOptional = (list: readonly Profile[]) => list.some((p) => !p.required);
 
 function HostForms({ host }: { host: HostStatus }) {
   const [draft, setDraft] = useState(host);
   const changed = draft.effectiveDigest !== host.effectiveDigest;
   const t = sec.ui.host;
   const schedule = host.aide.schedule;
+  // Without the helper the banner above already says why; rows only stay closed.
+  const why = (action: HostAction) => (host.available ? blockedReason(host, action) : "");
+  const off = (action: HostAction) => Boolean(blockedReason(host, action));
+  const profileTypes = (["audit", "aide"] as const).filter((type) => hasOptional(host[type].profiles));
   return (
     <div className="stack">
       {changed && (
@@ -318,40 +329,49 @@ function HostForms({ host }: { host: HostStatus }) {
       )}
       <HostActions host={host}>
         {(begin, busy) => (
-          <div className="stack" key={draft.effectiveDigest}>
-            <fieldset className="security-fields" disabled={busy || changed}>
-              <ul className="setting-list">
-                <SettingRow title={t.rows.nginx} summary={t.rows.nginxSummary(host.nginx.limits.length, nginxConclusion(host).value)} about={t.rows.about.nginx}>
-                  <NginxForm host={draft} begin={begin} />
-                </SettingRow>
-                <SettingRow
-                  title={t.rows.profiles}
-                  summary={t.rows.profilesSummary(enabledNames(host.audit.profiles, host.aide.profiles))}
-                  about={t.rows.about.profiles}
-                >
-                  <div className="stack">
-                    <h4>{sec.auditProfiles}</h4>
-                    <ProfileForm host={draft} type="audit" begin={begin} />
-                    <h4>{sec.aideProfiles}</h4>
-                    <ProfileForm host={draft} type="aide" begin={begin} />
+          <fieldset className="security-fields" disabled={busy || changed} key={draft.effectiveDigest}>
+            <ul className="setting-list">
+              <SettingRow
+                title={t.rows.nginx}
+                summary={t.rows.nginxSummary(host.nginx.limits.length, nginxConclusion(host).value)}
+                blocked={why("nginx.configure")}
+              >
+                {!off("nginx.configure") && <NginxForm host={draft} begin={begin} />}
+              </SettingRow>
+              <SettingRow
+                title={t.rows.profiles}
+                summary={t.rows.profilesSummary(names(host.audit.profiles), names(host.aide.profiles))}
+                about={profileTypes.length ? t.rows.about.profiles : t.rows.about.profilesFixed}
+              >
+                {profileTypes.length > 0 && (
+                  <div className="profile-forms">
+                    {profileTypes.map((type) => (
+                      <ProfileForm key={type} host={draft} type={type} begin={begin} disabled={off(`${type}.profile`)} />
+                    ))}
                   </div>
-                </SettingRow>
-                <SettingRow
-                  title={sec.schedule}
-                  summary={schedule ? t.rows.scheduleSummary(`${String(schedule.hour).padStart(2, "0")}:${String(schedule.minute).padStart(2, "0")}`) : sec.unknown}
-                  about={t.rows.about.schedule}
-                >
-                  <ScheduleForm host={draft} begin={begin} />
-                </SettingRow>
-                <SettingRow title={sec.scan} summary={t.rows.scanSummary(showTime(host.aide.lastRunAt))} about={t.rows.about.scan} button={t.run}>
-                  <SimpleAction host={draft} action="aide.check" begin={begin} />
-                </SettingRow>
-                <SettingRow title={sec.baselineRequest} summary={t.rows.baselineSummary} about={t.rows.about.baseline} button={t.request}>
-                  <SimpleAction host={draft} action="baseline.request" help={sec.baselineHelp} begin={begin} />
-                </SettingRow>
-              </ul>
-            </fieldset>
-          </div>
+                )}
+              </SettingRow>
+              <SettingRow
+                title={sec.schedule}
+                summary={schedule ? t.rows.scheduleSummary(`${String(schedule.hour).padStart(2, "0")}:${String(schedule.minute).padStart(2, "0")}`) : sec.unknown}
+                blocked={why("aide.schedule")}
+              >
+                {!off("aide.schedule") && <ScheduleForm host={draft} begin={begin} />}
+              </SettingRow>
+              <SettingRow title={sec.scan} summary={t.rows.scanSummary(showTime(host.aide.lastRunAt))} blocked={why("aide.check")} button={t.run}>
+                {!off("aide.check") && <SimpleAction action="aide.check" begin={begin} />}
+              </SettingRow>
+              <SettingRow
+                title={sec.baselineRequest}
+                summary={t.rows.baselineSummary}
+                about={t.rows.about.baseline}
+                blocked={why("baseline.request")}
+                button={t.request}
+              >
+                {!off("baseline.request") && <SimpleAction action="baseline.request" begin={begin} />}
+              </SettingRow>
+            </ul>
+          </fieldset>
         )}
       </HostActions>
     </div>
@@ -361,42 +381,50 @@ function HostForms({ host }: { host: HostStatus }) {
 /** The number a number input holds, or "" while it is empty. */
 const numberInput = (e: { target: HTMLInputElement }): number | "" => (e.target.value === "" ? "" : e.target.valueAsNumber);
 
+/** The reason every host change carries, next to the button that previews it. */
+function Submit({ id, reason, onReason, label, ready }: { id: string; reason: string; onReason: (v: string) => void; label: string; ready: boolean }) {
+  return (
+    <div className="setting-submit">
+      <Reason id={id} value={reason} onChange={onReason} />
+      <button className="btn primary" disabled={!ready || !reason.trim()}>
+        {label}
+      </button>
+    </div>
+  );
+}
+
 export function ScheduleForm({ host, begin }: { host: HostStatus; begin: BeginHostAction }) {
   const [hour, setHour] = useState<number | "">(host.aide?.schedule?.hour ?? "");
   const [minute, setMinute] = useState<number | "">(host.aide?.schedule?.minute ?? "");
   const [reason, setReason] = useState("");
   return (
-    <div className="stack">
-      <p className="meta">{sec.scheduleHelp}</p>
-      <Capability host={host} action="aide.schedule">
-        {(disabled) => (
-          <form
-            className="stack"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (typeof hour === "number" && typeof minute === "number") begin("aide.schedule", { hour, minute }, reason);
-            }}
-          >
-            <div className="filters">
-              <Field label={sec.hour} htmlFor="schedule-hour">
-                <input id="schedule-hour" type="number" value={hour} disabled={disabled} onChange={(e) => setHour(numberInput(e))} />
-              </Field>
-              <Field label={sec.minute} htmlFor="schedule-minute">
-                <input id="schedule-minute" type="number" value={minute} disabled={disabled} onChange={(e) => setMinute(numberInput(e))} />
-              </Field>
-            </div>
-            <Reason id="schedule-reason" value={reason} onChange={setReason} />
-            <button className="btn" disabled={disabled || !Number.isFinite(hour) || !Number.isFinite(minute) || !reason.trim()}>
-              {sec.scheduleAction}
-            </button>
-          </form>
-        )}
-      </Capability>
-    </div>
+    <form
+      className="setting-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (typeof hour === "number" && typeof minute === "number") begin("aide.schedule", { hour, minute }, reason);
+      }}
+    >
+      <div className="setting-submit">
+        <Field label={sec.hour} htmlFor="schedule-hour">
+          <input id="schedule-hour" className="num-input" type="number" min={0} max={23} value={hour} onChange={(e) => setHour(numberInput(e))} />
+        </Field>
+        <Field label={sec.minute} htmlFor="schedule-minute">
+          <input id="schedule-minute" className="num-input" type="number" min={0} max={59} value={minute} onChange={(e) => setMinute(numberInput(e))} />
+        </Field>
+      </div>
+      <Submit
+        id="schedule-reason"
+        reason={reason}
+        onReason={setReason}
+        label={sec.scheduleAction}
+        ready={Number.isFinite(hour) && Number.isFinite(minute)}
+      />
+    </form>
   );
 }
 
-export function ProfileForm({ host, type, begin }: { host: HostStatus; type: "audit" | "aide"; begin: BeginHostAction }) {
+export function ProfileForm({ host, type, begin, disabled = false }: { host: HostStatus; type: "audit" | "aide"; begin: BeginHostAction; disabled?: boolean }) {
   const profiles = type === "audit" ? host.audit?.profiles : host.aide?.profiles;
   const action: HostAction = `${type}.profile`;
   const [drafts, setDrafts] = useState<Record<string, boolean>>({});
@@ -407,39 +435,31 @@ export function ProfileForm({ host, type, begin }: { host: HostStatus; type: "au
     if (profiles?.length) begin(action, { profiles: profiles.map((profile) => ({ name: profile.name, enabled: current(profile) })) }, reason);
   }
   return (
-    <Capability host={host} action={action}>
-      {(disabled) => (
-        <form className="stack" onSubmit={submit}>
-          <p className="meta">{sec.profileHelp}</p>
-          {profiles?.length ? (
-            profiles.map((profile) => (
-              <label className="check" key={profile.name}>
-                <input
-                  type="checkbox"
-                  checked={current(profile)}
-                  disabled={disabled || profile.required}
-                  onChange={(e) => setDrafts({ ...drafts, [profile.name]: e.target.checked })}
-                />
-                <code>{profile.name}</code>
-                {profile.required && <span className="meta">{sec.required}</span>}
-              </label>
-            ))
-          ) : (
-            <p className="meta">{sec.noProfiles}</p>
-          )}
-          <Reason id={`${type}-profile-reason`} value={reason} onChange={setReason} />
-          <button className="btn" disabled={disabled || !profiles?.some((profile) => !profile.required) || !reason.trim()}>
-            {sec.preview}
-          </button>
-        </form>
-      )}
-    </Capability>
+    <form className="setting-form" onSubmit={submit}>
+      <fieldset className="profile-choice" disabled={disabled}>
+        <legend>{type === "audit" ? sec.auditProfiles : sec.aideProfiles}</legend>
+        {profiles?.map((profile) => (
+          <label className="check" key={profile.name}>
+            <input
+              type="checkbox"
+              checked={current(profile)}
+              disabled={profile.required}
+              onChange={(e) => setDrafts({ ...drafts, [profile.name]: e.target.checked })}
+            />
+            <code>{profile.name}</code>
+            {profile.required && <span className="meta">{sec.required}</span>}
+          </label>
+        ))}
+      </fieldset>
+      <Submit id={`${type}-profile-reason`} reason={reason} onReason={setReason} label={sec.preview} ready={!disabled} />
+    </form>
   );
 }
 
 export function NginxForm({ host, begin }: { host: HostStatus; begin: BeginHostAction }) {
   const [limits, setLimits] = useState<NginxLimit[]>(() => host.nginx?.limits?.map((limit) => ({ ...limit })) ?? []);
   const [reason, setReason] = useState("");
+  const l = sec.ui.host.limit;
   // Ranges and the rate format are checked by the preview; here only complete input is required.
   const complete =
     limits.length > 0 &&
@@ -452,101 +472,64 @@ export function NginxForm({ host, begin }: { host: HostStatus; begin: BeginHostA
     if (complete) begin("nginx.configure", { limits }, reason);
   }
   return (
-    <div className="stack">
-      <p className="meta">{sec.nginxHelp}</p>
-      <Capability host={host} action="nginx.configure">
-        {(disabled) => (
-          <form className="stack" onSubmit={submit}>
-            <div className="table-wrap">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>{sec.category}</th>
-                    <th>{sec.rate}</th>
-                    <th>{sec.burst}</th>
-                    <th>{sec.connections}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {limits.map((limit, index) => (
-                    <tr key={limit.category}>
-                      <td>
-                        <code>{limit.category}</code>
-                      </td>
-                      <td>
-                        <input
-                          aria-label={`${limit.category} ${sec.rate}`}
-                          value={limit.rate}
-                          disabled={disabled}
-                          onChange={(e) => update(index, { rate: e.target.value })}
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="number"
-                          aria-label={`${limit.category} ${sec.burst}`}
-                          value={limit.burst}
-                          disabled={disabled}
-                          onChange={(e) => update(index, { burst: e.target.valueAsNumber })}
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="number"
-                          aria-label={`${limit.category} ${sec.connections}`}
-                          value={limit.connections}
-                          disabled={disabled}
-                          onChange={(e) => update(index, { connections: e.target.valueAsNumber })}
-                        />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {!limits.length && <p className="meta">{sec.unknown}</p>}
-            <Reason id="nginx-reason" value={reason} onChange={setReason} />
-            <button className="btn" disabled={disabled || !complete || !reason.trim()}>
-              {sec.preview}
-            </button>
-          </form>
-        )}
-      </Capability>
-    </div>
+    <form className="setting-form" onSubmit={submit}>
+      <div className="table-wrap">
+        <table className="table compact">
+          <thead>
+            <tr>
+              <th>{sec.category}</th>
+              <th>{l.rate}</th>
+              <th>{l.burst}</th>
+              <th>{l.connections}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {limits.map((limit, index) => (
+              <tr key={limit.category}>
+                <td>
+                  <code>{secLabels.category[limit.category as Category] ?? limit.category}</code>
+                </td>
+                <td>
+                  <input aria-label={`${limit.category} ${l.rate}`} value={limit.rate} placeholder="10r/s" onChange={(e) => update(index, { rate: e.target.value })} />
+                </td>
+                <td>
+                  <input
+                    type="number"
+                    aria-label={`${limit.category} ${l.burst}`}
+                    value={limit.burst}
+                    onChange={(e) => update(index, { burst: e.target.valueAsNumber })}
+                  />
+                </td>
+                <td>
+                  <input
+                    type="number"
+                    aria-label={`${limit.category} ${l.connections}`}
+                    value={limit.connections}
+                    onChange={(e) => update(index, { connections: e.target.valueAsNumber })}
+                  />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {!limits.length && <p className="meta">{sec.unknown}</p>}
+      <Submit id="nginx-reason" reason={reason} onReason={setReason} label={sec.preview} ready={complete} />
+    </form>
   );
 }
 
-function SimpleAction({
-  host,
-  action,
-  help,
-  begin,
-}: {
-  host: HostStatus;
-  action: "aide.check" | "baseline.request";
-  help?: string;
-  begin: BeginHostAction;
-}) {
+function SimpleAction({ action, begin }: { action: "aide.check" | "baseline.request"; begin: BeginHostAction }) {
   const [reason, setReason] = useState("");
   return (
-    <div className="stack">
-      {help && <p className="meta">{help}</p>}
-      <Capability host={host} action={action}>
-        {(disabled) => (
-          <form
-            className="stack"
-            onSubmit={(e) => {
-              e.preventDefault();
-              begin(action, {}, reason);
-            }}
-          >
-            <Reason id={`${action}-reason`} value={reason} onChange={setReason} />
-            <button className="btn" disabled={disabled || !reason.trim()}>
-              {sec.preview}
-            </button>
-          </form>
-        )}
-      </Capability>
-    </div>
+    <form
+      className="setting-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        begin(action, {}, reason);
+      }}
+    >
+      <Submit id={`${action}-reason`} reason={reason} onReason={setReason} label={sec.preview} ready />
+    </form>
   );
 }

@@ -47,7 +47,8 @@
 .collection-line > summary::after { content: "▸"; color: var(--muted-foreground); }
 .collection-line[open] > summary::after { content: "▾"; }
 .collection-line ul { flex-basis: 100%; margin: 6px 0 0; padding-left: 20px; }
-.collection-line .grow, .setting-row .grow { flex: 1 1 14em; min-width: 0; }
+.setting-row .grow { flex: 1 1 14em; min-width: 0; }
+.collection-line .grow { flex: 0 1 auto; min-width: 0; }
 .collection-line .dot { margin-top: 0; flex: none; }
 .setting-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
 .setting-row { border-bottom: 1px solid var(--border); padding: 9px 12px; }
@@ -61,3 +62,17 @@
 .preset-choice .check { align-items: flex-start; }
 .preset-settings { margin-left: 26px; }
 @media (max-width: 650px) { .conclusions { grid-template-columns: 1fr; } .record-incidents { padding-left: 12px; } }
+/* Host settings: a setting's controls, reason and preview button sit on as few lines as the width allows. */
+.setting-row .warn-text { color: var(--warning); }
+.setting-form { display: grid; gap: 10px; }
+.setting-submit { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; }
+.setting-submit > .field { flex: 1 1 16em; min-width: 0; margin: 0; }
+.setting-submit > .field:has(.num-input) { flex: 0 0 auto; }
+.setting-submit > .btn { flex: none; }
+.security-console .num-input { width: 6em; }
+.profile-forms { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 16px; }
+.profile-choice { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.profile-choice legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
+.table.compact { width: auto; }
+.table.compact td, .table.compact th { padding-top: 4px; padding-bottom: 4px; vertical-align: middle; }
+.conclusion-label { font-size: 13px; font-weight: 600; color: var(--muted-foreground); }
