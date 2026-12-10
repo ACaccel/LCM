@@ -12,7 +12,8 @@ import { clearAttempt, readAttempt, saveAttempt } from "./attempts";
 import type { Attempt } from "./attempts";
 import { MutationError, UnknownReport, showTime } from "./shared";
 
-export type BeginHostAction = (action: HostAction, settings: HostSettings, reason: string) => void;
+/** Starts a preview; resolves to the error that stopped it, or null once the preview dialog is open. */
+export type BeginHostAction = (action: HostAction, settings: HostSettings, reason: string) => Promise<unknown>;
 
 interface Prepared {
   preview: HostPreview;
@@ -48,9 +49,14 @@ export function HostActions({ host, children }: { host: HostStatus; children: (b
     },
   });
 
-  function begin(action: HostAction, settings: HostSettings, reason: string) {
-    if (reason.trim() === "" || attempt) return;
-    preview.mutate({ action, settings, reason: reason.trim(), expectedDigest: host.effectiveDigest });
+  async function begin(action: HostAction, settings: HostSettings, reason: string): Promise<unknown> {
+    if (reason.trim() === "" || attempt) return null;
+    try {
+      await preview.mutateAsync({ action, settings, reason: reason.trim(), expectedDigest: host.effectiveDigest });
+      return null;
+    } catch (error) {
+      return error;
+    }
   }
   function confirm() {
     if (!prepared || Date.parse(prepared.preview.expiresAt) <= Date.now() || prepared.digest !== host.effectiveDigest) return;
@@ -79,7 +85,6 @@ export function HostActions({ host, children }: { host: HostStatus; children: (b
   return (
     <div className="stack">
       {children(begin, Boolean(attempt) || preview.isPending || apply.isPending)}
-      <MutationError error={preview.error} />
       {storageError && (
         <p className="banner error" role="alert">
           {storageError}

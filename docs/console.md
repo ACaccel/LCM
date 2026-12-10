@@ -312,19 +312,17 @@ After *Save incident handling* succeeds, a confirmation below the button names w
 
 ### Traffic
 
-Pick a time range (last hour, 24 hours or 7 days) and filter by machine, category and service. The tab counts only the requests Nginx on the host passes to services. One line of counters shows requests, *Too many requests (429)*, *Server errors (5xx)*, *Over limit, let through* (requests above a rate limit that observe mode still serves), the average and longest response time (how long the service took to start answering) and the data received and sent, with times and sizes in units.
+Pick a time range (last hour, 24 hours or 7 days) and filter by machine, category and service. The tab counts only the requests Nginx on the host passes to services. One line of counters shows requests, *Too many requests (429)*, *Server errors (5xx)*, *Over-limit requests (not blocked)* (requests above a rate limit that observe mode still serves), the average and longest response time (how long the service took to start answering) and the data received and sent, with times and sizes in units.
 
 Three charts follow (requests by outcome, average and longest response time, and data received and sent), then a closed table with one row per period, newest first, ending with requests per second and *Coverage*, the share of the period that had data. Queries are described in [traffic observations](security.md#traffic-observations).
 
 ### Host protection
 
-The tab opens with three cards, each saying what it watches and how it stands: *Audit records (auditd)*, *File integrity (AIDE)* and *Website rate limits (Nginx)*. A line for collection health expands to the sources that have a problem and says what to do; a one-time gap leaves it once it has not recurred for 10 minutes.
+The tab shows one panel per component: *Audit records (auditd)*, *File integrity (AIDE)* and *Website rate limits (Nginx)*. Each says what the component watches and how it stands, then lists its settings one per line with the current value and a button: *Watched items* (*Change*, only when the host approved optional items), *Daily check* (*Change*), *Last check* (*Check now*), *Baseline* (*Request update*, which still needs a local sudo approval) and *Limits* (*Adjust*). A setting the host refuses says why in place of its button.
 
-Below, each setting is one row with its current value. *Nginx rate limits*, *What is watched (audit and AIDE)* and *Daily check time* open a short form with *Adjust*, *Run AIDE comparison manually* with *Run*, and *Request a baseline update* with *Request* (only a request; a local sudo approval is still needed). Each form ends with the reason and the preview button on one line. A row the host refuses says why instead of offering a button, for example when the host administrator has approved no switchable items.
+Below the panels, a line for collection health expands to the sources that have a problem and says what to do; a one-time gap leaves it once it has not recurred for 10 minutes. One line shows the latest host operation and expands to the history. *Technical details* groups the raw values under audit records, file integrity, rate limits, collector and identity.
 
-*Technical details* groups the raw values under audit records, file integrity, rate limits, collector and identity. The compared paths and the state of every collection source each stay closed behind one line.
-
-To change a setting, open its row, edit it and press *Preview changes*. Tick the confirmation checkbox and press *Apply the previewed change*. A host operation history lists earlier changes. When no helper is configured, the tab shows setup guidance instead; see [host changes](security.md#host-changes).
+A button opens the setting in a dialog with the reason field. *Preview changes* replaces it with the review dialog: tick the confirmation checkbox and press *Apply the previewed change*. A failed preview keeps the dialog and its input. When no helper is configured, the tab shows setup guidance instead; see [host changes](security.md#host-changes).
 
 ### Notifications
 

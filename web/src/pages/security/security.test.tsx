@@ -9,7 +9,7 @@ import type { HostStatus, Incident, IncidentGroup, SecuritySettings, SecuritySta
 import { HandlingForm, availableActions } from "./incident-details";
 import { SecurityIncidents, groupTag, matchesFilter } from "./incidents";
 import { SecurityStatusLine, summarizeStatus } from "./status";
-import { ProfileForm, SecurityHost } from "./controls";
+import { ProfileFields, SecurityHost } from "./controls";
 import { HostActions } from "./host-actions";
 import { NotificationTest, SettingsForm, SettingsHistory } from "./notifications";
 import { coverage, trafficTotals, TrafficDisplay } from "./traffic";
@@ -347,7 +347,7 @@ describe("host controls", () => {
     render(wrap(<SecurityHost />));
     expect(await screen.findByText(sec.hostNotConfigured)).toBeTruthy();
     expect(screen.getByRole("link", { name: sec.hostSetupLink }).getAttribute("href")).toContain("docs/host-components.md#security-component");
-    expect(screen.queryByRole("button", { name: sec.scheduleAction })).toBeNull();
+    expect(screen.queryByRole("button", { name: sec.ui.host.change })).toBeNull();
     const interval = hostStatusQuery().refetchInterval as (query: { state: { data?: HostStatus } }) => number | false;
     expect(interval({ state: { data: unconfigured } })).toBe(false);
     expect(interval({ state: { data: host } })).toBeGreaterThan(0);
@@ -378,24 +378,47 @@ describe("host controls", () => {
     expect(within(line).getByText(sec.ui.host.collectionHelp)).toBeTruthy();
     expect(screen.getByText(sec.ui.host.auditLostValue)).toBeTruthy();
   });
-  it("shows each setting as one summary row and opens its form on Adjust with the reason, preview flow intact", async () => {
+  it("shows each component with its settings on one line each and edits one in a dialog that ends in the preview", async () => {
     const all = ["aide.schedule", "audit.profile", "aide.check", "nginx.configure", "baseline.request"].map((action) => ({ action, enabled: true, reason: "" }));
-    vi.stubGlobal("fetch", async (request: Request) => (new URL(request.url).pathname.endsWith("/operations") ? json({ items: [], nextCursor: null }) : json({ ...host, capabilities: all })));
+    let previewed: unknown = null;
+    vi.stubGlobal("fetch", async (request: Request) => {
+      const path = new URL(request.url).pathname;
+      if (path.endsWith("/operations")) return json({ items: [], nextCursor: null });
+      if (path.endsWith("/preview")) { previewed = await request.json(); return json({ requestId: "r-1", action: "aide.schedule", previewHash: "h", expiresAt: new Date(Date.now() + 300000).toISOString(), changes: {}, requiresLocalApproval: false }); }
+      return json({ ...host, capabilities: all, nginx: { ...host.nginx, limits: [{ category: "public", rate: "10r/s", burst: 20, connections: 30 }] } });
+    });
     render(wrap(<SecurityHost />));
-    expect(await screen.findByText(sec.ui.host.rows.nginx)).toBeTruthy();
+    expect(await screen.findByText(sec.ui.host.scheduleValue("04:20"))).toBeTruthy();
     expect(screen.queryByLabelText(sec.reason)).toBeNull();
-    expect(screen.getByText(sec.ui.host.rows.scheduleSummary("04:20"))).toBeTruthy();
-    // Settings are adjusted; the scan is run and the baseline update requested.
-    const adjust = screen.getAllByRole("button", { name: sec.ui.host.adjust });
-    expect(adjust).toHaveLength(3);
-    expect(screen.getByRole("button", { name: sec.ui.host.run })).toBeTruthy();
-    expect(screen.getByRole("button", { name: sec.ui.host.request })).toBeTruthy();
-    expect(screen.getByText(sec.ui.host.rows.about.baseline)).toBeTruthy();
-    await userEvent.click(adjust[2]!);
-    expect(screen.getByRole("button", { name: sec.scheduleAction })).toBeTruthy();
-    expect(screen.getAllByLabelText(sec.reason)).toHaveLength(1);
-    await userEvent.click(screen.getByRole("button", { name: sec.close }));
-    expect(screen.queryByLabelText(sec.reason)).toBeNull();
+    expect(screen.getAllByRole("button", { name: sec.ui.host.change })).toHaveLength(2);
+    expect(screen.getByRole("button", { name: sec.ui.host.adjust })).toBeTruthy();
+    expect(screen.getByRole("button", { name: sec.ui.host.checkNow })).toBeTruthy();
+    expect(screen.getByRole("button", { name: sec.ui.host.requestUpdate })).toBeTruthy();
+    // The AIDE profile list has no optional item, so only the schedule and the audit profiles can change.
+    await userEvent.click(screen.getAllByRole("button", { name: sec.ui.host.change })[1]!);
+    const dialog = screen.getByRole("dialog", { name: sec.ui.host.titles["aide.schedule"] });
+    const hour = within(dialog).getByLabelText(sec.hour);
+    await userEvent.clear(hour); await userEvent.type(hour, "5");
+    await userEvent.type(within(dialog).getByLabelText(sec.reason), "Quieter hour");
+    await userEvent.click(within(dialog).getByRole("button", { name: sec.preview }));
+    expect(await screen.findByRole("dialog", { name: sec.previewTitle })).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: sec.ui.host.titles["aide.schedule"] })).toBeNull();
+    expect(previewed).toMatchObject({ action: "aide.schedule", settings: { hour: 5, minute: 20 }, reason: "Quieter hour", expectedDigest: "digest-1" });
+  });
+  it("keeps the editor and its input when the preview fails", async () => {
+    vi.stubGlobal("fetch", async (request: Request) => {
+      const path = new URL(request.url).pathname;
+      if (path.endsWith("/operations")) return json({ items: [], nextCursor: null });
+      if (path.endsWith("/preview")) return json({ error: { code: "invalid", message: "Preview refused" } }, 400);
+      return json(host);
+    });
+    render(wrap(<SecurityHost />));
+    await userEvent.click(await screen.findByRole("button", { name: sec.ui.host.checkNow }));
+    const dialog = screen.getByRole("dialog", { name: sec.ui.host.titles["aide.check"] });
+    await userEvent.type(within(dialog).getByLabelText(sec.reason), "Manual inspection");
+    await userEvent.click(within(dialog).getByRole("button", { name: sec.preview }));
+    expect(await within(dialog).findByText(/Preview refused/)).toBeTruthy();
+    expect((within(dialog).getByLabelText(sec.reason) as HTMLInputElement).value).toBe("Manual inspection");
   });
   it("folds the operation history into one latest line", async () => {
     const operation = { id: "op-1", seq: 1, action: "baseline.request", state: "succeeded", reason: "Rebuild", actor: "operator", createdAt: "2026-11-14T01:00:00Z", updatedAt: "2026-11-14T01:00:00Z", result: "", error: "", previewHash: "", effectiveDigest: "" };
@@ -409,26 +432,27 @@ describe("host controls", () => {
     render(wrap(<SecurityHost />));
     expect(await screen.findByText(/Helper not installed/)).toBeTruthy();
     expect(screen.getAllByText(/Helper not installed/)).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: sec.ui.host.run })).toBeNull();
+    expect(screen.queryByRole("button", { name: sec.ui.host.checkNow })).toBeNull();
     expect(screen.queryByLabelText(sec.reason)).toBeNull();
   });
-  it("explains a refused setting in words instead of opening an empty form", async () => {
+  it("explains a refused setting in words instead of offering a button", async () => {
     const refused = "No optional profiles have been approved by the local administrator.";
     const capabilities = [{ action: "nginx.configure", enabled: false, reason: "Nginx traffic observation is not installed on this host." }, { action: "audit.profile", enabled: false, reason: refused }, { action: "aide.schedule", enabled: true, reason: "" }];
     vi.stubGlobal("fetch", async (request: Request) => (new URL(request.url).pathname.endsWith("/operations") ? json({ items: [], nextCursor: null }) : json({ ...host, capabilities, audit: { ...host.audit, profiles: [{ name: "core", enabled: true, required: true }] } })));
     render(wrap(<SecurityHost />));
     expect(await screen.findByText(sec.ui.host.helperReasons["Nginx traffic observation is not installed on this host."]!)).toBeTruthy();
-    expect(screen.getByText(sec.ui.host.rows.about.profilesFixed)).toBeTruthy();
-    expect(screen.getByText(sec.ui.host.rows.profilesSummary("core", s.common.none))).toBeTruthy();
+    // Fixed profiles need no button and no explanation.
+    expect(screen.queryByText(sec.ui.host.helperReasons[refused]!)).toBeNull();
     expect(screen.queryByText(refused)).toBeNull();
-    // Only the schedule remains adjustable; scan and baseline are refused by the fixture's missing capabilities.
-    expect(screen.getAllByRole("button", { name: sec.ui.host.adjust })).toHaveLength(1);
+    // Only the schedule remains changeable; scan and baseline are refused by the fixture's missing capabilities.
+    expect(screen.getAllByRole("button", { name: sec.ui.host.change })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: sec.ui.host.adjust })).toBeNull();
   });
-  it("keeps required profiles enabled and includes only typed profile changes", async () => {
-    const begin = vi.fn(); render(wrap(<ProfileForm host={host} type="audit" begin={begin} />));
+  it("keeps required profiles enabled and reports the whole profile list", async () => {
+    const onChange = vi.fn(); render(<ProfileFields profiles={host.audit.profiles} onChange={onChange} />);
     expect((screen.getByRole("checkbox", { name: /core/ }) as HTMLInputElement).disabled).toBe(true);
-    await userEvent.click(screen.getByRole("checkbox", { name: /optional/ })); await userEvent.type(screen.getByLabelText(sec.reason), "Reduce optional coverage"); await userEvent.click(screen.getByRole("button", { name: sec.preview }));
-    expect(begin).toHaveBeenCalledWith("audit.profile", { profiles: [{ name: "core", enabled: true }, { name: "optional", enabled: false }] }, "Reduce optional coverage");
+    await userEvent.click(screen.getByRole("checkbox", { name: /optional/ }));
+    expect(onChange).toHaveBeenLastCalledWith({ profiles: [{ name: "core", enabled: true }, { name: "optional", enabled: false }] });
   });
   it("requires preview acknowledgement then persists and reuses the operation identity", async () => {
     const applied: unknown[] = []; let previewId = "";
@@ -439,7 +463,7 @@ describe("host controls", () => {
       if (path.endsWith("/operations")) return json({ items: [], nextCursor: null });
       return json({ id: previewId, action: "aide.check", state: "running", reason: "Manual inspection" });
     });
-    render(wrap(<HostActions host={host}>{(begin, busy) => <button disabled={busy} onClick={() => begin("aide.check", {}, "Manual inspection")}>Start preview</button>}</HostActions>));
+    render(wrap(<HostActions host={host}>{(begin, busy) => <button disabled={busy} onClick={() => void begin("aide.check", {}, "Manual inspection")}>Start preview</button>}</HostActions>));
     await userEvent.click(screen.getByRole("button", { name: "Start preview" }));
     const button = await screen.findByRole("button", { name: sec.applyHost }); expect((button as HTMLButtonElement).disabled).toBe(true);
     await userEvent.click(screen.getByRole("checkbox")); await userEvent.click(button);
