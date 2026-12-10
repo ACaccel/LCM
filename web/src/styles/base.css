@@ -963,3 +963,115 @@ dl.kv dd {
   display: flex;
   gap: 6px;
 }
+
+/*
+ * Layout blocks (components/layout-blocks.tsx): cards in an auto-fit grid,
+ * one setting per line with its button, and facts that flow into columns.
+ */
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--card-min, 280px)), 1fr));
+  gap: 10px;
+  align-items: start;
+}
+
+.card {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  min-width: 0;
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.card-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.card > .meta {
+  margin: 2px 0 0;
+}
+
+.state-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  margin: 10px 0 0;
+}
+
+.state-summary .dot {
+  margin-top: 0;
+  flex: none;
+}
+
+.lines {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) auto;
+  margin: 10px 0 0;
+  border-top: 1px solid var(--border);
+}
+
+.lines:first-child {
+  margin-top: 0;
+}
+
+.line {
+  display: contents;
+}
+
+.line > dt,
+.line > dd {
+  margin: 0;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  min-height: 34px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.line:last-child > dt,
+.line:last-child > dd {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.line > dt {
+  color: var(--muted-foreground);
+  padding-right: 12px;
+}
+
+.line > dd {
+  overflow-wrap: anywhere;
+}
+
+.line > dd:last-child {
+  padding-left: 12px;
+  align-items: flex-end;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr));
+  gap: 10px 16px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.facts dt {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+.facts dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}

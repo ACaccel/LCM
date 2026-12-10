@@ -5,6 +5,8 @@ import { hostStatusQuery } from "../../api/security";
 import type { Category, HostAction, HostSettings, HostStatus, NginxLimit, Profile } from "../../api/security";
 import { Dialog } from "../../components/dialog";
 import { Disclosure } from "../../components/disclosure";
+import { Card, CardGrid, Line, Lines, StateLine } from "../../components/layout-blocks";
+import type { LineControl } from "../../components/layout-blocks";
 import { Async, Field } from "../../components/ui";
 import { s, sec, secLabels } from "../../strings";
 import { HostActions, Reason } from "./host-actions";
@@ -244,46 +246,12 @@ function HostTechnical({ host }: { host: HostStatus }) {
   );
 }
 
-/** What a fact's button does: open its editor, or say why the helper refuses it. */
-interface Control {
-  label?: string;
-  refused?: string;
-  open?: () => void;
-}
-
-/** One fact of a component on one line, with the button that changes it. */
-function Line({ label, value, control, busy }: { label: string; value: string; control?: Control; busy: boolean }) {
-  return (
-    <div className="host-line">
-      <dt>{label}</dt>
-      <dd>
-        {value}
-        {control?.refused && <span className="meta block">{control.refused}</span>}
-      </dd>
-      <dd>
-        {control?.open && (
-          <button type="button" className="btn small" disabled={busy} onClick={control.open}>
-            {control.label}
-          </button>
-        )}
-      </dd>
-    </div>
-  );
-}
-
 /** A protection component: what it does, whether it works, and its settings. */
 function Panel({ label, about, conclusion, children }: { label: string; about: string; conclusion: Conclusion; children: ReactNode }) {
   return (
-    <section className="host-panel">
-      <h3>{label}</h3>
-      <p className="meta">{about}</p>
-      <p className="host-state">
-        <span className={`dot d-${conclusion.dot}`} aria-hidden="true" />
-        <b>{conclusion.value}</b>
-        {conclusion.help && <span className="meta">{conclusion.help}</span>}
-      </p>
-      <dl className="host-lines">{children}</dl>
-    </section>
+    <Card title={label} about={about} state={<StateLine tone={conclusion.dot} value={conclusion.value} help={conclusion.help} />}>
+      <Lines>{children}</Lines>
+    </Card>
   );
 }
 
@@ -304,41 +272,31 @@ function HostPanels({ host, begin, busy }: { host: HostStatus; begin: BeginHostA
   const [editing, setEditing] = useState<Editing | null>(null);
   const t = sec.ui.host;
   // Without the helper the banner above already says why, so lines carry no buttons.
-  const control = (action: HostAction, label: string): Control | undefined => {
+  const control = (action: HostAction, label: string): LineControl | undefined => {
     if (!host.available) return undefined;
     const refused = blockedReason(host, action);
-    return refused ? { refused } : { label, open: () => setEditing({ action, snapshot: host }) };
+    return refused ? { refused } : { label, disabled: busy, onClick: () => setEditing({ action, snapshot: host }) };
   };
   // Required profiles cannot change: a list without optional ones has nothing to offer or explain.
-  const profiles = (type: "audit" | "aide"): Control | undefined =>
+  const profiles = (type: "audit" | "aide"): LineControl | undefined =>
     hasOptional(host[type].profiles) ? control(`${type}.profile`, t.change) : undefined;
   const schedule = host.aide.schedule;
   return (
     <div className="stack">
-      <div className="host-panels">
+      <CardGrid>
         <Panel label={sec.audit} about={t.about.audit} conclusion={auditConclusion(host)}>
-          <Line label={t.lines.profiles} value={names(host.audit.profiles)} control={profiles("audit")} busy={busy} />
+          <Line label={t.lines.profiles} value={names(host.audit.profiles)} control={profiles("audit")} />
         </Panel>
         <Panel label={sec.aide} about={t.about.aide} conclusion={aideConclusion(host)}>
-          <Line
-            label={t.lines.schedule}
-            value={schedule ? t.scheduleValue(clock(schedule.hour, schedule.minute)) : sec.unknown}
-            control={control("aide.schedule", t.change)}
-            busy={busy}
-          />
-          <Line label={t.lines.lastCheck} value={showTime(host.aide.lastRunAt)} control={control("aide.check", t.checkNow)} busy={busy} />
-          <Line label={t.lines.profiles} value={names(host.aide.profiles)} control={profiles("aide")} busy={busy} />
-          <Line
-            label={t.lines.baseline}
-            value={showTime(host.aide.baselineCreatedAt)}
-            control={control("baseline.request", t.requestUpdate)}
-            busy={busy}
-          />
+          <Line label={t.lines.schedule} value={schedule ? t.scheduleValue(clock(schedule.hour, schedule.minute)) : sec.unknown} control={control("aide.schedule", t.change)} />
+          <Line label={t.lines.lastCheck} value={showTime(host.aide.lastRunAt)} control={control("aide.check", t.checkNow)} />
+          <Line label={t.lines.profiles} value={names(host.aide.profiles)} control={profiles("aide")} />
+          <Line label={t.lines.baseline} value={showTime(host.aide.baselineCreatedAt)} control={control("baseline.request", t.requestUpdate)} />
         </Panel>
         <Panel label={sec.nginx} about={t.about.nginx} conclusion={nginxConclusion(host)}>
-          <Line label={t.lines.limits} value={t.limitsValue(host.nginx.limits.length)} control={control("nginx.configure", t.adjust)} busy={busy} />
+          <Line label={t.lines.limits} value={t.limitsValue(host.nginx.limits.length)} control={control("nginx.configure", t.adjust)} />
         </Panel>
-      </div>
+      </CardGrid>
       <CollectionLine host={host} />
       {editing && <EditorDialog {...editing} host={host} begin={begin} onClose={() => setEditing(null)} />}
     </div>

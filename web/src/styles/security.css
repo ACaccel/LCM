@@ -58,19 +58,5 @@
 .profile-choice { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .table.compact { width: auto; }
 .table.compact td, .table.compact th { padding-top: 4px; padding-bottom: 4px; vertical-align: middle; }
-/* Host protection: one panel per component, its facts as label / value / button lines; editors open in dialogs. */
-.host-panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 10px; align-items: start; }
-.host-panel { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); min-width: 0; }
-.host-panel h3 { margin: 0; font-size: 15px; }
-.host-panel > .meta { margin: 2px 0 0; }
-.host-state { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin: 10px 0 0; }
-.host-state .dot { margin-top: 0; flex: none; }
-.host-lines { display: grid; grid-template-columns: max-content minmax(0, 1fr) auto; gap: 0; margin: 10px 0 0; border-top: 1px solid var(--border); }
-.host-line { display: contents; }
-.host-line > dt, .host-line > dd { margin: 0; padding: 6px 0; border-bottom: 1px solid var(--border); min-height: 34px; display: flex; flex-direction: column; justify-content: center; }
-.host-line:last-child > dt, .host-line:last-child > dd { border-bottom: 0; padding-bottom: 0; }
-.host-line > dt { color: var(--muted-foreground); padding-right: 12px; }
-.host-line > dd:last-child { padding-left: 12px; align-items: flex-end; }
-.host-line > dd { overflow-wrap: anywhere; }
 .inline-fields { display: flex; flex-wrap: wrap; gap: 8px 12px; }
 .inline-fields > .field { margin: 0; }
