@@ -278,6 +278,31 @@ input[type="checkbox"] {
   gap: 10px;
 }
 
+/*
+ * A column stretches its children, which turns a lone button or checkbox into
+ * a bar across the page. Controls keep their own width; only containers fill.
+ */
+.stack > .btn,
+.stack > .check,
+.stack > .row > .btn:only-child {
+  align-self: flex-start;
+}
+
+/*
+ * A single-line input wider than its likely content is hard to read and
+ * pushes its button away. Text fields stop at a readable width unless the
+ * field opts out (editors, search across a table).
+ */
+.field {
+  max-width: 36rem;
+}
+
+.field.wide,
+.field:has(textarea),
+.field:has(.cm-editor) {
+  max-width: none;
+}
+
 /* Badges: tone colour is always paired with an icon and text. */
 
 .pill {
