@@ -173,6 +173,23 @@ def sanitized_status(value: dict) -> dict:
     return result
 
 
+UPSTREAM_TIME = re.compile(r"\d+(?:\.\d+)?")
+
+
+def response_ms(row: dict) -> float:
+    """How long the service took to answer, in milliseconds.
+
+    Nginx's request_time of a WebSocket or an event stream is the lifetime of
+    the whole connection, so it says nothing about how fast the service
+    responded. The upstream header time (summed over retried upstreams and
+    internal redirects) measures exactly that; requests Nginx answered itself
+    have none and keep their request time.
+    """
+    tries = UPSTREAM_TIME.findall(str(row.get("upstream_header_time", "")))
+    seconds = sum(float(value) for value in tries) if tries else float(row.get("request_time", 0))
+    return seconds * 1000
+
+
 def is_low(row: dict) -> bool:
     """Whether a queued item comes from the Nginx log."""
     return row.get("kind") == "traffic" or row.get("event", {}).get("source") == "nginx"
@@ -469,7 +486,7 @@ class Collector:
                     else:
                         services.add(service)
                 code = int(row.get("status", 0))
-                duration = float(row.get("request_time", 0)) * 1000
+                duration = response_ms(row)
                 response_bytes = int(row.get("bytes_sent", 0))
                 request_bytes = int(row.get("request_length", 0))
                 if not math.isfinite(duration) or not 0 <= duration <= 86400000 or min(response_bytes, request_bytes) < 0 or max(response_bytes, request_bytes) > 2 ** 63 - 1 or not 100 <= code <= 599:

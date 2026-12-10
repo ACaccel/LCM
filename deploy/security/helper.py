@@ -310,7 +310,7 @@ def render_nginx_conf(limits):
     lines += ['log_format lcm_security escape=json',
               '    \'{"time":"$time_iso8601","source_ip":"$remote_addr",\'',
               '    \'"service":"$lcm_service","category":"$lcm_category","method":"$request_method",\'',
-              '    \'"status":$status,"request_time":$request_time,\'',
+              '    \'"status":$status,"request_time":$request_time,"upstream_header_time":"$upstream_header_time",\'',
               '    \'"request_limit":"$limit_req_status","connection_limit":"$limit_conn_status",\'',
               '    \'"request_length":$request_length,"bytes_sent":$bytes_sent}\';',
               'access_log {} lcm_security if=$lcm_security_loggable;'.format(NGINX_LOG)]

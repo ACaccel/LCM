@@ -200,6 +200,7 @@ Delivery is a durable outbox in SQLite.
 - Queue overflow and expiry are counted and recorded on incidents. They are never treated as successful notifications.
 - Collectors need their own bounded retry queue for LCM outages and should expose rejected intake.
 
+- `requestTimeSumMs` and `requestTimeMaxMs` measure how long the service took to answer: Nginx `$upstream_header_time`, summed over retried upstreams, or `$request_time` for requests Nginx answered itself. A WebSocket or event stream counts its handshake, not the lifetime of the connection.
 ### Storage bounds
 
 - The event store keeps at most 10,000 envelopes and thirty days of history. Incidents and condition keys are capped at 2,000.

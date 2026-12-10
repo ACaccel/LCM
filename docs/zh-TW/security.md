@@ -200,6 +200,7 @@ LCM 自己的變更使用 fingerprint `change:<category>:lcm`；其他變更維�
 - 佇列溢位與過期會被計數並記錄在 incident 上。它們絕不會被當作成功的通知。
 - collector 需要自己有上限的重試佇列，以應付 LCM 停擺，並且應該顯示被拒絕的接收。
 
+- `requestTimeSumMs` 與 `requestTimeMaxMs` 量的是服務回應所花的時間：Nginx 的 `$upstream_header_time`（重試多個 upstream 時加總），Nginx 自己回應的請求則用 `$request_time`。WebSocket 或事件串流只計算建立連線的握手，不計算連線持續的時間。
 ### 儲存上限
 
 - 事件儲存最多保留 10,000 個 envelope 與三十天的歷史。incident 與條件 key 上限為 2,000。

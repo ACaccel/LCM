@@ -140,6 +140,20 @@ class CollectorTests(unittest.TestCase):
         self.assertTrue(all(row['requests'] == 1 and row['requestTimeSumMs'] == 125 for row in traffic))
         self.assertNotIn('SECRET', json.dumps(traffic))
 
+    def test_response_time_is_the_service_answer_not_the_connection_lifetime(self):
+        self.collector.state['health']['input:nginx'] = {'problem': False}
+        when = time.time() - 300
+        self.collector.nginx([
+            # A WebSocket open for 50 minutes whose service answered in 4 ms.
+            self.nginx_row(when, service='web', category='socket', status=101, request_time=3000.5, upstream_header_time='0.004'),
+            # Two upstreams tried, then an internal redirect.
+            self.nginx_row(when, service='web', category='api', request_time=9.0, upstream_header_time='0.010, 0.020 : 0.005'),
+            # Answered by Nginx itself: no upstream, request time stays.
+            self.nginx_row(when, service='site', category='static', request_time=0.002, upstream_header_time='-'),
+        ])
+        timing = {(row['service'], row['category']): round(row['requestTimeMaxMs'], 3) for row in self.traffic()}
+        self.assertEqual(timing, {('web', 'socket'): 4, ('web', 'api'): 35, ('site', 'static'): 2})
+
     def test_health_and_unlabelled_requests_are_not_counted(self):
         self.collector.state['health']['input:nginx'] = {'problem': False}
         when = time.time() - 300
