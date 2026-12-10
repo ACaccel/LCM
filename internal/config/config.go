@@ -131,6 +131,11 @@ type Config struct {
 	SecurityMachineID   string
 	SecurityKonataURL   string
 	SecurityTokenSecret string
+	// SecurityWebhookURLSecret names the secret holding the webhook channel's
+	// destination URL (such URLs usually embed a token);
+	// SecurityWebhookTokenSecret optionally names a bearer token secret.
+	SecurityWebhookURLSecret   string
+	SecurityWebhookTokenSecret string
 
 	Journalctl   string
 	MachinePower bool
@@ -345,6 +350,8 @@ func (c *Config) componentsFromEnv(getenv func(string) string) error {
 	str(&c.SecurityMachineID, "LCM_SECURITY_MACHINE_ID")
 	str(&c.SecurityKonataURL, "LCM_SECURITY_KONATA_URL")
 	str(&c.SecurityTokenSecret, "LCM_SECURITY_TOKEN_SECRET")
+	str(&c.SecurityWebhookURLSecret, "LCM_SECURITY_WEBHOOK_URL_SECRET")
+	str(&c.SecurityWebhookTokenSecret, "LCM_SECURITY_WEBHOOK_TOKEN_SECRET")
 	if v := getenv("LCM_SECURITY_ENABLED"); v != "" {
 		b, err := strconv.ParseBool(v)
 		if err != nil {
@@ -595,6 +602,15 @@ func (c Config) validateComponents() []error {
 		if err != nil || u.Scheme != "http" || (u.Hostname() != "127.0.0.1" && u.Hostname() != "::1") || u.User != nil || u.RawQuery != "" || u.Fragment != "" || !strings.HasPrefix(u.Path, "/notifications/") || strings.TrimPrefix(u.Path, "/notifications/") == "" || strings.Contains(strings.TrimPrefix(u.Path, "/notifications/"), "/") {
 			errs = append(errs, errors.New("security: Konata URL must be a loopback HTTP notification route without credentials or query"))
 		}
+	}
+	if c.SecurityWebhookURLSecret != "" && !secret.ValidName(c.SecurityWebhookURLSecret) {
+		errs = append(errs, errors.New("security: invalid webhook URL secret name"))
+	}
+	if c.SecurityWebhookTokenSecret != "" && !secret.ValidName(c.SecurityWebhookTokenSecret) {
+		errs = append(errs, errors.New("security: invalid webhook token secret name"))
+	}
+	if c.SecurityWebhookTokenSecret != "" && c.SecurityWebhookURLSecret == "" {
+		errs = append(errs, errors.New("security: a webhook token secret needs a webhook URL secret"))
 	}
 	return errs
 }

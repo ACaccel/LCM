@@ -10,7 +10,7 @@ Security integration is disabled by default. When enabled, the observation pipel
 
 - It reconciles the persisted observations of the local machine and the existing health checks of services.
 - It accepts sanitized collector input.
-- It persists incidents, with optional bounded delivery to a Konata notification relay.
+- It persists incidents, with optional bounded delivery to [notification channels](#notification-channels).
 
 Observation and delivery make no lifecycle or host changes. Host changes exist only as explicitly confirmed operator controls, which use a separate restricted helper ([Operator controls](#operator-controls)).
 
@@ -25,50 +25,122 @@ LCM_SECURITY_ENABLED=true
 LCM_SECURITY_MACHINE_ID=<immutable id of the registered machine>
 LCM_SECURITY_KONATA_URL=http://127.0.0.1:4100/notifications/security-alerts
 LCM_SECURITY_TOKEN_SECRET=konata-key
+# Optional second channel: names of LCM secrets
+LCM_SECURITY_WEBHOOK_URL_SECRET=security-webhook-url
+LCM_SECURITY_WEBHOOK_TOKEN_SECRET=security-webhook-token
 ```
 
 | Variable | Meaning |
 |---|---|
 | `LCM_SECURITY_ENABLED` | `true` turns on incident intake. Requires `LCM_SECURITY_MACHINE_ID`. |
 | `LCM_SECURITY_MACHINE_ID` | The `id` (not the mutable display name) of the registered local machine. |
-| `LCM_SECURITY_KONATA_URL` | Optional. The notification relay's route ([Notification relay](#notification-relay)). |
+| `LCM_SECURITY_KONATA_URL` | Optional. The Konata relay's route ([Konata](#konata)). |
 | `LCM_SECURITY_TOKEN_SECRET` | Optional. The name of the LCM secret that holds the relay's bearer value. The value stays in the existing secrets directory. |
+| `LCM_SECURITY_WEBHOOK_URL_SECRET` | Optional. The name of the LCM secret that holds the webhook URL ([Webhook](#webhook)). |
+| `LCM_SECURITY_WEBHOOK_TOKEN_SECRET` | Optional. The name of the LCM secret that holds the webhook's bearer value. Needs the URL secret. |
 
 1. Register the local machine first ([Machines](machines.md#registration-and-configuration)) and note its `id`.
-2. Optionally set up the [notification relay](#notification-relay).
+2. Optionally set up a [notification channel](#notification-channels).
 3. Restart LCM. Startup fails when the settings are inconsistent.
 
 - `LCM_SECURITY_ENABLED=false` stops intake, polling and delivery, cancels pending deliveries and keeps existing incident history.
 
-### Notification relay
+### Notification channels
 
-Sending security notifications is optional. Without a relay, LCM still records every incident and shows it in the console; incidents then show delivery `disabled`. LCM does not depend on any particular relay.
+Sending security notifications is optional. Without a channel, LCM still records every incident and shows it in the console; incidents then show delivery `disabled`. LCM does not depend on any particular destination.
 
-The relay LCM was built with is Konata, a separately deployed Discord bot whose notification relay plugin posts each message to a configured Discord channel. Any local service that implements the contract below can take its place.
+A channel is one kind of destination. Two kinds exist: [Konata](#konata) and [Webhook](#webhook). Configure either or both. Destinations and credentials live in the host's environment file and secrets, never in the console or in documents, so nobody who can sign in to the console can redirect notifications ([Architecture](architecture.md#key-decisions)).
+
+**Delivery.**
+
+- A due notification goes to every configured channel at once. It counts as delivered only when every channel accepted it.
+- When any channel fails, the notification stays queued and the next attempt sends to all channels again, following the schedule in [Delivery and limits](#delivery-and-limits). Delivery is therefore at least once per channel: a channel that already accepted a revision may receive it again.
+- Receivers deduplicate on the incident id and revision: the webhook's `Idempotency-Key` header and `eventId`, or the Konata message key.
+- The queue status names the failing kinds (`Delivery failed on webhook; retry scheduled`). URLs, keys and remote responses are never recorded.
+- A [notification test](#notification-test) goes through the same channels.
+
+#### Konata
+
+Konata is a Discord bot in the public repository <https://github.com/ACaccel/pleiades-fleet>. Its `src/plugins/notification-relay` plugin receives the request below and posts each message to a configured Discord channel; routes are the `notificationRoutes` entries in that bot's `config.json`. LCM does not need Konata, and any local service that implements the contract can take its place.
 
 **Request contract.** For each incident, LCM sends:
 
 - `PUT <LCM_SECURITY_KONATA_URL>/<incident id>` with `Authorization: Bearer <secret value>` and a JSON body: `title`, `summary`, `status` (`failed` while the incident is open, `succeeded` once it is resolved or ended), `stages` (an empty list) and `occurredAt` (RFC 3339).
 - The incident id is the message key. A later PUT with the same key must update the same message rather than post a new one, which makes retries and state changes safe.
-- Any 2xx response counts as delivered. Redirects are refused, and an attempt times out after ten seconds ([Delivery and limits](#delivery-and-limits)).
+- Any 2xx response counts as delivered. Redirects are refused, and an attempt times out after ten seconds.
 
 **Requirements.**
 
 - The URL must be a literal loopback address (`127.0.0.1` or `::1`) over HTTP, with one `/notifications/<route>` path and no credentials, query or fragment. The relay therefore runs on the same host as LCM.
-- Set both delivery variables or neither. LCM refuses to start with only one of them.
+- Set both variables or neither. LCM refuses to start with only one of them.
 
 **Set up.**
 
-1. In the relay, define a route for the private channel the messages should reach (in Konata, an entry of `notificationRoutes` in the bot's configuration) and note its API key.
+1. In the relay, define a route for the private channel the messages should reach (in Konata, an entry of `notificationRoutes`) and note its API key.
 2. Save the key as an LCM secret ([Files, secrets and programs](operations.md#files-secrets-and-programs)).
 3. Set `LCM_SECURITY_KONATA_URL` to the route URL and `LCM_SECURITY_TOKEN_SECRET` to the secret's name, then restart LCM.
 4. Send a [notification test](#notification-test) from the console.
 
-**Remove.** Delete both variables and restart LCM, then delete the secret. Entering the no-delivery mode atomically cancels the pending queue and marks those deliveries disabled; incident history stays. Enabling delivery again later does not replay that backlog.
+**Remove.** Delete both variables and restart LCM, then delete the secret. The other channel, if any, keeps working. Removing the last channel enters the no-delivery mode: it atomically cancels the pending queue and marks those deliveries disabled, and incident history stays. Enabling a channel again later does not replay that backlog.
+
+#### Webhook
+
+The webhook channel posts one JSON event per incident revision to a URL of your choice: a chat bridge, an automation tool or your own service.
+
+**Request contract.** For each incident revision, LCM sends:
+
+- `POST <URL>` with `Content-Type: application/json`, `Idempotency-Key: <incident id>:<revision>` and, when a token secret is set, `Authorization: Bearer <secret value>`.
+- A JSON body, stable across versions (new fields are only ever added):
+
+```json
+{
+  "source": "lcm",
+  "type": "security.incident",
+  "eventId": "<incident id>:<revision>",
+  "incident": {
+    "id": "<incident id>",
+    "revision": 2,
+    "machineId": "<machine id>",
+    "service": "",
+    "source": "auditd",
+    "fingerprint": "change:accounts",
+    "state": "firing",
+    "severity": "warning",
+    "tier": "immediate",
+    "title": "Sensitive files changed: accounts",
+    "summary": "<sanitized collector summary>",
+    "openedAt": "2026-11-01T01:00:00Z",
+    "observedAt": "2026-11-01T01:05:00Z",
+    "endedAt": null,
+    "occurrences": 3
+  }
+}
+```
+
+- `state` is `firing`, `resolved` or `ended`; `endedAt` is a time only for `ended`. Times are RFC 3339 in UTC, and `service` is empty for machine-level incidents.
+- A [notification test](#notification-test) adds `"test": true` at the top level, and its summary starts with `[TEST]`. The field is absent otherwise.
+- Any 2xx response counts as delivered. Redirects are refused, so the token never travels to another address, and an attempt times out after ten seconds.
+- A retry repeats the same revision with the same `Idempotency-Key` and `eventId`. A receiver that must act once per revision drops repeats; a newer revision of the same incident has the same `incident.id` and a higher `revision`.
+
+**Requirements.**
+
+- `LCM_SECURITY_WEBHOOK_URL_SECRET` names an LCM secret whose value is the URL, because such URLs usually embed a token. The value must be an absolute `https` URL; plain `http` is accepted only for a loopback address (`127.0.0.1`, `::1` or `localhost`).
+- `LCM_SECURITY_WEBHOOK_TOKEN_SECRET` is optional and names the secret whose value is sent as the bearer token. It needs the URL secret.
+- LCM reads and validates the secrets at startup and refuses to start when one is missing or the URL is not acceptable. It reads the URL again before every send, so replacing the secret's value rotates the destination without a restart.
+- Incident summaries leave the host over this channel. They are sanitized collector text, not raw logs.
+
+**Set up.**
+
+1. Create the receiving endpoint and note its URL and, if it checks one, its bearer token.
+2. Save the URL, and the token if any, as LCM secrets ([Files, secrets and programs](operations.md#files-secrets-and-programs)).
+3. Set `LCM_SECURITY_WEBHOOK_URL_SECRET` (and `LCM_SECURITY_WEBHOOK_TOKEN_SECRET`) to the secrets' names, then restart LCM.
+4. Send a [notification test](#notification-test) from the console.
+
+**Remove.** Delete the variables and restart LCM, then delete the secrets. The rest follows [Konata](#konata): the other channel keeps working, and removing the last one cancels the queue without replay.
 
 ## Incidents
 
-A one-minute reconciler reads the current persisted machine snapshots and service check results. Notification delivery runs in a separate worker, so relay timeouts cannot delay observation.
+A one-minute reconciler reads the current persisted machine snapshots and service check results. Notification delivery runs in a separate worker, so channel timeouts cannot delay observation.
 
 - Machine resource alerts reuse the machine document's consecutive samples and recovery hysteresis. A service's configured check failure thresholds stay authoritative.
 - CPU or memory pressure never causes automatic blocking.
@@ -219,7 +291,8 @@ Delivery is a durable outbox in SQLite.
 
 - At most 1,000 incidents are pending. A due batch sends at most 20 messages per minute.
 - A failed attempt retries after 1, 2, 4, 8, 16, 32 and then 64 minutes. Pending delivery expires after seven days.
-- Each PUT uses the persisted incident id as its key across retries and restarts. A successful PUT followed by a crash updates the same Konata message on retry.
+- Every send uses the persisted incident id (and the revision) as its key across retries and restarts. A send that succeeded before a crash is repeated on retry, and the key lets the receiver drop or merge it ([Notification channels](#notification-channels)).
+- A notification is sent to all channels again when any one failed; the retry schedule is the same for every channel.
 - Queue overflow and expiry are counted and recorded on incidents. They are never treated as successful notifications.
 - Collectors need their own bounded retry queue for LCM outages and should expose rejected intake.
 
@@ -268,7 +341,7 @@ Handling is stored apart from detection: acknowledgement, notes and silence keep
 | Minimum severity | `info`, `warning` or `critical`. Applies to `all`. |
 
 - An update that omits the preset or grace period keeps the stored values.
-- Immutable root enablement and relay configuration take precedence over persisted preferences.
+- Immutable root enablement and channel configuration take precedence over persisted preferences.
 - Disabling delivery cancels the queue; enabling it does not replay the cancelled history.
 - Recovery updates stay eligible for incidents that were already delivered, even below the minimum firing severity.
 - Collector-supplied fingerprints cannot bypass severity filtering.
@@ -276,7 +349,7 @@ Handling is stored apart from detection: acknowledgement, notes and silence keep
 
 ### Notification test
 
-`POST /api/v1/security/test-notification` creates one labelled, server-trusted test episode per stable request id. It queues the recovery only after the firing delivery succeeds, so accept a test only once both revisions appear on the same message. `GET /api/v1/security/tests/{id}` queries an earlier request.
+`POST /api/v1/security/test-notification` creates one labelled, server-trusted test episode per stable request id. It queues the recovery only after the firing delivery succeeds, so accept a test only once both revisions have reached every configured channel (on Konata, on the same message). `GET /api/v1/security/tests/{id}` queries an earlier request.
 
 - Tests are limited to one per five minutes and cannot crowd a full queue.
 - Terminal failures release the active capacity.
@@ -308,6 +381,6 @@ Host changes go through `internal/securityhost` to a fixed, no-argument, root-ow
 
 ## Limitations
 
-- A Konata relay and its database on the same workstation share LCM's failure domain. Nothing can be sent while the host or network is down.
+- A channel destination on the same workstation, such as a Konata relay and its database, shares LCM's failure domain. Nothing can be sent while the host or network is down.
 - Discord summaries are not complete off-host forensic logs, and editing a message does not guarantee a new phone push.
 - Live readiness needs a successful poll timestamp, not only a healthy machine API response.

@@ -72,7 +72,7 @@ The retention jobs run every `LCM_PRUNE_INTERVAL` (see [Resource use](#resource-
 | Variable / flag | Default | Meaning |
 |---|---|---|
 | `LCM_MACHINE_POWER` / `--machine-power` | `false` | Permits new Machine power submissions only after the separately installed helper and recovery prerequisites pass. Receipt queries remain available when disabled ([host-components.md](host-components.md#machine-power-helper)) |
-| `LCM_SECURITY_ENABLED`, `LCM_SECURITY_MACHINE_ID`, `LCM_SECURITY_KONATA_URL`, `LCM_SECURITY_TOKEN_SECRET` | `false`, empty, empty, empty | Optional security module. Environment only (no flags); described in [security.md](security.md#configuration) |
+| `LCM_SECURITY_ENABLED`, `LCM_SECURITY_MACHINE_ID`, `LCM_SECURITY_KONATA_URL`, `LCM_SECURITY_TOKEN_SECRET`, `LCM_SECURITY_WEBHOOK_URL_SECRET`, `LCM_SECURITY_WEBHOOK_TOKEN_SECRET` | `false`, empty, empty, empty, empty, empty | Optional security module. Environment only (no flags); described in [security.md](security.md#configuration) |
 
 ## Component status
 

@@ -326,7 +326,7 @@ A button opens the setting in a dialog with the reason field. *Preview changes* 
 
 ### Notifications
 
-The tab first says whether the optional notification channel is configured. Notifications go through a separately deployed relay such as Konata, which forwards them to a private Discord channel; without one, incidents are still recorded and shown. The relay's address and key are set in LCM's environment file on the host, and the console cannot change them ([notification relay](security.md#notification-relay)).
+The tab first lists the configured notification channels by name; without one, incidents are still recorded and shown. Destinations and keys are set in LCM's environment file and secrets on the host, and the console cannot change them ([notification channels](security.md#notification-channels)).
 
 The settings are *Enable security notifications* and *What to notify*. *Important only (recommended)* shows *How long before notifying (seconds)* (60 to 86400, default 900); *Everything* shows the cooldown and the minimum level instead. A *Test notification* disclosure sends a test, and the history of settings changes shows the latest 100.
 

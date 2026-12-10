@@ -34,7 +34,10 @@ type Settings struct {
 	GraceSeconds           int  `json:"graceSeconds"`
 	RootEnabled            bool `json:"rootEnabled"`
 	NotificationConfigured bool `json:"notificationConfigured"`
-	MaxSilenceSeconds      int  `json:"maxSilenceSeconds"`
+	// NotificationChannels lists the configured channel kinds, empty when
+	// none; destinations and credentials stay in host configuration.
+	NotificationChannels []string `json:"notificationChannels"`
+	MaxSilenceSeconds    int      `json:"maxSilenceSeconds"`
 }
 
 type rowQuerier interface {
@@ -42,7 +45,7 @@ type rowQuerier interface {
 }
 
 func (m *Manager) settings(ctx context.Context, db rowQuerier) (Settings, error) {
-	s := Settings{NotificationsEnabled: true, CooldownSeconds: int(m.cfg.Cooldown / time.Second), MinimumSeverity: "info", Preset: PresetImportant, GraceSeconds: DefaultGrace, RootEnabled: m.cfg.Enabled, NotificationConfigured: m.cfg.Send != nil, MaxSilenceSeconds: int(MaxSilence / time.Second)}
+	s := Settings{NotificationsEnabled: true, CooldownSeconds: int(m.cfg.Cooldown / time.Second), MinimumSeverity: "info", Preset: PresetImportant, GraceSeconds: DefaultGrace, RootEnabled: m.cfg.Enabled, NotificationConfigured: len(m.cfg.Channels) > 0, NotificationChannels: m.ChannelKinds(), MaxSilenceSeconds: int(MaxSilence / time.Second)}
 	err := db.QueryRowContext(ctx, `SELECT version,notifications_enabled,cooldown_seconds,minimum_severity,preset,grace_seconds FROM security_settings WHERE singleton=1`).Scan(&s.Version, &s.NotificationsEnabled, &s.CooldownSeconds, &s.MinimumSeverity, &s.Preset, &s.GraceSeconds)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
@@ -53,7 +56,7 @@ func (m *Manager) Settings(ctx context.Context) (Settings, error) {
 	return m.settings(ctx, m.cfg.DB.Reader())
 }
 
-// SettingsUpdate contains no relay destination or credential fields.
+// SettingsUpdate contains no channel destination or credential fields.
 type SettingsUpdate struct {
 	NotificationsEnabled bool   `json:"notificationsEnabled"`
 	CooldownSeconds      int    `json:"cooldownSeconds"`
@@ -299,7 +302,7 @@ func (m *Manager) queuePolicy(ctx context.Context, db rowQuerier, id string) (st
 	if err != nil {
 		return "", 0, err
 	}
-	if !m.cfg.Enabled || m.cfg.Send == nil || !settings.NotificationsEnabled {
+	if !m.cfg.Enabled || len(m.cfg.Channels) == 0 || !settings.NotificationsEnabled {
 		return "disabled", 0, nil
 	}
 	var severity, status, source, fingerprint, tier string

@@ -71,6 +71,27 @@ func TestSecurityConsoleFiltersHandlingAndVersion(t *testing.T) {
 	}
 	x.call("GET", v1+"/security/incident-groups?state=firing", nil).wantError(400, "bad_request")
 }
+func TestSecuritySettingsListChannelKindsOnly(t *testing.T) {
+	x := securitySite(t)
+	got := x.call("GET", v1+"/security/settings", nil).want(200).obj()
+	if channels, ok := got["notificationChannels"].([]any); !ok || len(channels) != 0 || got["notificationConfigured"] != false {
+		t.Fatalf("no channels configured: %v", got)
+	}
+	t.Setenv("LCM_SECRET_HOOK_URL", "https://hooks.example/synthetic-path-token")
+	x = newSite(t, func(c *config.Config) {
+		c.SecurityEnabled = true
+		c.SecurityMachineID = "machine-a"
+		c.SecurityWebhookURLSecret = "hook-url"
+	})
+	raw := x.call("GET", v1+"/security/settings", nil).want(200)
+	got = raw.obj()
+	if channels, ok := got["notificationChannels"].([]any); !ok || len(channels) != 1 || channels[0] != "webhook" || got["notificationConfigured"] != true {
+		t.Fatalf("webhook configured: %v", got)
+	}
+	if strings.Contains(raw.String(), "hooks.example") || strings.Contains(raw.String(), "synthetic-path-token") {
+		t.Fatal("settings expose the webhook destination")
+	}
+}
 func TestSecuritySettingsPersistenceOriginAndSecretExclusion(t *testing.T) {
 	x := securitySite(t)
 	u := security.SettingsUpdate{NotificationsEnabled: false, CooldownSeconds: 120, MinimumSeverity: "critical", Reason: "Quiet maintenance"}

@@ -19,7 +19,9 @@ import (
 
 func TestShorteningSilenceUsesNewExpiry(t *testing.T) {
 	sends := 0
-	f := setup(t, func(c *Config) { c.Send = func(context.Context, Incident) error { sends++; return nil } })
+	f := setup(t, func(c *Config) {
+		c.Channels = []Channel{testChannel(func(context.Context, Incident) error { sends++; return nil })}
+	})
 	id := f.ingest(t, f.event("shorter-silence")).IncidentID
 	long := f.clk.Now().Add(time.Hour)
 	if _, err := f.m.UpdateHandling(f.ctx, id, 0, HandlingUpdate{Action: "silence", Reason: "Maintenance", SilenceUntil: &long}); err != nil {
@@ -41,7 +43,7 @@ func TestShorteningSilenceUsesNewExpiry(t *testing.T) {
 func TestNotificationTestQueueCapacityRollsBackCreation(t *testing.T) {
 	f := setup(t, func(c *Config) {
 		c.MaxPending = 1
-		c.Send = func(context.Context, Incident) error { return nil }
+		c.Channels = []Channel{testChannel(func(context.Context, Incident) error { return nil })}
 	})
 	f.ingest(t, f.event("fill-queue"))
 	_, err := f.m.StartNotificationTest(f.ctx, TestRequest{RequestID: "overflow-test", Reason: "Acceptance"})
@@ -61,7 +63,7 @@ func TestNotificationTestExpiryReleasesActiveCapacity(t *testing.T) {
 	f := setup(t, func(c *Config) {
 		c.MaxIncidents = 1
 		c.DeliveryTTL = time.Minute
-		c.Send = func(context.Context, Incident) error { return errors.New("unavailable") }
+		c.Channels = []Channel{testChannel(func(context.Context, Incident) error { return errors.New("unavailable") })}
 	})
 	if _, err := f.m.StartNotificationTest(f.ctx, TestRequest{RequestID: "expires", Reason: "Acceptance"}); err != nil {
 		t.Fatal(err)
@@ -152,7 +154,7 @@ func TestLegacySentEpisodeRecoverySurvivesConsoleMigration(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	var sent []Incident
-	m, err := New(Config{DB: db, Clock: clk, Audit: audit.New(db, audit.WithClock(clk.Now)), Enabled: true, MachineID: "machine-a", Send: func(_ context.Context, i Incident) error { sent = append(sent, i); return nil }})
+	m, err := New(Config{DB: db, Clock: clk, Audit: audit.New(db, audit.WithClock(clk.Now)), Enabled: true, MachineID: "machine-a", Channels: []Channel{testChannel(func(_ context.Context, i Incident) error { sent = append(sent, i); return nil })}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -384,6 +384,37 @@ func TestSecurityConfiguration(t *testing.T) {
 	}
 }
 
+func TestSecurityWebhookConfiguration(t *testing.T) {
+	for _, tc := range []struct {
+		name, urlSecret, tokenSecret string
+		valid                        bool
+	}{
+		{name: "none", valid: true},
+		{name: "url only", urlSecret: "security-webhook-url", valid: true},
+		{name: "url and token", urlSecret: "security-webhook-url", tokenSecret: "security-webhook-token", valid: true},
+		{name: "token without url", tokenSecret: "security-webhook-token"},
+		{name: "invalid url secret name", urlSecret: "../escape"},
+		{name: "invalid token secret name", urlSecret: "security-webhook-url", tokenSecret: "has space"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := Default()
+			c.SecurityEnabled = true
+			c.SecurityMachineID = "immutable-id"
+			c.SecurityWebhookURLSecret = tc.urlSecret
+			c.SecurityWebhookTokenSecret = tc.tokenSecret
+			if err := c.Validate(); (err == nil) != tc.valid {
+				t.Fatalf("valid=%v error=%v", tc.valid, err)
+			}
+		})
+	}
+	c, err := FromEnv(func(k string) string {
+		return map[string]string{"LCM_SECURITY_WEBHOOK_URL_SECRET": "hook-url", "LCM_SECURITY_WEBHOOK_TOKEN_SECRET": "hook-token"}[k]
+	})
+	if err != nil || c.SecurityWebhookURLSecret != "hook-url" || c.SecurityWebhookTokenSecret != "hook-token" {
+		t.Fatalf("environment: %+v %v", c, err)
+	}
+}
+
 func TestConnectionsFile(t *testing.T) {
 	c, err := load(t, map[string]string{EnvConnectionsFile: "/etc/lcm/connections.yaml"})
 	if err != nil || c.ConnectionsFile != "/etc/lcm/connections.yaml" {

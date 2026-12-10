@@ -132,7 +132,7 @@ func TestDeliveryRestartCoalescingCooldownAndRecovery(t *testing.T) {
 		}
 		return nil
 	}
-	f := setup(t, func(c *Config) { c.Send = sender })
+	f := setup(t, func(c *Config) { c.Channels = []Channel{testChannel(sender)} })
 	id := f.ingest(t, f.event("initial")).IncidentID
 	if err := f.m.Deliver(f.ctx); err != nil {
 		t.Fatal(err)
@@ -178,7 +178,7 @@ func TestDeliveryRestartCoalescingCooldownAndRecovery(t *testing.T) {
 
 func TestQueueOverflowExpiryAndRetention(t *testing.T) {
 	f := setup(t, func(c *Config) {
-		c.Send = func(context.Context, Incident) error { return errors.New("offline") }
+		c.Channels = []Channel{testChannel(func(context.Context, Incident) error { return errors.New("offline") })}
 		c.MaxPending = 1
 		c.MaxEvents = 2
 		c.DeliveryTTL = time.Hour
@@ -390,10 +390,12 @@ func TestServiceFailureAndGapRetainSeparateIdentities(t *testing.T) {
 
 func TestNotificationDisableCancelsExistingQueueAcrossRestart(t *testing.T) {
 	sends := 0
-	f := setup(t, func(c *Config) { c.Send = func(context.Context, Incident) error { sends++; return nil } })
+	f := setup(t, func(c *Config) {
+		c.Channels = []Channel{testChannel(func(context.Context, Incident) error { sends++; return nil })}
+	})
 	original := f.ingest(t, f.event("before-disable")).IncidentID
 	disabled := f.cfg
-	disabled.Send = nil
+	disabled.Channels = nil
 	var err error
 	f.m, err = New(disabled)
 	if err != nil {
@@ -439,7 +441,7 @@ func TestRemovedServiceRetiresOnlyExistingMachineEpisodes(t *testing.T) {
 	sends := 0
 	f := setup(t, func(c *Config) {
 		c.MaxIncidents = 1
-		c.Send = func(context.Context, Incident) error { sends++; return nil }
+		c.Channels = []Channel{testChannel(func(context.Context, Incident) error { sends++; return nil })}
 	})
 	if err := f.cfg.DB.Write(f.ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(f.ctx, `INSERT INTO resources(id,name,type,adapter,phase,version,created_at,updated_at) VALUES('service-website','website','service','external','managed',1,0,0)`); err != nil {
@@ -490,7 +492,7 @@ func TestBlockedDeliveryDoesNotLockObservationReconciliation(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	f := setup(t, func(c *Config) {
-		c.Send = func(context.Context, Incident) error { close(started); <-release; return nil }
+		c.Channels = []Channel{testChannel(func(context.Context, Incident) error { close(started); <-release; return nil })}
 	})
 	f.ingest(t, f.event("blocked-delivery"))
 	done := make(chan error, 1)
@@ -529,7 +531,7 @@ func TestLateDeliveryCompletionCannotUndoScopeRetirement(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	f := setup(t, func(c *Config) {
-		c.Send = func(context.Context, Incident) error { close(started); <-release; return nil }
+		c.Channels = []Channel{testChannel(func(context.Context, Incident) error { close(started); <-release; return nil })}
 	})
 	if err := f.cfg.DB.Write(f.ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(f.ctx, `INSERT INTO resources(id,name,type,adapter,phase,version,created_at,updated_at) VALUES('service-website','website','service','external','managed',1,0,0)`); err != nil {
@@ -572,4 +574,17 @@ func TestLateDeliveryCompletionCannotUndoScopeRetirement(t *testing.T) {
 	if err != nil || st.Pending != 0 {
 		t.Fatalf("retired send recreated queue: %+v %v", st, err)
 	}
+}
+
+// testChannel adapts a function to a Channel of kind "test".
+type funcChannel struct {
+	kind string
+	send func(context.Context, Incident) error
+}
+
+func (c funcChannel) Kind() string                               { return c.kind }
+func (c funcChannel) Send(ctx context.Context, i Incident) error { return c.send(ctx, i) }
+
+func testChannel(send func(context.Context, Incident) error) Channel {
+	return funcChannel{kind: "test", send: send}
 }

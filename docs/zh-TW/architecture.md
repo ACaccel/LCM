@@ -37,7 +37,7 @@ flowchart LR
     Cat -->|execx| Host[systemd, docker, shell commands]
     Cat -->|fixed requests| DH[deploy helper, root]
     Sec -->|typed requests| SH[security host helper, root]
-    Sec -->|durable outbox| Konata[Konata relay]
+    Sec -->|durable outbox| Chan[Konata relay, webhook]
     Mon -->|probes| Svc[checks]
     Mach -->|native snapshots, bounded journal reads| OS[local Linux]
     Mach -->|explicit admin power handoff| Helper[restricted root helper + receipts]
@@ -121,7 +121,7 @@ flowchart LR
 | `deployhelper` | 受限的 root deploy helper（`lcm deploy-helper`：build、install、activate、unit 控制、ledger）、它的 sudo 用戶端與 fake。協定在 `protocol.go`。 |
 | `ingress` | 路由呈現選項，以及 LCM 的 nginx 站台的確定性渲染器；只用標準函式庫，由 model、主機設定與 deploy helper 共用。 |
 | `upgrademarker` | `<data dir>/host-upgrade.json` 的格式，這是 `lcm host upgrade` 留下、伺服器在啟動時讀取以把升級記錄為一次部署的無相依檔案。 |
-| `security` | 有上限的資安 incident 與流量、操作者處理、通知設定，以及持久化的 Konata outbox。 |
+| `security` | 有上限的資安 incident 與流量、操作者處理、通知設定，持久化的通知 outbox，以及它的管道（`security/channels`）。 |
 | `securityhost` | 資安元件受限 helper 的型別化預覽、套用與查詢用戶端，以及持久化的 intent。 |
 
 **介面與交付**
@@ -276,6 +276,9 @@ lcm ALL=(root) NOPASSWD: LCM_UNITS
 - 原因：只看嚴重程度時，每次例行的 collector 延遲都會送出通知。被否決的替代方案：每條規則各自覆寫嚴重程度，這會把調校交給營運者。
 - 後果：分級與 incident 一起儲存，所以分類規則一有變更，也必須重新分類已儲存的 incident（`classifyStored`）。
 
-**翻譯文字：字典與訊息代號。**
+**資安通知管道。**
+- 決策：投遞會把每個到期的通知送往所有已設定的管道（Konata、webhook），這些管道都在同一個 `security.Channel` 介面之後，每個管道至少送達一次：任何一個管道失敗，就全部重試。目的地與憑證來自主機的環境變數與 secret，不來自主控台或文件（[security.md](security.md#通知管道)）。
+- 原因：這樣新增目的地時，只需要一個管道實作、它的設定 key 與文件，不必改 outbox、狀態或主控台。被否決的替代方案：可在主控台編輯的目的地，因為文件與主控台不帶權限，而目的地含有憑證，會讓任何能登入的人改送資安警示。
+- 後果：接收端必須容忍重複，並依 incident id 與修訂去重。
 - 決策：主控台把所有 UI 文字放在兩份有型別的字典中，英文與繁體中文，兩者必須逐 key 一致。伺服器從不送出本地化文字；它送出 `message.Message`（穩定的代號、參數，以及給 CLI、日誌與未知代號用的英文文字），已發佈的代號絕不改變意義。
 - 原因：`dictionaries.test.ts` 與 `server-codes.test.ts` 強制檢查完整性。被否決的替代方案：依 `Accept-Language` 在伺服器端翻譯，那會把 UI 用語放進 Go。

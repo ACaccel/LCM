@@ -2177,6 +2177,8 @@ export interface components {
             minimumSeverity: "info" | "warning" | "critical";
             rootEnabled: boolean;
             notificationConfigured: boolean;
+            /** @description Kinds of the configured notification channels, empty when none. Destinations and credentials stay in host configuration and are never returned. */
+            notificationChannels: ("konata" | "webhook")[];
             maxSilenceSeconds: number;
         };
         SecuritySettingsUpdate: {

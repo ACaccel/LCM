@@ -79,7 +79,7 @@ func countingSetup(t *testing.T) (*fixture, map[string]int) {
 	t.Helper()
 	sent := map[string]int{}
 	f := setup(t, func(c *Config) {
-		c.Send = func(_ context.Context, i Incident) error { sent[i.ID]++; return nil }
+		c.Channels = []Channel{testChannel(func(_ context.Context, i Incident) error { sent[i.ID]++; return nil })}
 	})
 	return f, sent
 }

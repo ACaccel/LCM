@@ -385,6 +385,30 @@ func SendKonata(ctx context.Context, d Deps, clk clock.Clock, target, tokenSecre
 	return httpcall.Do(ctx, clk, &copyClient, d.Secrets, httpcall.Spec{Method: http.MethodPut, URL: strings.TrimRight(target, "/") + "/" + key, Body: b, BearerSecret: tokenSecret, SecretURL: true, Timeout: 10 * time.Second})
 }
 
+// SendWebhook POSTs body as JSON to target for callers outside policy runs
+// (the security channels). idempotencyKey is sent as the Idempotency-Key
+// header so a receiver can drop repeats; tokenSecret, when set, names the
+// secret sent as a bearer token. Redirects are never followed, because the
+// request carries a credential, and errors name only the destination host.
+func SendWebhook(ctx context.Context, d Deps, clk clock.Clock, target, tokenSecret, idempotencyKey string, body any) (httpcall.Response, error) {
+	if idempotencyKey == "" || headerSafe(idempotencyKey) != idempotencyKey {
+		return httpcall.Response{}, errors.New("invalid idempotency key")
+	}
+	if clk == nil {
+		clk = clock.Real()
+	}
+	client := d.Client
+	if client == nil {
+		client = httpcall.NewClient()
+	}
+	copyClient := *client
+	copyClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
+	return httpcall.Do(ctx, clk, &copyClient, d.Secrets, httpcall.Spec{
+		Method: http.MethodPost, URL: target, Body: body, BearerSecret: tokenSecret, SecretURL: true,
+		Headers: map[string]string{"Idempotency-Key": idempotencyKey}, Timeout: 10 * time.Second, MaxBytes: 4 << 10,
+	})
+}
+
 // konataKey maps s to the relay's key alphabet [A-Za-z0-9._-], at most 100
 // characters; run ids come first, so distinct runs never share a key.
 func konataKey(s string) string {

@@ -1,0 +1,221 @@
+package channels_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ACaccel/lcm/internal/secret"
+	"github.com/ACaccel/lcm/internal/security"
+	"github.com/ACaccel/lcm/internal/security/channels"
+)
+
+type secrets map[string]string
+
+func (s secrets) Get(name string) (secret.Value, error) {
+	v, ok := s[name]
+	if !ok {
+		return secret.Value{}, secret.ErrNotFound
+	}
+	return secret.NewValue(v), nil
+}
+
+func incident() security.Incident {
+	ended := time.Date(2026, 11, 2, 3, 4, 5, 0, time.FixedZone("x", 8*3600))
+	return security.Incident{
+		ID: "inc-1", MachineID: "machine-a", Service: "web", Source: "auditd", Fingerprint: "change:accounts",
+		State: "firing", Severity: "warning", Summary: "Synthetic account change", Tier: security.TierImmediate,
+		OpenedAt: time.Date(2026, 11, 1, 1, 0, 0, 0, time.UTC), ObservedAt: time.Date(2026, 11, 1, 1, 5, 0, 0, time.UTC),
+		Occurrences: 3, Revision: 4, EndedAt: &ended,
+	}
+}
+
+type capture struct {
+	mu     sync.Mutex
+	method string
+	path   string
+	header http.Header
+	body   []byte
+	hits   int
+}
+
+func (c *capture) handler(status int) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.hits++
+		c.method, c.path, c.header = r.Method, r.URL.RequestURI(), r.Header.Clone()
+		c.body, _ = io.ReadAll(r.Body)
+		w.WriteHeader(status)
+	}
+}
+
+func build(t *testing.T, cfg channels.Config, s secrets) []security.Channel {
+	t.Helper()
+	out, err := channels.Build(cfg, channels.Deps{Secrets: s})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestBuildOrdersKindsAndSkipsUnconfigured(t *testing.T) {
+	if got := build(t, channels.Config{}, secrets{}); len(got) != 0 {
+		t.Fatalf("nothing configured: %v", got)
+	}
+	got := build(t, channels.Config{
+		KonataURL: "http://127.0.0.1:1/notifications/x", KonataTokenSecret: "k", WebhookURLSecret: "u",
+	}, secrets{"u": "https://hooks.example/abc"})
+	if len(got) != 2 || got[0].Kind() != "konata" || got[1].Kind() != "webhook" {
+		t.Fatalf("kinds: %v", got)
+	}
+}
+
+func TestBuildFailsFastOnBadWebhookSecrets(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cfg channels.Config
+		s   secrets
+	}{
+		"missing url secret":  {channels.Config{WebhookURLSecret: "u"}, secrets{}},
+		"plain http":          {channels.Config{WebhookURLSecret: "u"}, secrets{"u": "http://hooks.example/abc"}},
+		"not a url":           {channels.Config{WebhookURLSecret: "u"}, secrets{"u": "not a url"}},
+		"other scheme":        {channels.Config{WebhookURLSecret: "u"}, secrets{"u": "ftp://hooks.example/abc"}},
+		"missing token":       {channels.Config{WebhookURLSecret: "u", WebhookTokenSecret: "t"}, secrets{"u": "https://hooks.example/abc"}},
+		"no secrets provider": {channels.Config{WebhookURLSecret: "u"}, nil},
+	} {
+		_, err := channels.Build(tc.cfg, channels.Deps{Secrets: tc.s})
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+			continue
+		}
+		if strings.Contains(err.Error(), "hooks.example") {
+			t.Errorf("%s: error leaks the URL: %v", name, err)
+		}
+	}
+}
+
+func TestWebhookRequestContract(t *testing.T) {
+	var c capture
+	srv := httptest.NewServer(c.handler(http.StatusNoContent))
+	defer srv.Close()
+	// A loopback http URL is the only plain-http destination.
+	ch := build(t, channels.Config{WebhookURLSecret: "u", WebhookTokenSecret: "t"},
+		secrets{"u": srv.URL + "/hook/synthetic-path-token?x=1", "t": "synthetic-bearer"})[0]
+	if err := ch.Send(context.Background(), incident()); err != nil {
+		t.Fatal(err)
+	}
+	if c.method != http.MethodPost || c.path != "/hook/synthetic-path-token?x=1" {
+		t.Fatalf("request: %s %s", c.method, c.path)
+	}
+	if c.header.Get("Content-Type") != "application/json" || c.header.Get("Idempotency-Key") != "inc-1:4" || c.header.Get("Authorization") != "Bearer synthetic-bearer" {
+		t.Fatalf("headers: %v", c.header)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(c.body, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"source":"lcm","type":"security.incident","eventId":"inc-1:4","incident":{"id":"inc-1","revision":4,"machineId":"machine-a","service":"web","source":"auditd","fingerprint":"change:accounts","state":"firing","severity":"warning","tier":"immediate","title":"Sensitive files changed: accounts","summary":"Synthetic account change","openedAt":"2026-11-01T01:00:00Z","observedAt":"2026-11-01T01:05:00Z","endedAt":"2026-11-01T19:04:05Z","occurrences":3}}`
+	if string(c.body) != want {
+		t.Fatalf("body:\n got %s\nwant %s", c.body, want)
+	}
+}
+
+func TestWebhookMarksTestsAndOmitsOptionalAuth(t *testing.T) {
+	var c capture
+	srv := httptest.NewServer(c.handler(http.StatusOK))
+	defer srv.Close()
+	ch := build(t, channels.Config{WebhookURLSecret: "u"}, secrets{"u": srv.URL})[0]
+	i := incident()
+	i.Fingerprint, i.EndedAt = "notification-test:abc", nil
+	if err := ch.Send(context.Background(), i); err != nil {
+		t.Fatal(err)
+	}
+	if c.header.Get("Authorization") != "" {
+		t.Fatalf("auth header without a token secret: %v", c.header)
+	}
+	var got struct {
+		Test     bool `json:"test"`
+		Incident struct {
+			EndedAt *string `json:"endedAt"`
+		} `json:"incident"`
+	}
+	if err := json.Unmarshal(c.body, &got); err != nil || !got.Test || got.Incident.EndedAt != nil {
+		t.Fatalf("test marker: %s %v", c.body, err)
+	}
+}
+
+func TestWebhookNon2xxAndRedirectsFailWithoutLeaks(t *testing.T) {
+	var target capture
+	dest := httptest.NewServer(target.handler(http.StatusOK))
+	defer dest.Close()
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, dest.URL+"/landed", http.StatusTemporaryRedirect)
+	}))
+	defer redirect.Close()
+	ch := build(t, channels.Config{WebhookURLSecret: "u", WebhookTokenSecret: "t"}, secrets{"u": redirect.URL + "/secret-path-token", "t": "synthetic-bearer"})[0]
+	err := ch.Send(context.Background(), incident())
+	if err == nil {
+		t.Fatal("a redirect counted as delivered")
+	}
+	if target.hits != 0 {
+		t.Fatal("the redirect was followed with the bearer token")
+	}
+	if strings.Contains(err.Error(), "secret-path-token") || strings.Contains(err.Error(), "synthetic-bearer") {
+		t.Fatalf("error leaks: %v", err)
+	}
+	var fail capture
+	bad := httptest.NewServer(fail.handler(http.StatusInternalServerError))
+	defer bad.Close()
+	ch = build(t, channels.Config{WebhookURLSecret: "u"}, secrets{"u": bad.URL + "/secret-path-token"})[0]
+	if err = ch.Send(context.Background(), incident()); err == nil || strings.Contains(err.Error(), "secret-path-token") {
+		t.Fatalf("500: %v", err)
+	}
+}
+
+func TestWebhookReResolvesRotatedURL(t *testing.T) {
+	var a, b capture
+	sa, sb := httptest.NewServer(a.handler(http.StatusOK)), httptest.NewServer(b.handler(http.StatusOK))
+	defer sa.Close()
+	defer sb.Close()
+	s := secrets{"u": sa.URL}
+	ch := build(t, channels.Config{WebhookURLSecret: "u"}, s)[0]
+	if err := ch.Send(context.Background(), incident()); err != nil {
+		t.Fatal(err)
+	}
+	s["u"] = sb.URL
+	if err := ch.Send(context.Background(), incident()); err != nil || a.hits != 1 || b.hits != 1 {
+		t.Fatalf("rotation: %v %d %d", err, a.hits, b.hits)
+	}
+	s["u"] = "http://public.example/hook"
+	if err := ch.Send(context.Background(), incident()); err == nil || b.hits != 1 {
+		t.Fatalf("an invalid rotated value was used: %v", err)
+	}
+}
+
+func TestKonataRequestContract(t *testing.T) {
+	var c capture
+	srv := httptest.NewServer(c.handler(http.StatusOK))
+	defer srv.Close()
+	ch := build(t, channels.Config{KonataURL: srv.URL + "/notifications/security-alerts", KonataTokenSecret: "k"}, secrets{"k": "synthetic-relay-key"})[0]
+	i := incident()
+	i.State = "resolved"
+	if err := ch.Send(context.Background(), i); err != nil {
+		t.Fatal(err)
+	}
+	if c.method != http.MethodPut || c.path != "/notifications/security-alerts/inc-1" || c.header.Get("Authorization") != "Bearer synthetic-relay-key" {
+		t.Fatalf("request: %s %s %v", c.method, c.path, c.header)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(c.body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if body["status"] != "succeeded" || body["title"] != "LCM security: Sensitive files changed: accounts" || body["summary"] != "resolved | Machine machine-a | web | Synthetic account change" {
+		t.Fatalf("body: %v", body)
+	}
+}

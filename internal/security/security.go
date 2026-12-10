@@ -1,6 +1,6 @@
 // Package security integrates persisted Machine and Service observations with
-// bounded security incidents and durable Konata delivery. It has no lifecycle
-// or privileged execution capability.
+// bounded security incidents and durable multi-channel notification delivery.
+// It has no lifecycle or privileged execution capability.
 package security
 
 import (
@@ -96,18 +96,17 @@ type Incident struct {
 	EndedAt *time.Time `json:"endedAt"`
 }
 
-// SendFunc must use Incident.ID as the stable relay key, not a run id.
-type SendFunc func(context.Context, Incident) error
-
 // Config supplies bounded storage, observation identity and collaborators.
 // Zero durations and capacities select documented defaults.
 type Config struct {
-	DB           *store.DB
-	Audit        *audit.Log
-	Clock        clock.Clock
-	Enabled      bool
-	MachineID    string
-	Send         SendFunc
+	DB        *store.DB
+	Audit     *audit.Log
+	Clock     clock.Clock
+	Enabled   bool
+	MachineID string
+	// Channels are the notification destinations; every due item goes to all
+	// of them. Empty means notifications are not configured.
+	Channels     []Channel
 	Retention    time.Duration
 	DeliveryTTL  time.Duration
 	Freshness    time.Duration
@@ -129,6 +128,9 @@ func New(cfg Config) (*Manager, error) {
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = clock.Real()
+	}
+	if err := validateChannels(cfg.Channels); err != nil {
+		return nil, err
 	}
 	if cfg.Retention == 0 {
 		cfg.Retention = DefaultRetention
@@ -158,7 +160,7 @@ func New(cfg Config) (*Manager, error) {
 	if err := m.classifyStored(context.Background()); err != nil {
 		return nil, err
 	}
-	if !cfg.Enabled || cfg.Send == nil {
+	if !cfg.Enabled || len(cfg.Channels) == 0 {
 		ctx := auth.WithActor(context.Background(), auth.Actor{Kind: auth.KindSystem, ID: "security", Name: "security"})
 		if err := m.cancelDisabledDelivery(ctx); err != nil {
 			return nil, err

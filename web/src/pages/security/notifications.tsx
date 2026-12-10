@@ -80,7 +80,7 @@ export function SettingsForm({ settings }: { settings: SecuritySettings }) {
   return (
     <form className="stack" onSubmit={submit}>
       {!settings.rootEnabled && <p className="banner warn">{sec.rootDisabled}</p>}
-      <Destination configured={settings.notificationConfigured} />
+      <Destination channels={settings.notificationChannels} />
       {outdated && (
         <p className="banner warn">
           {sec.conflict}
@@ -161,8 +161,10 @@ export function SettingsForm({ settings }: { settings: SecuritySettings }) {
 }
 
 /** Where notifications go: only whether the host configured a channel, never the address or key. */
-function Destination({ configured }: { configured: boolean }) {
+function Destination({ channels }: { channels: readonly string[] }) {
   const t = sec.ui.notify;
+  const configured = channels.length > 0;
+  const names = channels.map((kind) => t.channels[kind] ?? kind).join(s.punct.list);
   return (
     <div className="stack tight">
       <p className="state-line">
@@ -170,7 +172,7 @@ function Destination({ configured }: { configured: boolean }) {
         <span>
           <b>{t.destination}</b>
           {s.punct.colon}
-          {configured ? t.destinationOn : t.destinationOff}
+          {configured ? `${t.destinationOn} ${names}` : t.destinationOff}
         </span>
       </p>
       <p className="meta">
@@ -183,8 +185,8 @@ function Destination({ configured }: { configured: boolean }) {
   );
 }
 
-// The security page owns the relay contract, its setup and its removal.
-const configurationGuide = docsUrl("docs/security.md#notification-relay");
+// The security page owns each channel's contract, setup and removal.
+const configurationGuide = docsUrl("docs/security.md#notification-channels");
 
 const TEST_KEY = "lcm:security:notification-test";
 const TEST_TERMINAL = ["resolved", "succeeded", "failed", "completed", "expired", "cancelled"];

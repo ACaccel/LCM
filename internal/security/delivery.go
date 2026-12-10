@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/ACaccel/lcm/internal/audit"
@@ -57,7 +58,7 @@ func (m *Manager) List(ctx context.Context, before int64, limit int) ([]Incident
 	return out, rows.Err()
 }
 
-// Status exposes bounded queue failures without exposing relay credentials.
+// Status exposes bounded queue failures without exposing channel credentials.
 type Status struct {
 	Enabled              bool       `json:"enabled"`
 	NotificationsEnabled bool       `json:"notificationsEnabled"`
@@ -107,12 +108,13 @@ func (m *Manager) Status(ctx context.Context) (Status, error) {
 }
 
 // Deliver makes bounded progress through due items. Updates arriving during a
-// send keep their newer revision queued; a crash after the PUT retries the same
-// immutable incident key, which edits the existing relay message.
+// send keep their newer revision queued. Every due item goes to every channel;
+// when any fails the item stays due and all channels are tried again, so a
+// crash or a partial failure repeats the same immutable incident key.
 func (m *Manager) Deliver(ctx context.Context) error {
 	m.tickMu.Lock()
 	defer m.tickMu.Unlock()
-	if !m.cfg.Enabled || m.cfg.Send == nil {
+	if !m.cfg.Enabled || len(m.cfg.Channels) == 0 {
 		return nil
 	}
 	for range 20 {
@@ -156,7 +158,7 @@ func (m *Manager) Deliver(ctx context.Context) error {
 		now := m.cfg.Clock.Now()
 		expired := now.Sub(time.UnixMilli(created)) >= m.cfg.DeliveryTTL
 		if !expired {
-			err = m.cfg.Send(ctx, i)
+			err = m.sendAll(ctx, i)
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -201,8 +203,12 @@ func (m *Manager) Deliver(ctx context.Context) error {
 				return m.advanceNotificationTest(ctx, tx, id, i.Revision, now)
 			}
 			// Never persist a transport error that might include a bearer value,
-			// URL or remote response. Detailed relay errors remain private.
-			const reason = "Konata delivery failed; retry scheduled"
+			// URL or remote response: only the failing channel kinds are kept.
+			reason := "Notification delivery failed; retry scheduled"
+			var derr *DeliveryError
+			if errors.As(err, &derr) {
+				reason = "Delivery failed on " + strings.Join(derr.Failed, ", ") + "; retry scheduled"
+			}
 			delay := time.Minute * time.Duration(1<<min(attempts, 6))
 			if _, err := tx.ExecContext(ctx, `UPDATE security_outbox SET attempts=attempts+1,next_at=? WHERE incident_id=?`, now.Add(delay).UnixMilli(), id); err != nil {
 				return err

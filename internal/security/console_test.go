@@ -13,7 +13,7 @@ import (
 func TestHandlingVersionAndSilenceSurviveRestart(t *testing.T) {
 	var sent []Incident
 	f := setup(t, func(c *Config) {
-		c.Send = func(_ context.Context, i Incident) error { sent = append(sent, i); return nil }
+		c.Channels = []Channel{testChannel(func(_ context.Context, i Incident) error { sent = append(sent, i); return nil })}
 	})
 	id := f.ingest(t, f.event("initial")).IncidentID
 	until := f.clk.Now().Add(time.Hour)
@@ -85,7 +85,7 @@ func TestConcurrentHandlingWritesOnlyOneVersion(t *testing.T) {
 func TestSettingsFilteringRecoveryAndDisable(t *testing.T) {
 	var sent []Incident
 	f := setup(t, func(c *Config) {
-		c.Send = func(_ context.Context, i Incident) error { sent = append(sent, i); return nil }
+		c.Channels = []Channel{testChannel(func(_ context.Context, i Incident) error { sent = append(sent, i); return nil })}
 	})
 	_, err := f.m.UpdateSettings(f.ctx, 0, SettingsUpdate{NotificationsEnabled: true, CooldownSeconds: 60, MinimumSeverity: "critical", Preset: PresetAll, Reason: "Critical only"})
 	if err != nil {
@@ -146,7 +146,7 @@ func TestSettingsFilteringRecoveryAndDisable(t *testing.T) {
 func TestRootDisableCannotBeOverridden(t *testing.T) {
 	f := setup(t, func(c *Config) {
 		c.Enabled = false
-		c.Send = func(context.Context, Incident) error { t.Fatal("root disabled sent"); return nil }
+		c.Channels = []Channel{testChannel(func(context.Context, Incident) error { t.Fatal("root disabled sent"); return nil })}
 	})
 	st, err := f.m.UpdateSettings(f.ctx, 0, SettingsUpdate{NotificationsEnabled: true, CooldownSeconds: 60, MinimumSeverity: "info", Reason: "Enable preferences"})
 	if err != nil || st.RootEnabled {
@@ -159,7 +159,7 @@ func TestRootDisableCannotBeOverridden(t *testing.T) {
 func TestNotificationTestDurableTwoRevisionFlow(t *testing.T) {
 	var sent []Incident
 	f := setup(t, func(c *Config) {
-		c.Send = func(_ context.Context, i Incident) error { sent = append(sent, i); return nil }
+		c.Channels = []Channel{testChannel(func(_ context.Context, i Incident) error { sent = append(sent, i); return nil })}
 	})
 	if _, err := f.m.UpdateSettings(f.ctx, 0, SettingsUpdate{NotificationsEnabled: true, CooldownSeconds: 60, MinimumSeverity: "critical", Reason: "Filter"}); err != nil {
 		t.Fatal(err)

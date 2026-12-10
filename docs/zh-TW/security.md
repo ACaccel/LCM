@@ -10,7 +10,7 @@
 
 - 對帳本機機器已保存的觀測，以及服務現有的健康檢查。
 - 接收已清理過的 collector 輸入。
-- 保存 incident，並可選擇以有上限的方式投遞到 Konata 通知 relay。
+- 保存 incident，並可選擇以有上限的方式投遞到[通知管道](#通知管道)。
 
 觀測與投遞不會改變 lifecycle 或主機。主機變更只能透過明確確認的操作者控制，並使用另一個受限的 helper（[操作者控制](#操作者控制)）。
 
@@ -25,50 +25,122 @@ LCM_SECURITY_ENABLED=true
 LCM_SECURITY_MACHINE_ID=<immutable id of the registered machine>
 LCM_SECURITY_KONATA_URL=http://127.0.0.1:4100/notifications/security-alerts
 LCM_SECURITY_TOKEN_SECRET=konata-key
+# 選用的第二個管道：LCM secret 的名稱
+LCM_SECURITY_WEBHOOK_URL_SECRET=security-webhook-url
+LCM_SECURITY_WEBHOOK_TOKEN_SECRET=security-webhook-token
 ```
 
 | 變數 | 意義 |
 |---|---|
 | `LCM_SECURITY_ENABLED` | `true` 會開啟 incident 接收。需要 `LCM_SECURITY_MACHINE_ID`。 |
 | `LCM_SECURITY_MACHINE_ID` | 已註冊本機機器的 `id`（不是可變更的顯示名稱）。 |
-| `LCM_SECURITY_KONATA_URL` | 選用。通知轉發服務的路由（[通知轉發服務](#通知轉發服務)）。 |
+| `LCM_SECURITY_KONATA_URL` | 選用。Konata 轉發服務的路由（[Konata](#konata)）。 |
 | `LCM_SECURITY_TOKEN_SECRET` | 選用。存放轉發服務 bearer 值的 LCM secret 名稱。實際的值留在現有的 secrets 目錄。 |
+| `LCM_SECURITY_WEBHOOK_URL_SECRET` | 選用。存放 webhook URL 的 LCM secret 名稱（[Webhook](#webhook)）。 |
+| `LCM_SECURITY_WEBHOOK_TOKEN_SECRET` | 選用。存放 webhook bearer 值的 LCM secret 名稱。需要搭配 URL secret。 |
 
 1. 先註冊本機機器（[機器](machines.md#註冊與設定)），並記下它的 `id`。
-2. 需要的話，設定[通知轉發服務](#通知轉發服務)。
+2. 需要的話，設定[通知管道](#通知管道)。
 3. 重新啟動 LCM。設定不一致時，啟動會失敗。
 
 - `LCM_SECURITY_ENABLED=false` 會停止接收、輪詢與投遞，取消待送的投遞，並保留現有的 incident 歷史。
 
-### 通知轉發服務
+### 通知管道
 
-送出資安通知是選用功能。沒有轉發服務時，LCM 仍會記錄每個 incident 並顯示在主控台，只是 incident 的投遞狀態顯示為 `disabled`。LCM 不依賴任何特定的轉發服務。
+送出資安通知是選用功能。沒有任何管道時，LCM 仍會記錄每個 incident 並顯示在主控台，只是 incident 的投遞狀態顯示為 `disabled`。LCM 不依賴任何特定的目的地。
 
-LCM 開發時搭配的轉發服務是 Konata：一個另外部署的 Discord bot，它的通知轉發外掛會把每則訊息貼到設定好的 Discord 頻道。任何實作下列規格的本機服務都可以取代它。
+管道是一種通知目的地。目前有兩種：[Konata](#konata) 與 [Webhook](#webhook)，可以設定其中一種或兩種都設。目的地與憑證都放在主機的環境檔與 secret，不放在主控台或文件裡，所以能登入主控台的人無法把通知改送到別處（[架構](architecture.md#重要決策)）。
+
+**投遞。**
+
+- 到期的通知會同時送往每一個已設定的管道。只有每個管道都接受了，才算送達。
+- 任何一個管道失敗時，通知會留在佇列中，下次嘗試會再送往所有管道，排程見[投遞與上限](#投遞與上限)。因此每個管道的投遞是至少一次：已經接受過某個修訂的管道，可能再收到一次。
+- 接收端依 incident id 與修訂去重：webhook 的 `Idempotency-Key` 標頭與 `eventId`，或 Konata 的訊息 key。
+- 佇列狀態會列出失敗的管道種類（`Delivery failed on webhook; retry scheduled`）。URL、金鑰與遠端回應絕不會被記錄。
+- [通知測試](#通知測試)走的是同一批管道。
+
+#### Konata
+
+Konata 是公開儲存庫 <https://github.com/ACaccel/pleiades-fleet> 中的 Discord bot。它的 `src/plugins/notification-relay` 外掛接收下列請求，並把每則訊息貼到設定好的 Discord 頻道；路由是該 bot 的 `config.json` 中 `notificationRoutes` 的項目。LCM 不需要 Konata，任何實作這份規格的本機服務都可以取代它。
 
 **請求規格。** 每個 incident，LCM 會送出：
 
 - `PUT <LCM_SECURITY_KONATA_URL>/<incident id>`，帶 `Authorization: Bearer <secret 的值>` 與 JSON 內容：`title`、`summary`、`status`（incident 未結束時為 `failed`，解除或結束後為 `succeeded`）、`stages`（空清單）與 `occurredAt`（RFC 3339）。
 - incident id 就是訊息的 key。之後用同一個 key 送出的 PUT 必須更新同一則訊息，而不是發新訊息，這樣重試與狀態變化才安全。
-- 任何 2xx 回應都算送達。轉址會被拒絕，每次嘗試十秒逾時（[投遞與上限](#投遞與上限)）。
+- 任何 2xx 回應都算送達。轉址會被拒絕，每次嘗試十秒逾時。
 
 **需求。**
 
 - URL 必須是以 HTTP 連線的明確 loopback 位址（`127.0.0.1` 或 `::1`），路徑為單一的 `/notifications/<route>`，且不含憑證、query 或 fragment。因此轉發服務要和 LCM 在同一台主機上。
-- 兩個投遞變數要不都設，要不都不設。只設其中一個時，LCM 會拒絕啟動。
+- 兩個變數要不都設，要不都不設。只設其中一個時，LCM 會拒絕啟動。
 
 **設定。**
 
-1. 在轉發服務中，為要接收訊息的私人頻道定義一個路由（Konata 是在 bot 設定的 `notificationRoutes` 加一筆），並記下它的 API key。
+1. 在轉發服務中，為要接收訊息的私人頻道定義一個路由（Konata 是在 `notificationRoutes` 加一筆），並記下它的 API key。
 2. 把 key 存成 LCM secret（[檔案、機密與程式](operations.md#檔案機密與程式)）。
 3. 把 `LCM_SECURITY_KONATA_URL` 設為路由的 URL，`LCM_SECURITY_TOKEN_SECRET` 設為 secret 的名稱，然後重新啟動 LCM。
 4. 從主控台送出[通知測試](#通知測試)。
 
-**移除。** 刪除這兩個變數並重新啟動 LCM，再刪除 secret。進入不投遞模式時，會以原子方式取消待送的佇列，並把那些投遞標為停用；incident 歷史會保留。之後再啟用投遞，不會重播那些積壓。
+**移除。** 刪除這兩個變數並重新啟動 LCM，再刪除 secret。若還有另一個管道，它會繼續運作。移除最後一個管道時會進入不投遞模式：以原子方式取消待送的佇列，並把那些投遞標為停用；incident 歷史會保留。之後再啟用管道，不會重播那些積壓。
+
+#### Webhook
+
+Webhook 管道會把每個 incident 修訂以一筆 JSON 事件 POST 到你指定的 URL，例如聊天橋接、自動化工具或你自己的服務。
+
+**請求規格。** 每個 incident 修訂，LCM 會送出：
+
+- `POST <URL>`，帶 `Content-Type: application/json`、`Idempotency-Key: <incident id>:<revision>`，以及（設定了 token secret 時）`Authorization: Bearer <secret 的值>`。
+- 一份 JSON 內容，跨版本保持穩定（只會新增欄位）：
+
+```json
+{
+  "source": "lcm",
+  "type": "security.incident",
+  "eventId": "<incident id>:<revision>",
+  "incident": {
+    "id": "<incident id>",
+    "revision": 2,
+    "machineId": "<machine id>",
+    "service": "",
+    "source": "auditd",
+    "fingerprint": "change:accounts",
+    "state": "firing",
+    "severity": "warning",
+    "tier": "immediate",
+    "title": "Sensitive files changed: accounts",
+    "summary": "<sanitized collector summary>",
+    "openedAt": "2026-11-01T01:00:00Z",
+    "observedAt": "2026-11-01T01:05:00Z",
+    "endedAt": null,
+    "occurrences": 3
+  }
+}
+```
+
+- `state` 是 `firing`、`resolved` 或 `ended`；只有 `ended` 的 `endedAt` 才有時間。時間為 UTC 的 RFC 3339，機器層級的 incident 其 `service` 為空字串。
+- [通知測試](#通知測試)會在最上層加上 `"test": true`，且摘要以 `[TEST]` 開頭。其他情況沒有這個欄位。
+- 任何 2xx 回應都算送達。轉址會被拒絕，所以 token 不會被送到別的位址，每次嘗試十秒逾時。
+- 重試會以相同的 `Idempotency-Key` 與 `eventId` 重送同一個修訂。每個修訂只能處理一次的接收端，應丟棄重複的事件；同一個 incident 的較新修訂，`incident.id` 相同而 `revision` 較大。
+
+**需求。**
+
+- `LCM_SECURITY_WEBHOOK_URL_SECRET` 指定一個 LCM secret，其值就是 URL，因為這類 URL 通常內含 token。值必須是絕對的 `https` URL；只有 loopback 位址（`127.0.0.1`、`::1` 或 `localhost`）可用純 `http`。
+- `LCM_SECURITY_WEBHOOK_TOKEN_SECRET` 為選用，指定其值要當作 bearer token 送出的 secret。它需要搭配 URL secret。
+- LCM 在啟動時讀取並檢查這些 secret，缺少或 URL 不可接受時會拒絕啟動。每次送出前還會再讀一次 URL，所以更換 secret 的值就能輪替目的地，不必重新啟動。
+- incident 摘要會經由這個管道離開主機。它們是已過濾的 collector 文字，不是原始日誌。
+
+**設定。**
+
+1. 建立接收端，記下它的 URL，以及（若它會檢查）bearer token。
+2. 把 URL 與 token（如果有）存成 LCM secret（[檔案、機密與程式](operations.md#檔案機密與程式)）。
+3. 把 `LCM_SECURITY_WEBHOOK_URL_SECRET`（與 `LCM_SECURITY_WEBHOOK_TOKEN_SECRET`）設為 secret 的名稱，然後重新啟動 LCM。
+4. 從主控台送出[通知測試](#通知測試)。
+
+**移除。** 刪除這些變數並重新啟動 LCM，再刪除 secret。其餘比照 [Konata](#konata)：另一個管道會繼續運作，移除最後一個管道會取消佇列，且不會重播。
 
 ## Incident
 
-每分鐘執行一次的對帳器，會讀取目前已保存的機器快照與服務檢查結果。通知投遞在另一個 worker 中執行，所以 relay 逾時不會拖慢觀測。
+每分鐘執行一次的對帳器，會讀取目前已保存的機器快照與服務檢查結果。通知投遞在另一個 worker 中執行，所以管道逾時不會拖慢觀測。
 
 - 機器資源告警沿用機器文件的連續樣本與恢復 hysteresis。服務自行設定的檢查失敗門檻仍然具有決定性。
 - CPU 或記憶體壓力絕不會自動導致封鎖。
@@ -219,7 +291,8 @@ LCM 自己的變更使用 fingerprint `change:<category>:lcm`；其他變更維�
 
 - 最多 1,000 個 incident 處於待送。到期的一批每分鐘最多送出 20 則訊息。
 - 失敗的嘗試會在 1、2、4、8、16、32，然後 64 分鐘後重試。待送的投遞在七天後過期。
-- 每個 PUT 在重試與重新啟動之間，都以已保存的 incident id 作為 key。成功的 PUT 之後若當機，重試時會更新同一則 Konata 訊息。
+- 每次送出在重試與重新啟動之間，都以已保存的 incident id（與修訂）作為 key。送出成功後若當機，重試時會再送一次，接收端可以靠這個 key 丟棄或合併（[通知管道](#通知管道)）。
+- 任何一個管道失敗時，通知會再送往所有管道；每個管道的重試排程相同。
 - 佇列溢位與過期會被計數並記錄在 incident 上。它們絕不會被當作成功的通知。
 - collector 需要自己有上限的重試佇列，以應付 LCM 停擺，並且應該顯示被拒絕的接收。
 
@@ -268,7 +341,7 @@ LCM 自己的變更使用 fingerprint `change:<category>:lcm`；其他變更維�
 | 最低嚴重度 | `info`、`warning` 或 `critical`。適用於 `all`。 |
 
 - 更新時省略預設組合或寬限期，會保留已儲存的值。
-- 不可變的 root 啟用設定與 relay 設定，優先於已保存的偏好設定。
+- 不可變的 root 啟用設定與管道設定，優先於已保存的偏好設定。
 - 停用投遞會取消佇列；啟用時不會重播已取消的歷史。
 - 對已經投遞過的 incident，恢復更新仍然符合資格，即使低於最低的觸發嚴重度。
 - collector 提供的 fingerprint 無法繞過嚴重度篩選。
@@ -276,7 +349,7 @@ LCM 自己的變更使用 fingerprint `change:<category>:lcm`；其他變更維�
 
 ### 通知測試
 
-`POST /api/v1/security/test-notification` 針對每個穩定的請求 id，建立一個有標示、由伺服器信任的測試 episode。它只在觸發的投遞成功後才排入恢復，所以要等兩個修訂都出現在同一則訊息上，才算接受這次測試。`GET /api/v1/security/tests/{id}` 查詢先前的請求。
+`POST /api/v1/security/test-notification` 針對每個穩定的請求 id，建立一個有標示、由伺服器信任的測試 episode。它只在觸發的投遞成功後才排入恢復，所以要等兩個修訂都送達每個已設定的管道（在 Konata 上是同一則訊息），才算接受這次測試。`GET /api/v1/security/tests/{id}` 查詢先前的請求。
 
 - 測試每五分鐘最多一次，且不會擠掉已滿的佇列。
 - 終結性的失敗會釋放作用中的容量。
@@ -308,6 +381,6 @@ LCM 自己的變更使用 fingerprint `change:<category>:lcm`；其他變更維�
 
 ## 限制
 
-- 位於同一台工作站上的 Konata relay 與它的資料庫，和 LCM 共用同一個失效範圍。主機或網路中斷時，什麼都送不出去。
+- 位於同一台工作站上的管道目的地（例如 Konata relay 與它的資料庫），和 LCM 共用同一個失效範圍。主機或網路中斷時，什麼都送不出去。
 - Discord 摘要不是完整的主機外鑑識日誌，編輯訊息也不保證會有新的手機推播。
 - 即時就緒需要成功輪詢的時間戳記，不能只靠機器 API 回應健康。

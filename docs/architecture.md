@@ -37,7 +37,7 @@ flowchart LR
     Cat -->|execx| Host[systemd, docker, shell commands]
     Cat -->|fixed requests| DH[deploy helper, root]
     Sec -->|typed requests| SH[security host helper, root]
-    Sec -->|durable outbox| Konata[Konata relay]
+    Sec -->|durable outbox| Chan[Konata relay, webhook]
     Mon -->|probes| Svc[checks]
     Mach -->|native snapshots, bounded journal reads| OS[local Linux]
     Mach -->|explicit admin power handoff| Helper[restricted root helper + receipts]
@@ -121,7 +121,7 @@ Package names below are directories of `internal/`. All code lives there except 
 | `deployhelper` | The restricted root deploy helper (`lcm deploy-helper`: build, install, activate, unit control, ledger), its sudo client and a fake. The protocol is in `protocol.go`. |
 | `ingress` | Route presentation options and the deterministic renderer of LCM's nginx site; standard library only, shared by the model, host setup and the deploy helper. |
 | `upgrademarker` | Format of `<data dir>/host-upgrade.json`, the dependency-free file `lcm host upgrade` leaves and the server consumes at start to record the upgrade as a deployment. |
-| `security` | Bounded security incidents and traffic, operator handling, notification settings and the durable Konata outbox. |
+| `security` | Bounded security incidents and traffic, operator handling, notification settings, the durable notification outbox and its channels (`security/channels`). |
 | `securityhost` | Typed preview, apply and query client and durable intent for the security component's restricted helper. |
 
 **Interfaces and delivery**
@@ -275,6 +275,11 @@ Choices that are costly to reverse, or that a maintainer would likely undo witho
 - Decision: each incident is classified when stored, by source and fingerprint, as `immediate`, `sustained` or `record`. The default preset `important` notifies `immediate` at once, `sustained` only after a grace period, and `record` never ([security.md](security.md#notification-tiers)).
 - Reason: severity alone sent a notification for every routine collector delay. Rejected alternative: per-rule severity overrides, which leave the tuning to the operator.
 - Consequence: the tier is stored with the incident, so a change to the classification must also reclassify stored incidents (`classifyStored`).
+
+**Security notification channels.**
+- Decision: delivery sends every due notification to all configured channels behind one `security.Channel` interface (Konata, webhook), at least once per channel: if any channel fails, all are retried. Destinations and credentials come from host environment variables and secrets, never from the console or documents ([security.md](security.md#notification-channels)).
+- Reason: a new destination then needs only a channel implementation, its configuration keys and docs, with no change to the outbox, status or console. Rejected alternative: console-editable destinations, because documents and the console carry no privileges and a destination holds credentials that would let anyone who can sign in redirect security alerts.
+- Consequence: receivers must tolerate repeats and deduplicate on the incident id and revision.
 
 **Translated text: dictionaries and message codes.**
 - Decision: the console keeps all UI text in two typed dictionaries, English and Traditional Chinese, that must match key for key. The server never sends localized text; it sends a `message.Message` (a stable code, parameters and English text for the CLI, logs and unknown codes), and a published code never changes meaning.

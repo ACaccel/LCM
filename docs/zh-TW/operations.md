@@ -72,7 +72,7 @@
 | 變數 / 旗標 | 預設值 | 意義 |
 |---|---|---|
 | `LCM_MACHINE_POWER` / `--machine-power` | `false` | 只有在另外安裝的 helper 與復原前置條件都通過後，才允許新的機器電源請求。停用時仍可查詢收據（[host-components.md](host-components.md#machine-power-helper)） |
-| `LCM_SECURITY_ENABLED`、`LCM_SECURITY_MACHINE_ID`、`LCM_SECURITY_KONATA_URL`、`LCM_SECURITY_TOKEN_SECRET` | `false`、空、空、空 | 選用的安全模組。僅限環境變數（沒有旗標）；說明見 [security.md](security.md#設定) |
+| `LCM_SECURITY_ENABLED`、`LCM_SECURITY_MACHINE_ID`、`LCM_SECURITY_KONATA_URL`、`LCM_SECURITY_TOKEN_SECRET`、`LCM_SECURITY_WEBHOOK_URL_SECRET`、`LCM_SECURITY_WEBHOOK_TOKEN_SECRET` | `false`、空、空、空、空、空 | 選用的安全模組。僅限環境變數（沒有旗標）；說明見 [security.md](security.md#設定) |
 
 ## 元件狀態
 

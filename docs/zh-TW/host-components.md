@@ -615,7 +615,7 @@ sudo bin/lcm host security revert --apply [--transaction <id>]
 - 當它變更過的檔案之後都沒有被改動時，revert 會復原最後一個 transaction；否則它會指出該檔案且不改變任何東西。`--check` 與 `--apply` 必須恰好使用其中一個。
 - helper 在安裝後刻意改寫的檔案（它的政策，以及政策固定其目前內容的檔案：Nginx zone 與 hook、AIDE 排程、選用的 audit 規則）不會阻擋 revert。手動編輯與固定值不符，仍會阻擋。
 - 復原安裝的 revert 移除元件時，也會移除 helper 之後寫入的選用檔案（並卸載它們的 audit watch）。接著它會移除主機設定安裝在周圍的東西：sudoers 規則、`lcm.service` drop-in 與該 drop-in 載入的設定檔，最後重新啟動 `lcm.service`。
-- 與主機設定寫入的內容不同的 drop-in 會連同它的設定檔一起保留。含有其他設定（例如 Konata 傳送）的設定檔也會保留，drop-in 消失後不會再被讀取。
+- 與主機設定寫入的內容不同的 drop-in 會連同它的設定檔一起保留。含有其他設定（例如通知管道）的設定檔也會保留，drop-in 消失後不會再被讀取。
 - revert 之後，之後寫入的資料（報告、輪替狀態、已記錄的權限）、已安裝的套件與帳號都會保留。請在 LCM 中撤銷 ingest token。
 - 最新的 10 個 transaction 會被保留；較舊的連同它們的檔案副本（其中可能包含 ingest token）會被刪除。
 

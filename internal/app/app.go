@@ -52,6 +52,7 @@ import (
 	rt "github.com/ACaccel/lcm/internal/runtime"
 	"github.com/ACaccel/lcm/internal/secret"
 	"github.com/ACaccel/lcm/internal/security"
+	"github.com/ACaccel/lcm/internal/security/channels"
 	"github.com/ACaccel/lcm/internal/securityhost"
 	"github.com/ACaccel/lcm/internal/selfbackup"
 	"github.com/ACaccel/lcm/internal/signal"
@@ -439,18 +440,12 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err er
 		return nil, fmt.Errorf("router recovery: %w", err)
 	}
 	securityCfg := security.Config{DB: a.DB, Audit: a.Audit, Clock: clk, Enabled: cfg.SecurityEnabled, MachineID: cfg.SecurityMachineID}
-	if cfg.SecurityEnabled && cfg.SecurityKonataURL != "" {
-		securityCfg.Send = func(ctx context.Context, i security.Incident) error {
-			status := "failed"
-			if i.State == "resolved" || i.State == "ended" {
-				status = "succeeded"
-			}
-			_, sendErr := notify.SendKonata(ctx, notify.Deps{Client: o.client, Secrets: a.Secrets}, clk, cfg.SecurityKonataURL, cfg.SecurityTokenSecret, i.ID, notify.KonataMessage{
-				Title:   "LCM security: " + security.Title(i.Source, i.Fingerprint, i.Service, i.Severity, i.Summary).Message,
-				Summary: i.State + " | Machine " + i.MachineID + " | " + i.Service + " | " + i.Summary,
-				Status:  status, OccurredAt: i.ObservedAt,
-			})
-			return sendErr
+	if cfg.SecurityEnabled {
+		if securityCfg.Channels, err = channels.Build(channels.Config{
+			KonataURL: cfg.SecurityKonataURL, KonataTokenSecret: cfg.SecurityTokenSecret,
+			WebhookURLSecret: cfg.SecurityWebhookURLSecret, WebhookTokenSecret: cfg.SecurityWebhookTokenSecret,
+		}, channels.Deps{Client: o.client, Secrets: a.Secrets, Clock: clk}); err != nil {
+			return nil, err
 		}
 	}
 	if a.Security, err = security.New(securityCfg); err != nil {

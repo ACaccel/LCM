@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ACaccel/lcm/internal/app"
 	"github.com/ACaccel/lcm/internal/auth"
 	"github.com/ACaccel/lcm/internal/config"
 	"github.com/ACaccel/lcm/internal/security"
@@ -133,6 +134,114 @@ func TestSecurityHTTPKonataRestartIntegration(t *testing.T) {
 		t.Fatalf("missing recovery: %s", w.Body.String())
 	}
 	request("GET", "/security/incidents?cursor=invalid", "", admin, 400)
+}
+
+func TestSecurityChannelsFanOutAndSettings(t *testing.T) {
+	t.Setenv("LCM_SECRET_KONATA_NOTIFY_KEY", "synthetic-relay-key")
+	t.Setenv("LCM_SECRET_SECURITY_HOOK_TOKEN", "synthetic-hook-token")
+	var mu sync.Mutex
+	hookFail := true
+	var hookKeys, relayPaths []string
+	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		relayPaths = append(relayPaths, r.URL.Path)
+		mu.Unlock()
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	defer relay.Close()
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Method != "POST" || r.Header.Get("Authorization") != "Bearer synthetic-hook-token" {
+			t.Errorf("invalid webhook request")
+		}
+		hookKeys = append(hookKeys, r.Header.Get("Idempotency-Key"))
+		if hookFail {
+			w.WriteHeader(502)
+		}
+	}))
+	defer hook.Close()
+	t.Setenv("LCM_SECRET_SECURITY_HOOK_URL", hook.URL+"/synthetic-path-token")
+	h := newHarness(t, func(o *testOpts) {
+		o.configure = func(c *config.Config) {
+			c.SecurityEnabled = true
+			c.SecurityMachineID = "configured-identity"
+			c.SecurityKonataURL = relay.URL + "/notifications/security-alerts"
+			c.SecurityTokenSecret = "konata-notify-key"
+			c.SecurityWebhookURLSecret = "security-hook-url"
+			c.SecurityWebhookTokenSecret = "security-hook-token"
+		}
+	})
+	if got := h.app.Security.ChannelKinds(); strings.Join(got, ",") != "konata,webhook" {
+		t.Fatalf("channels: %v", got)
+	}
+	settings, err := h.app.Security.Settings(h.ctx)
+	if err != nil || !settings.NotificationConfigured || len(settings.NotificationChannels) != 2 {
+		t.Fatalf("settings: %+v %v", settings, err)
+	}
+	if _, err = h.app.Resources.Put(h.ctx, []byte(`{"apiVersion":"lcm/v2","kind":"Resource","metadata":{"name":"workstation"},"spec":{"type":"machine","adapter":"local"}}`), 0); err != nil {
+		t.Fatal(err)
+	}
+	record, err := h.app.Machines.Get(h.ctx, "workstation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = h.app.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	configure := func(c *config.Config) {
+		c.SecurityEnabled = true
+		c.SecurityMachineID = record.ID
+		c.SecurityKonataURL = relay.URL + "/notifications/security-alerts"
+		c.SecurityTokenSecret = "konata-notify-key"
+		c.SecurityWebhookURLSecret = "security-hook-url"
+		c.SecurityWebhookTokenSecret = "security-hook-token"
+	}
+	h.app = h.open(testOpts{dir: h.dir, clk: h.clk, runner: h.runner, configure: configure})
+	receipt, err := h.app.Security.Ingest(h.ctx, security.Event{EventID: "fan-out", MachineID: record.ID, Source: "auditd", Fingerprint: "sudoers-write", Status: "firing", Severity: "critical", Summary: "Synthetic protected configuration modification", ObservedAt: h.clk.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = h.app.Security.Deliver(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	status, err := h.app.Security.Status(h.ctx)
+	if err != nil || status.Pending != 1 || status.LastError != "Delivery failed on webhook; retry scheduled" {
+		t.Fatalf("a failing webhook must keep the item due: %+v %v", status, err)
+	}
+	mu.Lock()
+	hookFail = false
+	mu.Unlock()
+	h.clk.Advance(5 * time.Minute)
+	if err = h.app.Security.Deliver(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if status, err = h.app.Security.Status(h.ctx); err != nil || status.Pending != 0 || status.Failed != 0 {
+		t.Fatalf("both channels accepted: %+v %v", status, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	wantKey := receipt.IncidentID + ":1"
+	if len(hookKeys) != 2 || hookKeys[0] != wantKey || hookKeys[1] != wantKey || len(relayPaths) != 2 {
+		t.Fatalf("webhook keys %v relay paths %v", hookKeys, relayPaths)
+	}
+}
+
+func TestSecurityWebhookSecretFailsStartup(t *testing.T) {
+	h := newHarness(t)
+	cfg := config.Default()
+	cfg.DataDir = t.TempDir()
+	cfg.Listen = "127.0.0.1:0"
+	cfg.Systemctl, cfg.Docker, cfg.Git = "systemctl", "docker", "git"
+	cfg.SystemctlPrivilege = config.NoPrivilege
+	cfg.SecurityEnabled = true
+	cfg.SecurityMachineID = "configured-identity"
+	cfg.SecurityWebhookURLSecret = "missing-security-hook"
+	a, err := app.New(h.ctx, cfg, app.WithClock(h.clk), app.WithRunner(h.runner), app.WithLogger(testLogger(t)))
+	if err == nil {
+		_ = a.Close(h.ctx)
+		t.Fatal("a missing webhook URL secret started the app")
+	}
 }
 
 // The actual Machine manager resolves unprefixed strings as names, not IDs.

@@ -17,7 +17,7 @@ import { s, sec, secLabels } from "../../strings";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const incident: Incident = { seq: 1, id: "incident-1", machineId: "machine-1", service: "", source: "aide", fingerprint: "aide-change", state: "firing", severity: "warning", summary: "Integrity differs", openedAt: "2026-11-02T01:00:00Z", observedAt: "2026-11-02T01:01:00Z", updatedAt: "2026-11-02T01:01:00Z", occurrences: 2, revision: 2, delivery: "sent", lastError: "", handling: { version: 0, acknowledged: false, note: "", silenceUntil: null, updatedAt: null, updatedBy: "" }, tier: "immediate", endedAt: null, title: { code: "security.aideChanged", params: {}, message: "File integrity changes detected (AIDE)" }, detail: { code: "", params: {}, message: "" } };
-const settings: SecuritySettings = { version: 3, notificationsEnabled: true, cooldownSeconds: 900, minimumSeverity: "info", preset: "important", graceSeconds: 900, rootEnabled: true, notificationConfigured: true, maxSilenceSeconds: 86400 };
+const settings: SecuritySettings = { version: 3, notificationsEnabled: true, cooldownSeconds: 900, minimumSeverity: "info", preset: "important", graceSeconds: 900, rootEnabled: true, notificationConfigured: true, notificationChannels: ["konata"], maxSilenceSeconds: 86400 };
 const host: HostStatus = { configured: true, available: true, reason: "", machineId: "machine-1", effectiveDigest: "digest-1", capabilities: [{ action: "aide.schedule", enabled: true, reason: "" }, { action: "audit.profile", enabled: true, reason: "" }, { action: "aide.check", enabled: true, reason: "" }], aide: { targets: null, result: "clean", lastRunAt: null, nextRunAt: null, baselineCreatedAt: null, baselineDigest: null, schedule: { hour: 4, minute: 20 }, profiles: [], reportSummary: null }, audit: { enabled: 1, lost: 0, backlog: 0, rulesLoaded: true, profiles: [{ name: "core", enabled: true, required: true }, { name: "optional", enabled: true, required: false }] }, nginx: { mode: null, dryRunOnly: true, r11Approved: false, limits: [] }, collector: { observedAt: null, lastDelivery: null, queued: null, dropped: null, deliveryError: null, health: {} } };
 function wrap(node: ReactNode, initial = "/security/incidents") {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -320,8 +320,14 @@ describe("notification operations", () => {
     fireEvent.change(screen.getByLabelText(sec.ui.notify.grace), { target: { value: "60" } }); expect(save.disabled).toBe(false);
   });
   it("respects root disable and unconfigured destination", () => {
-    render(wrap(<SettingsForm settings={{ ...settings, rootEnabled: false, notificationConfigured: false }} />));
+    render(wrap(<SettingsForm settings={{ ...settings, rootEnabled: false, notificationConfigured: false, notificationChannels: [] }} />));
     expect(screen.getByText(sec.rootDisabled)).toBeTruthy(); expect(screen.getByText(new RegExp(sec.ui.notify.destinationOff))).toBeTruthy(); expect((screen.getByRole("button", { name: sec.saveSettings }) as HTMLButtonElement).disabled).toBe(true);
+  });
+  it("names every configured channel and links to the channel docs", () => {
+    render(wrap(<SettingsForm settings={{ ...settings, notificationChannels: ["konata", "webhook"] }} />));
+    expect(screen.getByText(new RegExp(`${sec.ui.notify.destinationOn} ${sec.ui.notify.channels.konata}${s.punct.list}${sec.ui.notify.channels.webhook}$`))).toBeTruthy();
+    expect(screen.queryByText(new RegExp(sec.ui.notify.destinationOff))).toBeNull();
+    expect((screen.getByRole("link", { name: sec.ui.notify.destinationLink }) as HTMLAnchorElement).href).toContain("security.md#notification-channels");
   });
   it("persists test identity before a lost POST response and queries it after remount", async () => {
     const posts: string[] = []; const reads: string[] = [];

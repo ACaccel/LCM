@@ -615,7 +615,7 @@ sudo bin/lcm host security revert --apply [--transaction <id>]
 - Revert undoes the last transaction when no file it changed was changed since; otherwise it names the file and changes nothing. Exactly one of `--check` and `--apply` is required.
 - Files the helper rewrites on purpose after install (its policy and files whose current content the policy pins: Nginx zones and hooks, AIDE schedule, optional audit rules) do not block a revert. A hand edit does not match the pin and still does.
 - When the revert of an install removes the component, it also removes the optional files the helper wrote since (and unloads their audit watches). Then it removes what host setup installed around it: the sudoers rule, the `lcm.service` drop-in and the settings file the drop-in loads, followed by a restart of `lcm.service`.
-- A drop-in that differs from what host setup wrote stays, with its settings file. A settings file with other settings (such as the Konata delivery) stays too, unread once the drop-in is gone.
+- A drop-in that differs from what host setup wrote stays, with its settings file. A settings file with other settings (such as a notification channel) stays too, unread once the drop-in is gone.
 - After a revert, data written since (reports, rotation state, recorded permissions), installed packages and the account stay. Revoke the ingest token in LCM.
 - The newest 10 transactions are kept; older ones, with their file copies (which can include an ingest token), are deleted.
 

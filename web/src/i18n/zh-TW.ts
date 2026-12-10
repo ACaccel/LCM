@@ -1340,7 +1340,7 @@ const sec = {
   
   opened: "首次發生", updated: "最近更新", occurrences: "次數", delivery: "投遞", handling: "人工處理", saveHandling: "儲存事件處理", acknowledged: "已確認", notAcknowledged: "未確認",
   reason: "原因／註記", reasonHelp: "必填，1～500 字元。人工確認不會將偵測狀態改為恢復。", acknowledge: "確認已讀", silenceMinutes: "暫停分鐘數", silenceUntil: "暫停通知至", history: "處理紀錄", settingsHistory: "通知設定版本紀錄（最近 100 筆）", actor: "操作者", version: "版本", noHistory: "尚無人工處理紀錄。", emptyIncidents: "此條件下沒有事件。", close: "關閉", more: "載入更多", invalidReason: "請填寫 1～500 字元的原因。", conflict: "資料已由其他操作者更新，請重新載入後確認，系統不會自動覆寫。", saved: "已儲存", detectionHelp: "這裡的處理只影響「需要處理」清單與通知，不會停止偵測或收集。", noDetail: "選擇事件以查閱詳情。",
-  window: "時間區間", oneHour: "最近 1 小時", day: "最近 24 小時", week: "最近 7 天", category: "路由分類", requests: "請求數", rate: "每秒請求數", status429: "請求過多（429）", status5xx: "伺服器錯誤（5xx）", dryRun: "超量請求（未阻擋）", average: "平均回應時間", maximum: "最長回應時間", requestBytes: "收到的資料量", responseBytes: "送出的資料量", noTraffic: "這段時間沒有收到流量資料，不代表沒有流量。", gaps: "只統計這台主機經由 Nginx 轉給各服務的請求。回應時間是服務開始回應所花的時間；流量限制目前只記錄、不阻擋。", coverage: "資料涵蓋", period: "時段", chartTable: "各時段數字（新的在上）", chartHelp: "可用左右方向鍵逐一查看各時段；空白表示沒有資料。", chartPoint: "觀測值", rateHelp: "每秒請求數以有資料的秒數計算；資料涵蓋是這個時段中有收到資料的比例。", updatedWindow: "更新時間區間", cooldown: "冷卻秒數", minimumSeverity: "最低通知級別", notificationsEnabled: "啟用資安通知", rootDisabled: "root 設定已停用資安模組，網頁不能覆寫。", saveSettings: "儲存通知設定", test: "發送標示為測試的通知", testHelp: "會實際送出一則標示為測試的 Discord 訊息，之後自動標為已恢復。查詢結果不會再送一次。", confirmedTest: "我確認要發送測試通知", testState: "測試狀態", queryTest: "查詢既有測試", uncertain: "要求可能已被接受；請先查詢原操作，勿建立新要求。", testReceipt: "測試事件", severityLabels: { info: "資訊", warning: "警告", critical: "嚴重" }, stateLabels: { firing: "異常中", resolved: "已恢復", ended: "已結束", retired: "已退役" },
+  window: "時間區間", oneHour: "最近 1 小時", day: "最近 24 小時", week: "最近 7 天", category: "路由分類", requests: "請求數", rate: "每秒請求數", status429: "請求過多（429）", status5xx: "伺服器錯誤（5xx）", dryRun: "超量請求（未阻擋）", average: "平均回應時間", maximum: "最長回應時間", requestBytes: "收到的資料量", responseBytes: "送出的資料量", noTraffic: "這段時間沒有收到流量資料，不代表沒有流量。", gaps: "只統計這台主機經由 Nginx 轉給各服務的請求。回應時間是服務開始回應所花的時間；流量限制目前只記錄、不阻擋。", coverage: "資料涵蓋", period: "時段", chartTable: "各時段數字（新的在上）", chartHelp: "可用左右方向鍵逐一查看各時段；空白表示沒有資料。", chartPoint: "觀測值", rateHelp: "每秒請求數以有資料的秒數計算；資料涵蓋是這個時段中有收到資料的比例。", updatedWindow: "更新時間區間", cooldown: "冷卻秒數", minimumSeverity: "最低通知級別", notificationsEnabled: "啟用資安通知", rootDisabled: "root 設定已停用資安模組，網頁不能覆寫。", saveSettings: "儲存通知設定", test: "發送標示為測試的通知", testHelp: "會實際送出一則標示為測試的通知到每個通知管道，之後自動標為已恢復。查詢結果不會再送一次。", confirmedTest: "我確認要發送測試通知", testState: "測試狀態", queryTest: "查詢既有測試", uncertain: "要求可能已被接受；請先查詢原操作，勿建立新要求。", testReceipt: "測試事件", severityLabels: { info: "資訊", warning: "警告", critical: "嚴重" }, stateLabels: { firing: "異常中", resolved: "已恢復", ended: "已結束", retired: "已退役" },
   aide: "檔案完整性（AIDE）", audit: "稽核紀錄（auditd）", nginx: "網站流量限制（Nginx）", collector: "收集器", lastRun: "上次比對", baseline: "基準建立時間", digest: "主機設定雜湊", baselineDigest: "基準雜湊", report: "最近一次比對結果", targets: "比對的檔案與目錄", queue: "等待送出", dropped: "已丟棄", lost: "遺失的稽核紀錄", backlog: "等待處理的稽核紀錄", rulesLoaded: "規則已載入",
   required: "必要，不能移除", hour: "小時", minute: "分鐘", r11: "已在主機核准啟用限流", preview: "預覽變更", previewTitle: "確認主機變更", previewExpires: "預覽到期", localApproval: "此操作需要後續本機 sudo 核准。", confirmHost: "我已審閱差異、作用範圍與原因", applyHost: "套用已預覽的變更", cancel: "取消", operation: "主機操作", operations: "操作紀錄", operationEmpty: "尚無主機操作紀錄。", queryOperation: "查詢操作", operationId: "操作編號", collectionHealth: "各收集來源狀態", previewStale: "生效版本已變更或預覽已到期，請重新預覽。", invalidNumber: "請確認數值範圍。", retainAttempt: "原要求已保留在此瀏覽器，重新整理後可繼續查詢。", storageError: "無法保存操作編號，未送出變更。請允許此網站使用瀏覽器儲存空間。", operationStates: { prepared: "已準備", running: "執行中", succeeded: "已驗證成功", failed: "失敗", indeterminate: "結果未確定", "awaiting-local-approval": "等待本機核准" },
 
@@ -1360,7 +1360,7 @@ const sec = {
       notificationsOn: (preset: string) => `通知已開啟（${preset}）`,
       checked: (ago: string) => `${ago}檢查`,
       details: "詳細",
-      queueHelp: "資安通知送往 Konata 前會先放進佇列，送不出去時會重試；這裡是佇列目前的狀況。",
+      queueHelp: "資安通知送往通知管道前會先放進佇列，送不出去時會重試；這裡是佇列目前的狀況。",
     },
     presetShort: { important: "只通報重要事件", all: "通報所有事件" },
     tier: {
@@ -1501,10 +1501,11 @@ const sec = {
       grace: "持續多久才通知（秒）",
       graceHelp: "例行狀況持續超過這段時間才通知。60 到 86400 秒，預設 900（15 分鐘）。",
       destination: "通知管道（選用）",
-      destinationOn: "已設定，經由通知轉發服務送出",
+      destinationOn: "送往",
+      channels: { konata: "Konata 轉發服務", webhook: "Webhook" } as Record<string, string>,
       destinationOff: "未設定，事件照常記錄在這裡，只是不另外送出通知",
-      destinationHelp: "通知轉發服務是另外部署的選用服務，例如把通知轉到 Discord 的 Konata。網址和金鑰寫在主機的 LCM 環境檔，網頁不能修改，避免能登入主控台的人把通知改送到別處。",
-      destinationLink: "規格、設定與移除方式",
+      destinationHelp: "通知的目的地與金鑰寫在主機的 LCM 環境檔與 secret，網頁不能修改，避免能登入主控台的人把通知改送到別處。",
+      destinationLink: "通知管道、設定與移除方式",
       testSummary: "測試通知",
     },
   },
