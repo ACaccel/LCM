@@ -395,7 +395,7 @@ describe("resource list", () => {
     await screen.findByRole("link", { name: "workstation" });
     await userEvent.click(within(screen.getByRole("group", { name: "檢視" })).getByRole("button", { name: "拓撲" }));
     expect(where()).toBe("/resources?view=topology");
-    expect(await screen.findByText(/資源之間宣告的關係/)).toBeTruthy();
+    expect(await screen.findByText(/箭頭由宣告者指向目標/)).toBeTruthy();
     expect(screen.queryByRole("group", { name: "型別" })).toBeNull();
     await userEvent.click(within(screen.getByRole("group", { name: "檢視" })).getByRole("button", { name: "清單" }));
     expect(await screen.findByRole("link", { name: "workstation" })).toBeTruthy();

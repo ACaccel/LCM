@@ -178,7 +178,6 @@ export function BulkActionDialog({ names, action, onClose }: { names: string[]; 
                         <ImpactList impact={st.impact} />
                       </div>
                     ))}
-                  <p className="meta">{s.impact.confirmNote}</p>
                 </div>
               )}
             </>

@@ -255,7 +255,6 @@ function CreateDialog({ types, initialType, onClose }: { types: ResourceType[]; 
     >
       {editing ? (
         <div className="stack">
-          <p className="meta">{s.resources.createHelp}</p>
           {descriptor?.needsConnection && <p className="meta">{s.resources.connectionHelp}</p>}
           <YamlEditor value={text} onChange={setText} ariaLabel={s.common.resourceYaml} />
           {validate.data && <ValidationReport {...validate.data} />}

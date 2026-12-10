@@ -48,7 +48,6 @@ export function DeploymentChart({ items }: { items: readonly Deployment[] }) {
         <BarSeries times={shown.map((_, i) => i)} barMs={1} series={[{ name: s.common.duration, color: (i) => OUTCOME_COLOR[shown[i]?.outcome ?? "running"], values: durations }]} />
       </ChartFrame>
       <ChartKey items={(["succeeded", "failed", "running"] as const).map((o) => ({ name: s.deployments.outcomes[o], color: OUTCOME_COLOR[o], swatch: true }))} />
-      <p className="meta">{s.chart.deploy.help}</p>
     </div>
   );
 }

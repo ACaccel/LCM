@@ -208,7 +208,6 @@ export function PolicySettings({ model, spec, apply, issues }: { model: PolicyMo
           </select>
         </div>
       </div>
-      <p className="meta">{s.editor.layoutNote}</p>
       <p className="meta">{s.editor.deleteHint}</p>
     </div>
   );

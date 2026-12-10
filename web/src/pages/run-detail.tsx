@@ -387,7 +387,6 @@ export function RunDetailPage() {
 
           <section className="panel stack">
             <h2>{s.chart.gantt.title}</h2>
-            <p className="meta">{s.chart.gantt.help}</p>
             <RunGantt nodes={run.nodes} selected={selected} onSelect={setSelected} now={now} />
           </section>
         </>

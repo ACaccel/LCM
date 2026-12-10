@@ -167,17 +167,12 @@ function RelatedLine({ detail }: { detail: ResourceDetail }) {
 function TechnicalDetails({ detail }: { detail: ResourceDetail }) {
   return (
     <Disclosure
-      summary={
-        <>
-          {s.common.technicalDetails} <span className="meta">{s.resource.technicalHint}</span>
-        </>
-      }
+      summary={s.common.technicalDetails}
     >
       <dl className="kv">
         <dt>{s.resource.id}</dt>
         <dd>
           <code>{detail.id}</code>
-          <div className="meta">{s.resource.hints.id}</div>
         </dd>
         {detail.connection && (
           <>
@@ -196,7 +191,6 @@ function TechnicalDetails({ detail }: { detail: ResourceDetail }) {
                   <Tag key={k}>{`${k}=${v}`}</Tag>
                 ))}
               </div>
-              <div className="meta">{s.resource.hints.labels}</div>
             </dd>
           </>
         )}
@@ -206,10 +200,7 @@ function TechnicalDetails({ detail }: { detail: ResourceDetail }) {
           <div className="meta">{s.resource.hints.configVersion}</div>
         </dd>
         <dt>{s.resource.created}</dt>
-        <dd>
-          {formatDateTime(detail.createdAt)}
-          <div className="meta">{s.resource.hints.created}</div>
-        </dd>
+        <dd>{formatDateTime(detail.createdAt)}</dd>
         <dt>{s.resource.managedBy}</dt>
         <dd>
           <div className="row tight">
@@ -220,10 +211,7 @@ function TechnicalDetails({ detail }: { detail: ResourceDetail }) {
         {detail.stateSince && (
           <>
             <dt>{s.resource.stateSince}</dt>
-            <dd>
-              {formatDateTime(detail.stateSince)}
-              <div className="meta">{s.resource.hints.stateSince}</div>
-            </dd>
+            <dd>{formatDateTime(detail.stateSince)}</dd>
           </>
         )}
         {detail.service?.route?.siteSha256 && (

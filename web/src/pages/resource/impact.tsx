@@ -82,7 +82,6 @@ export function ImpactAcknowledgement({ state }: { state: ImpactAck }) {
       <strong>{s.impact.title}</strong>
       <p>{s.impact.intro}</p>
       <ImpactList impact={imp} />
-      <p className="meta">{s.impact.confirmNote}</p>
     </div>
   );
 }

@@ -112,7 +112,6 @@ export function RelationsTab({ detail }: { detail: ResourceDetail }) {
       <h2>{s.relations.title}</h2>
       <p>{managed ? s.relations.none : s.relations.empty}</p>
       <p className="meta">{s.relations.help}</p>
-      <p className="meta">{s.relations.noneHelp}</p>
     </section>
   );
   return (

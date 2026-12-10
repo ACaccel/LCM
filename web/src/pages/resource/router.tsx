@@ -253,7 +253,6 @@ export function RouterControls({ resource, selector, power }: { resource: Resour
 export function RouterOperationsTab({ resource, selector, power }: { resource: ResourceDetail; selector: string; power: PowerControl }) {
   return (
     <div className="stack">
-      <p className="meta">{s.machine.refreshNote}</p>
       <RouterControls resource={resource} selector={selector} power={power} />
       <OperationsList resource={selector} />
     </div>

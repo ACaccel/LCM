@@ -130,7 +130,6 @@ export function MachineOperationsTab({ resource, selector, power }: { resource: 
   const active = maintenance.data?.maintenance;
   return (
     <div className="stack">
-      <p className="meta">{s.machine.refreshNote}</p>
       <IdentityPanel resource={resource} />
       <section className="panel stack">
         <h2>{s.machine.maintenance}</h2>

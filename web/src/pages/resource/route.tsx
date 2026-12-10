@@ -21,7 +21,7 @@ export function routeDuration(v: string): string {
 /** One group of a route section: a heading, what the group does, its lines and an optional full text kept closed. */
 export interface RouteGroup {
   group: string;
-  help: string;
+  help?: string;
   lines: string[];
   detail?: string;
 }
@@ -50,11 +50,10 @@ export function routeLines(route: ServiceRoute): RouteGroup[] {
     if (lines.length > 0) out.push({ group: s.route.static, help: s.route.staticHelp, lines });
   }
   const redirects = (route.redirects ?? []).map((r) => s.route.redirect(r.from, r.to, r.code ?? 301));
-  if (redirects.length > 0) out.push({ group: s.route.redirects, help: s.route.redirectsHelp, lines: redirects });
+  if (redirects.length > 0) out.push({ group: s.route.redirects, lines: redirects });
   if (route.headers?.csp) {
     out.push({
       group: s.route.headers,
-      help: s.route.headersHelp,
       lines: [s.route.csp(route.headers.cspReportOnly ?? false), s.route.cspHelp],
       detail: route.headers.csp,
     });
@@ -118,7 +117,7 @@ export function RoutePanel({ detail }: { detail: ResourceDetail }) {
           groups.map((g) => (
             <div key={g.group} className="stack">
               <h3>{g.group}</h3>
-              <p className="meta">{g.help}</p>
+              {g.help && <p className="meta">{g.help}</p>}
               <ul className="plain-list">
                 {g.lines.map((l) => (
                   <li key={l} className="list-item">
