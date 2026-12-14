@@ -1,0 +1,162 @@
+/* Settings: account rows, token tables, host and integration cards. */
+
+.set-narrow {
+  max-width: 760px;
+}
+
+.set-stack {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.set-note {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+
+.set-sub {
+  display: block;
+}
+
+.set-acts {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* A created token: the value in a field that selects on focus, the copy button beside it. */
+.set-secret {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.set-secret input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--mono);
+}
+
+.set-facts {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 6px var(--space-3);
+  margin: 0;
+  font-size: 13.5px;
+}
+
+.set-facts dt {
+  color: var(--muted);
+}
+
+.set-facts dd {
+  margin: 0;
+}
+
+/* Host and integrations */
+.set-section {
+  margin: 0 0 var(--space-3);
+  font-size: var(--fs-heading);
+}
+
+.set-section .note {
+  margin-left: var(--space-2);
+  font-size: var(--fs-small);
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.set-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  gap: var(--space-4);
+}
+
+.set-banner-line {
+  margin: 0 0 4px;
+}
+
+.set-command {
+  display: block;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--sunken);
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.set-files {
+  margin: 0;
+}
+
+.set-files li {
+  padding: 2px 0;
+  overflow-wrap: anywhere;
+}
+
+/* A line of text above the table of a flush card. */
+.set-pad {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+}
+
+.set-url {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.set-url code {
+  overflow-wrap: anywhere;
+}
+
+.set-endpoints td {
+  vertical-align: top;
+}
+
+.set-anchor {
+  scroll-margin-top: var(--space-4);
+}
+
+/* Host components in a side column: the update notice, then one row per component. */
+.hc-update {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  background: var(--warn-bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.hc-update .set-banner-line {
+  margin: 0;
+}
+
+.hc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hc-list li {
+  padding: 9px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.hc-list li:first-child {
+  border-top: none;
+}
+
+.hc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.hc-about {
+  margin: 0;
+  padding: 9px 14px;
+  border-top: 1px solid var(--border);
+}

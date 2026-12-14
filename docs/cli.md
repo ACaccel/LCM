@@ -27,7 +27,7 @@ The token is never a flag value, so it stays out of the process list and shell h
 
 A token file holds the token on its first non-empty line. It must be a regular file and must not be accessible to other users: a file with any permission bit for "other" is refused with a hint to run `chmod 600`.
 
-Create a token in the console (*Settings > API tokens*) or locally:
+Create a token in the console (*Settings > API and integrations*) or locally:
 
 ```sh
 bin/lcm token create --name cli > token && chmod 600 token
@@ -187,7 +187,7 @@ lcm add router gateway --connection home --address http://192.168.31.1 --with re
 
 | Command | Purpose |
 |---|---|
-| `lcm apply -f <file\|dir> [-f ...] [--dry-run] [--force]` | Apply Resource, Policy and Module documents. Prints the result and a diff per document, then a summary. `--dry-run` validates and shows the changes without applying them. `--force` also applies resources a config source owns; they stay owned and show as drifted ([policies.md](policies.md#policy-as-code)). |
+| `lcm apply -f <file\|dir> [-f ...] [--dry-run]` | Apply Resource, Policy and Module documents. Prints the result and a diff per document, then a summary. `--dry-run` validates and shows the changes without applying them. See [policies.md](policies.md#policy-as-code). |
 | `lcm validate -f <file\|dir> [-f ...]` | Check documents on the server without applying them. |
 | `lcm export [kind[/name]]` | Print documents as YAML. `kind` is `resource`, `policy` or `module`; without an argument, everything. |
 | `lcm convert -f <file\|dir> [-f ...]` | Print `lcm/v1` documents converted to `lcm/v2`. Runs offline, needs no server or token. Warnings go to standard error. See [policies.md](policies.md#converting-lcmv1-documents). |
@@ -201,10 +201,9 @@ lcm add router gateway --connection home --address http://192.168.31.1 --with re
 | Kind | Columns | Notes |
 |---|---|---|
 | `resources` | name, type, adapter, phase, state, health, version | `--type service\|machine\|router` filters. `@<id>` selects any incarnation, including an archived one. |
-| `policies` | name, version, deployed, paused, triggers, last run, managed by | |
+| `policies` | name, version, deployed, paused, triggers, last run | |
 | `runs` | id, policy, version, status, mode, created, error | |
 | `locks` | name, owner, acquired, expires | Listing only. |
-| `sources` | name, repo, branch, path, interval, enabled, last sync, commit, error | Config sources. |
 | `connections` | name, type, allowed actions, allowed resources, used by | Read only; see [resources.md](resources.md#connections). |
 | `backups <resource>` | backup ID, kind, started, outcome, restorable, size | Backup sets of a service. The ID is the `--backup-id` of `restore`. |
 
@@ -293,17 +292,6 @@ If the response is ambiguous, inspect `operations` and retry only with the same 
 | `lcm policy pause <name>` | Stop the policy's triggers from starting runs. Active runs continue. |
 | `lcm policy resume <name>` | Let the triggers start runs again. |
 
-## Config source commands
-
-`lcm source <command>` manages config sources, the Git repositories LCM syncs ([policies.md](policies.md#policy-as-code)).
-
-| Command | Purpose |
-|---|---|
-| `source add --name <n> --repo <url> [--branch b] [--path p] [--interval d] [--enabled=false]` | Register a source. `--interval` is a duration from `10s` to `24h`. Flags left out take the server defaults. |
-| `source delete <name>` | Remove a source and its clone. Documents it owned keep their content and are released. |
-| `source sync <name> [--wait]` | Request a sync now. `--wait` follows it and exits 1 when it failed. |
-| `source release <resource\|policy\|module> <name>` | End the Git ownership of one document. It keeps its content and later syncs no longer touch it. |
-
 ## Local commands
 
 These commands do not use the API:
@@ -343,8 +331,8 @@ Three more entry points exist for the host components and are not for interactiv
 | Status | Meaning |
 |---|---|
 | `0` | Success. |
-| `1` | Server or runtime error, including a failed run, action or sync with `--wait`, and `host apply` finding differences that need manual action. |
+| `1` | Server or runtime error, including a failed run or action with `--wait`, and `host apply` finding differences that need manual action. |
 | `2` | Usage error. The message is followed by the usage text. |
-| `3` | The command ran but documents were invalid or not applied (`apply`, `validate`, `convert`), or a `--check` command found changes pending (`host apply`, `host upgrade`, `host allow`, `host ingress revert`, `host security`). |
+| `3` | The command ran but documents were invalid or failed to apply (`apply`, `validate`, `convert`), or a `--check` command found changes pending (`host apply`, `host upgrade`, `host allow`, `host ingress revert`, `host security`). |
 
 Tables are plain aligned columns without colour, and times are shown in local time. Errors go to standard error as `lcm: <message>`.

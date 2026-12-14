@@ -3,6 +3,7 @@ package auth_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -427,5 +428,38 @@ func TestActorContext(t *testing.T) {
 	}
 	if !auth.KindAI.Valid() || auth.Kind("root").Valid() {
 		t.Fatal("Kind.Valid")
+	}
+}
+
+// Stored actors read as names: users and tokens resolve, anything else is
+// shown as stored.
+func TestActorName(t *testing.T) {
+	db := storetest.Open(t)
+	svc, err := auth.NewService(db, audit.New(db), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := auth.WithActor(context.Background(), auth.CLI)
+	if _, err := svc.SetPassword(ctx, "ada", testPassword); err != nil {
+		t.Fatal(err)
+	}
+	var userID int64
+	if err := db.Reader().QueryRowContext(ctx, `SELECT id FROM users WHERE username = 'ada'`).Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	tok, _, err := svc.CreateToken(ctx, "ci", auth.ScopeIngest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for in, want := range map[string]string{
+		fmt.Sprintf("user:%d", userID):  "ada",
+		fmt.Sprintf("token:%d", tok.ID): "ci",
+		"user:999":                      "user:999",
+		"system:retention":              "system:retention",
+		"malformed":                     "malformed",
+	} {
+		if got := auth.ActorName(ctx, db.Reader(), in); got != want {
+			t.Errorf("ActorName(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

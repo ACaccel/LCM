@@ -463,6 +463,14 @@ def number(value, maximum=10**12):
     return value if integer(value, 0, maximum) else None
 
 
+def systemd_local_time(text):
+    """UTC ISO time of a `systemctl show` timestamp, which prints host-local time with a zone abbreviation."""
+    # The abbreviation can be ambiguous or not a name at all (+08), so the
+    # time is read as host-local, the zone this process shares with systemctl.
+    local = dt.datetime.strptime(text.rsplit(' ', 1)[0], '%a %Y-%m-%d %H:%M:%S')
+    return local.astimezone(dt.timezone.utc).isoformat().replace('+00:00', 'Z')
+
+
 class Controls:
     def __init__(self):
         self.policy = read_json(POLICY)
@@ -528,8 +536,7 @@ class Controls:
         try:
             next_run = run(['/usr/bin/systemctl', 'show', 'workstation-security-aide.timer', '--property=NextElapseUSecRealtime', '--value']).strip()
             if next_run and next_run != 'n/a':
-                parsed = dt.datetime.strptime(next_run, '%a %Y-%m-%d %H:%M:%S %Z').replace(tzinfo=dt.timezone.utc)
-                aide['nextRunAt'] = parsed.isoformat().replace('+00:00', 'Z')
+                aide['nextRunAt'] = systemd_local_time(next_run)
         except (ValueError, OSError, Failure, subprocess.SubprocessError):
             pass
         try:

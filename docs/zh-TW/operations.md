@@ -22,7 +22,7 @@
 | `LCM_SESSION_TTL` / `--session-ttl` | `168h` | 登入 session 的存活時間 |
 | `LCM_TRUSTED_PROXIES` / `--trusted-proxies` | 空 | reverse proxy 的 CIDR 前綴（或單一位址），以逗號分隔。只有當對端是其中之一時，登入失敗才依最右邊、且不是受信任 proxy 的 `X-Forwarded-For` 位址計算；為空時使用對端位址。無效的項目會讓啟動失敗 |
 | `LCM_ENGINE_WORKERS` / `--engine-workers` | `0` | Policy engine 的 worker pool 大小；`0` 代表 `max(GOMAXPROCS*2, 4)`（最多 1024） |
-| `LCM_AUTOMATION` / `--automation` | `on` | `off` 會啟動 controller，但不恢復被中斷的 policy run，也不啟動 policy trigger 與設定同步（所以也沒有 self-deploy）；API、觀測與保留作業仍會執行。`lcm host upgrade` 在它的驗證啟動時會設定這個值，並拒絕設定了它的 `lcm.env`（[升級](#lcm-host-upgrade)） |
+| `LCM_AUTOMATION` / `--automation` | `on` | `off` 會啟動 controller，但不恢復被中斷的 policy run，也不啟動 policy trigger（所以也沒有 self-deploy）；API、觀測與保留作業仍會執行。`lcm host upgrade` 在它的驗證啟動時會設定這個值，並拒絕設定了它的 `lcm.env`（[升級](#lcm-host-upgrade)） |
 | `LCM_GITHUB_WEBHOOK_SECRET` / `--github-webhook-secret` | 空 | 用來驗證 `POST /api/v1/hooks/github` 上 GitHub push webhook 的機密名稱（不是值）；為空時該端點需要 API token（[api.md](api.md#入站端點)） |
 
 ### 檔案、機密與程式
@@ -63,7 +63,7 @@
 | `LCM_RUN_RETENTION_KEEP` / `--run-retention-keep` | `200` | 每個 policy 不論時間都保留的已完成 run 數量 |
 | `LCM_RUN_RETENTION_AGE` / `--run-retention-age` | `720h` | 比這個時間新的已完成 run 會保留；較舊的，超出最新 N 筆之外的會被刪除 |
 | `LCM_DEPLOYMENT_RETENTION_KEEP` / `--deployment-retention-keep` | `100` | 每個服務保留的部署紀錄數量。已完成動作的冪等性紀錄依 run 的保留時間處理 |
-| `LCM_VERSION_RETENTION_KEEP` / `--version-retention-keep` | `50` | 每份 Resource、Policy 與 Module 文件保留的版本數量。較舊的版本會被刪除，除非仍在使用中：目前版本或已部署的版本、已儲存的 run 所使用的版本，以及設定同步最後套用的版本 |
+| `LCM_VERSION_RETENTION_KEEP` / `--version-retention-keep` | `50` | 每份 Resource、Policy 與 Module 文件保留的版本數量。較舊的版本會被刪除，除非仍在使用中：目前版本或已部署的版本、以及已儲存的 run 所使用的版本 |
 | `LCM_OPERATION_RETENTION` / `--operation-retention` | `2160h` | 已完成的機器/路由器操作、資安元件的主機操作與通知測試 episode 在最後一次更新之後的保留時間，也是稽核日誌中例行資安項目（收集、接收與清理，包括本機與遠端機器）的保留時間。未解決、執行中與無法判定的操作會保留到它們結束為止 |
 | `LCM_FAILED_LOGIN_RETENTION_KEEP` / `--failed-login-retention-keep` | `10000` | 保留的登入失敗稽核項目數量，最舊的先移除。其他每一筆稽核項目都永久保留，但例行資安項目除外（見 `LCM_OPERATION_RETENTION`） |
 | `LCM_SELF_BACKUP_KEEP` / `--self-backup-keep` | `7` | LCM 自己的資料庫與機密備份保留在 `<data dir>/backups` 的天數，每天一份（0 到 366）；`0` 會關閉備份（[備份與還原](#備份與還原)） |
@@ -91,7 +91,7 @@
 
 固定版本的機器 helper 與 deploy helper 沒有內嵌版本。狀態檢查只看它們的擁有者與權限並顯示摘要，而 `host apply` 會以它所屬的、經過審查的建置取代它們。
 
-LCM 本身絕不會變更 root 檔案。當自行部署的 commit 變動了主機檔案時，`lcm host status` 會顯示 `outdated`。檢視變更後，在更新過的、經過審查的 checkout 中執行 `make build && sudo bin/lcm host apply`（[install.md](install.md#重新執行與檢查)）。資安元件的升級方式相同（[host-components.md](host-components.md#security-component)）。
+LCM 本身絕不會變更 root 檔案。當自行部署的 commit 變動了主機檔案時，`lcm host status` 會顯示 `outdated`。檢視變更後，在更新過的、經過審查的 checkout 中執行 `make build && sudo bin/lcm host apply`（[install.md](install.md#重新執行與檢查)）。資安元件的升級方式相同（[host-components.md](host-components.md#security-component)）。主控台在本機的「設定」分頁顯示同一份比對，其他分頁則顯示提示（[主控台](console.md#設定分頁)）。
 
 升級指令只安裝二進位檔。當建置同時變動了內嵌的主機檔案（例如 `self-install` 腳本）時，`core` 會顯示 `outdated`，直到 `sudo bin/lcm host apply` 安裝它們為止。
 
@@ -105,7 +105,6 @@ LCM 本身絕不會變更 root 檔案。當自行部署的 commit 變動了主�
 | `controller.lock` | `serve` 持有的獨占檔案鎖。同一個目錄上的第二個 controller 會被拒絕。絕不要刪除或取代它來繞過鎖 |
 | `secrets/` | 機密檔案，除非 `LCM_SECRETS_DIR` 把它們移到別處 |
 | `calendars/` | `trigger.cron` 的行事曆檔案 |
-| `sources/` | LCM 自己 clone 的設定來源儲存庫。可以安全刪除；之後會重新 fetch |
 | `work/<name>` | 每個有來源的服務的建置 checkout。刪除後會在下一次部署時重新 clone；備份與作業會在其中執行，所以只有在建置輸出可以丟棄時才刪除 |
 | `backups/`（權限 0700） | LCM 自己的備份，每次備份一個目錄，內含 `lcm.db`、`secrets/` 與 `manifest.json` |
 
@@ -149,7 +148,7 @@ LCM 絕不會自行還原。一般的同版本還原：
 之後：
 
 - 恢復自動化之前，先對帳機器操作與維護。資料庫備份可能早於一個已被接受的作業系統請求。
-- 保存在 git 設定來源中的資源與 policy 可以重建，但 Git 無法重建 runtime 狀態或電源收據。
+- 用 `lcm export` 匯出並保存在 Git 的定義可以用 `lcm apply` 重新套用，但 Git 無法重建 runtime 狀態或電源收據。
 - Root helper 的 ledger 是獨立的：保留它目前的狀態，絕不要用 controller 的備份將它回復。
 - 若要回復結構，請依[升級](#升級)進行。
 
@@ -213,7 +212,7 @@ sudo bin/lcm host upgrade
 - 備份安全：每個備份檔案都在其目錄之下開啟，它的大小、權限與擁有者取自已開啟的 descriptor，而該 descriptor 必須就是最初檢視的那個檔案；複製的結果會與所讀取的內容比對。在 preflight 以及已開啟的 descriptor 上，資料庫檔案都必須屬於 `lcm`、二進位檔必須屬於 root；其他情況都會被拒絕，而不是複製。已存在的同名備份集（同一秒內執行兩次）會被拒絕並保持原樣；只有這次執行所建立的備份集才會被移除。
 - 備份限制：在任何檔案之前，若剩餘空間會少於 8 MiB，或自 preflight 估算後 `/etc/lcm` 或機密成長超過 1 MiB，複製就會停止，並移除不完整的備份集。`etc-lcm/` 與 `secrets/` 保留權限但不保留擁有者（手動還原時要設定：`lcm` 擁有 secrets）；root 與 `lcm` 以外的擁有者的項目會被拒絕。
 - 健康：只有在 systemd 回報 unit 為 `active`，且 unit 的 control group 中有一個主行程，持有所有監聽 7800 埠的 IPv4 socket（透過 `/proc/net/tcp` 與 `/proc/<MainPID>/fd` 找出），並且在回應期間以及 unit 的 `RestartSec` 加一秒的穩定等待期間，行程與重新啟動次數（`NRestarts`）都相同時，才會計為健康。健康檢查埠上的另一個行程，或回應後立刻退出的行程，都無法通過。
-- 關閉自動化：runtime drop-in `/run/systemd/system/lcm.service.d/zz-lcm-upgrade.conf` 只為這次啟動設定 `LCM_AUTOMATION=off`，所以在檢查 migration 期間，被中斷的 run、policy trigger、設定同步與 self-deploy 都保持閒置。指令在啟動前會檢查 systemd 載入的實際生效（最後一個）`LCM_AUTOMATION` 是 `off`。透過 API 由管理員啟動的動作（手動 run、設定同步、生命週期動作）在這次啟動期間仍可運作，所以這段時間不應有人使用 console。
+- 關閉自動化：runtime drop-in `/run/systemd/system/lcm.service.d/zz-lcm-upgrade.conf` 只為這次啟動設定 `LCM_AUTOMATION=off`，所以在檢查 migration 期間，被中斷的 run、policy trigger 與 self-deploy 都保持閒置。指令在啟動前會檢查 systemd 載入的實際生效（最後一個）`LCM_AUTOMATION` 是 `off`。透過 API 由管理員啟動的動作（手動 run、生命週期動作）在這次啟動期間仍可運作，所以這段時間不應有人使用 console。
 - 標記：它在名稱旁邊以獨占方式建立，透過它的 descriptor 設定擁有者與權限，再 rename 蓋過名稱，所以 `lcm` 留在那裡的連結或檔案會被取代，而不會被跟隨。它只是記帳資訊：如果寫不進去，升級仍然成功，警告會指出手動記錄這次部署的指令（`lcm resource action lcm deploy --version <commit>`），而回復會移除標記。
 - 記錄：步驟 7 的重新啟動會讀取標記。當它指出的 commit 就是這個伺服器正在執行的版本時，伺服器會加入一筆 `lcm` 服務的成功部署，歸屬於系統 actor `host-upgrade`（動作為 `deploy`，記錄指出兩個建置，前一個版本取自 catalog），並移除標記。如果最新的成功部署已經是那個 commit，就不會新增；屬於其他建置的標記，或無法讀取的標記，會保持原樣並寫入記錄。之後 `version` 檢查會再次與 catalog 一致。
 
@@ -233,7 +232,7 @@ sudo bin/lcm host upgrade
 
 當 `lcm host upgrade` 無法執行（沒有 `host.json`、不尋常的配置、回復失敗），以及會變動結構或版本不明的升級時使用。
 
-1. 準備獨立的復原路徑，並停用新舊自動化，包括 self-deploy、已部署的 policy trigger 與設定同步。檢視並保留未解決的機器操作與閘門，因為舊的二進位檔可能無法辨識它們。不要只依賴新版本的閘門去約束較舊的 controller。
+1. 準備獨立的復原路徑，並停用新舊自動化，包括 self-deploy、已部署的 policy trigger。檢視並保留未解決的機器操作與閘門，因為舊的二進位檔可能無法辨識它們。不要只依賴新版本的閘門去約束較舊的 controller。
 2. 停止 LCM，並用具備 WAL 意識的流程（[手動備份](#手動備份)）取得一致的 migration 前資料庫備份，與準確對應的舊二進位檔、設定與機密配成一組。獨立的 root helper 收據要留在原處，不要把較早的 ledger 當作這一組的一部分還原。
 3. 手動安裝候選版本，並保留復原用的備份集。針對這個資料目錄啟動一個關閉自動化的 `serve` 行程，並在開啟自動化之前驗證 migration、資料完整性、API 健康、觀測、操作證據與維護閘門。
 4. 如果驗證失敗，停止新的 controller，並還原配對好的 migration 前資料庫、二進位檔與設定。

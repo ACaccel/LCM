@@ -24,7 +24,6 @@ func attentionKinds(items []map[string]any) []string {
 
 func TestAttention(t *testing.T) {
 	x := securitySite(t)
-	x.realGit()
 
 	if got := x.call("GET", v1+"/attention", nil).want(http.StatusOK).obj(); len(got["items"].([]any)) != 0 || got["truncated"] != false {
 		t.Fatalf("empty attention = %v", got)
@@ -61,19 +60,15 @@ func TestAttention(t *testing.T) {
 		t.Fatalf("run = %v", v)
 	}
 
-	// An external alert, and a config source that cannot be fetched.
+	// An external alert.
 	x.call("POST", v1+"/hooks/alerts/generic", `{"service":"api","alert":"Latency","status":"firing","severity":"warning"}`, bearer(x.ingest)).want(http.StatusAccepted)
-	x.call("POST", v1+"/config/sources", map[string]any{"name": "infra", "repo": t.TempDir() + "/missing"}).want(http.StatusCreated)
-	if src := x.syncSource("infra"); src["lastError"] == "" {
-		t.Fatalf("source = %v", src)
-	}
 
 	got := x.call("GET", v1+"/attention", nil).want(http.StatusOK)
 	items := got.items()
 	kinds := attentionKinds(items)
-	// Critical first; then newest first: the sync and the alert (now), the
-	// failed run (now), the warning incident (2 h ago).
-	if len(items) != 5 || items[0]["ref"] != crit || items[4]["ref"] != warn {
+	// Critical first; then newest first: the alert and the failed run (now),
+	// the warning incident (2 h ago).
+	if len(items) != 4 || items[0]["ref"] != crit || items[3]["ref"] != warn {
 		t.Fatalf("attention = %v", kinds)
 	}
 	byKind := map[string]map[string]any{}
@@ -85,9 +80,6 @@ func TestAttention(t *testing.T) {
 	}
 	if a := byKind["alert"]; a["subject"] != "api" || a["title"].(map[string]any)["params"].(map[string]any)["alert"] != "Latency" {
 		t.Errorf("alert item = %v", a)
-	}
-	if s := byKind["sync"]; s["ref"] != "infra" || s["title"].(map[string]any)["code"] != "attention.syncFailed" {
-		t.Errorf("sync item = %v", s)
 	}
 	if s := byKind["security"]; s["severity"] != "warning" || s["title"].(map[string]any)["code"] != "security.change" || s["count"] != float64(1) {
 		t.Errorf("security item = %v", s)
@@ -103,36 +95,5 @@ func TestAttention(t *testing.T) {
 		if it["kind"] == "run" {
 			t.Fatalf("run still listed: %v", it)
 		}
-	}
-}
-
-func TestAttentionConfigConflict(t *testing.T) {
-	x := newSite(t)
-	x.realGit()
-	repo := newTestRepo(t)
-	repo.commit(map[string]string{"lcm/web.yaml": serviceDoc("web", "")})
-	x.call("POST", v1+"/config/sources", map[string]any{"name": "infra", "repo": repo.remote, "path": "lcm"}).want(http.StatusCreated)
-	x.syncSource("infra")
-
-	// A local edit alone is drift, which the ownership page shows; a
-	// repository change on top of it is a conflict.
-	x.call("PUT", v1+"/resources/web", serviceDoc("web", "  relations: [{ type: dependsOn, target: local }]\n"), yamlBody(), ifMatch("1")).want(http.StatusOK)
-	if n := len(x.call("GET", v1+"/attention", nil).want(http.StatusOK).items()); n != 0 {
-		t.Fatalf("%d items for plain drift", n)
-	}
-	repo.commit(map[string]string{"lcm/web.yaml": serviceDoc("web", "  relations: [{ type: dependsOn, target: repo }]\n")})
-	x.syncSource("infra")
-	items := x.call("GET", v1+"/attention", nil).want(http.StatusOK).items()
-	if len(items) != 1 || items[0]["kind"] != "conflict" || items[0]["ref"] != "Resource/web" || items[0]["subject"] != "infra" {
-		t.Fatalf("attention = %v", items)
-	}
-	if d := items[0]["detail"].(map[string]any); d["code"] != "attention.conflictDetail" || len(d["params"].(map[string]any)["commit"].(string)) != 7 {
-		t.Errorf("detail = %v", d)
-	}
-
-	// Keeping the current content clears it.
-	x.call("POST", v1+"/config/ownership/resource/web/resolve", map[string]string{"use": "current"}).want(http.StatusOK)
-	if n := len(x.call("GET", v1+"/attention", nil).want(http.StatusOK).items()); n != 0 {
-		t.Fatalf("%d items after keeping current", n)
 	}
 }

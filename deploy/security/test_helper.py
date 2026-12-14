@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import time
 import stat
 import types
 import unittest
@@ -107,6 +108,14 @@ class HelperTests(unittest.TestCase):
         self.assertIsNone(status['audit']['lost'])
         self.assertFalse(status['nginx']['r11Approved'])
         self.assertTrue(status['nginx']['dryRunOnly'])
+
+    def test_next_check_time_is_read_as_host_local_time(self):
+        old = os.environ.get('TZ')
+        self.addCleanup(lambda: (os.environ.pop('TZ', None) if old is None else os.environ.__setitem__('TZ', old), time.tzset()))
+        os.environ['TZ'] = 'Asia/Taipei'
+        time.tzset()
+        self.assertEqual(H.systemd_local_time('Sat 2026-11-07 04:20:00 CST'), '2026-11-06T20:20:00Z')
+        self.assertEqual(H.systemd_local_time('Sat 2026-11-07 04:20:00 +08'), '2026-11-06T20:20:00Z')
 
     def test_extra_fields_paths_and_actions_are_rejected(self):
         controls = H.Controls()

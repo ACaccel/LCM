@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { NodeType } from "../../api/types";
 import { PropsForm } from "../../components/props-form";
 import { IssueList } from "../../components/validation";
+import { localizeNodeType } from "../../lib/node-docs";
 import { renameNode, setNodeField, setPath, setProps, setRetry } from "../../policy/edit";
 import type { MappedIssue } from "../../policy/issues";
 import type { ModelNode, PolicyModel } from "../../policy/model";
@@ -88,6 +89,7 @@ export function NodePanel({
       onRename(node.id, next);
     }
   };
+  const docs = useMemo(() => (schema ? localizeNodeType(schema) : undefined), [schema]);
   const idIssues = issues.filter((m) => m.field.length === 1 && m.field[0] === "id");
   return (
     <div className="stack" key={node.id}>
@@ -112,11 +114,11 @@ export function NodePanel({
       <div className="field">
         <span className="label">{s.editor.nodeType}</span>
         <code>{node.type}</code>
-        {schema?.description && <span className="hint">{schema.description}</span>}
+        {docs?.description && <span className="hint">{docs.description}</span>}
       </div>
       <h3 className="node-prop-heading">{s.editor.props}</h3>
-      {schema ? (
-        <PropsForm schema={schema} value={node.props} issues={issues} idPrefix={`np-${node.index}`} onChange={(next) => apply((t) => setProps(t, node.id, next))} />
+      {docs ? (
+        <PropsForm schema={docs} value={node.props} issues={issues} idPrefix={`np-${node.index}`} onChange={(next) => apply((t) => setProps(t, node.id, next))} />
       ) : (
         <>
           <div className="banner warn">{s.editor.unknownType}</div>

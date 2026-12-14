@@ -2,7 +2,7 @@ English | [繁體中文](zh-TW/resources.md)
 
 # Resources
 
-Everything LCM manages is a `Resource`: a software service, the local machine or a network router. Identity, labels, versioned documents, management phase, checks, health, relations, Git ownership, audit and history work the same for every type; this page describes that shared model. Type-specific fields and behavior are in [services.md](services.md), [machines.md](machines.md) and [routers.md](routers.md). Console usage is in [console.md](console.md#resources) and [console.md](console.md#resource-detail).
+Everything LCM manages is a `Resource`: a software service, the local machine or a network router. Identity, labels, versioned documents, management phase, checks, health, relations, audit and history work the same for every type; this page describes that shared model. Type-specific fields and behavior are in [services.md](services.md), [machines.md](machines.md) and [routers.md](routers.md). Console usage is in [console.md](console.md#resources) and [console.md](console.md#resource-detail).
 
 ## Document
 
@@ -104,9 +104,9 @@ LCM runs as its own unprivileged account and reads `/etc/lcm/host.json` with the
 
 Documents are versioned. `PUT` needs `If-Match` with the current version, and a mismatch answers 409. Restoring an old version creates a new version.
 
-- Old versions are pruned per incarnation by `LCM_VERSION_RETENTION_KEEP` ([operations.md](operations.md#configuration)). The current version and the one config sync last applied are never pruned.
+- Old versions are pruned per incarnation by `LCM_VERSION_RETENTION_KEEP` ([operations.md](operations.md#configuration)). The current version is never pruned.
 - A pruned version can no longer be read or restored.
-- Apply, validate, export and Git ownership follow [policy-as-code](policies.md#policy-as-code).
+- Apply, validate and export follow [policy-as-code](policies.md#policy-as-code).
 
 ## Identity and phases
 
@@ -119,7 +119,7 @@ A resource has an immutable ID and a name. A name identifies the active resource
 | `unmanaged` | Archived and read-only. The name is free again. | none |
 
 - Change the phase with `POST /api/v1/resources/{resource}/phase` (`{phase, version, reason}`) or `lcm resource retire|resume|unmanage <name>`.
-- Unmanaging needs a retired resource that no config source owns. Types add conditions: an open operation blocks it, and so does a running service ([services.md](services.md#phases)).
+- Unmanaging needs a retired resource. Types add conditions: an open operation blocks it, and so does a running service ([services.md](services.md#phases)).
 - Archives are listed by `GET /api/v1/resource-archives?type=`.
 
 ### Incarnations
@@ -167,7 +167,7 @@ Every resource lists its `actions`. Each entry has these fields:
 | `phase` | `POST /resources/{r}/phase` | `retire`, `resume`, `unmanage` |
 
 - A route the resource's type does not support answers 409 `unsupported`.
-- Unavailable actions say why. While a config source owns the resource, `unmanage` is unavailable for every type with the reason `release Git ownership first` (code `action.releaseOwnershipFirst`).
+- Unavailable actions say why, with a message code clients translate.
 - Service actions run in the background and return idempotent results ([services.md](services.md#lifecycle-states-and-actions)).
 
 ## Operations
@@ -250,7 +250,6 @@ Signals carry `resource` and `resourceType`, so policies can filter on both ([po
 | `health.changed` | The combined health of a resource changed. |
 | `lifecycle.changed` | A service's lifecycle state changed. |
 | `alert` | An alert from another monitor ([services.md](services.md#alerts-from-other-monitors)). |
-| `resource.config.conflict`, `resource.config.invalid` | Config sync found a conflict or an invalid document ([policies.md](policies.md#policy-as-code)). |
 
 ## Connections
 

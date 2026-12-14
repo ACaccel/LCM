@@ -12,8 +12,6 @@ import (
 
 	"github.com/ACaccel/lcm/internal/audit"
 	"github.com/ACaccel/lcm/internal/machine"
-	"github.com/ACaccel/lcm/internal/model"
-	"github.com/ACaccel/lcm/internal/monitor"
 )
 
 // MachineReader preserves immutable Machine identity; observations are never
@@ -23,23 +21,17 @@ type MachineReader interface {
 	Get(context.Context, string) (machine.Record, error)
 }
 
-// ServiceReader reuses the monitor's persisted status and configured
-// hysteresis; only resources of type service are read.
-type ServiceReader interface {
-	Resources() []monitor.ResourceStatus
-}
-
 // Poll reconciles the latest persisted observations. Progress advances only
 // after idempotent ingestion succeeds; replay after a crash is therefore safe.
 // It deliberately does not turn journal/history backfill into live alerts.
-func (m *Manager) Poll(ctx context.Context, machines MachineReader, services ServiceReader) error {
+func (m *Manager) Poll(ctx context.Context, machines MachineReader) error {
 	if !m.cfg.Enabled {
 		return nil
 	}
 	if err := m.cfg.Audit.Record(ctx, "security.observe", m.cfg.MachineID, audit.OutcomeOK, nil); err != nil {
 		return err
 	}
-	if err := m.retireRemovedServices(ctx); err != nil {
+	if err := m.retireServiceEpisodes(ctx); err != nil {
 		return err
 	}
 	r, err := machines.Get(ctx, "@"+m.cfg.MachineID)
@@ -81,74 +73,6 @@ func (m *Manager) Poll(ctx context.Context, machines MachineReader, services Ser
 			if err = m.checkpoint(ctx, "machine_snapshot", marker); err != nil {
 				return err
 			}
-		}
-	}
-	for _, s := range services.Resources() {
-		if s.Type != model.ResourceService {
-			continue
-		}
-		var latest time.Time
-		fresh := len(s.Checks) > 0
-		for _, check := range s.Checks {
-			if check.LastResult.After(latest) {
-				latest = check.LastResult
-			}
-			if check.Stale || check.LastResult.IsZero() || check.LastResult.After(now) || now.Sub(check.LastResult) > max(2*check.Interval, time.Minute) {
-				fresh = false
-			}
-		}
-		// Service failures retain their own identity. A missing/stale check is
-		// a monitoring gap, never evidence that the service is under attack.
-		sourceKey := "service:" + s.Resource
-		status, severity, summary := "resolved", "info", "Service health recovered"
-		fingerprint := "health"
-		if !fresh || s.Health == monitor.HealthUnknown {
-			ready, err := m.serviceGapReady(ctx, sourceKey, now)
-			if err != nil {
-				return err
-			}
-			if !ready {
-				continue
-			}
-			fingerprint = "observation-gap"
-			status = "firing"
-			severity = "warning"
-			summary = "Service health observations missing or stale"
-			latest = now.Truncate(time.Minute)
-		} else {
-			if err := m.checkpoint(ctx, sourceKey+":gap_count", "0"); err != nil {
-				return err
-			}
-			if s.Health != monitor.HealthHealthy {
-				status = "firing"
-				severity = "warning"
-				summary = "Service health is " + string(s.Health)
-			}
-		}
-		marker := fingerprint + ":" + string(s.Health) + ":" + latest.UTC().Format(time.RFC3339Nano)
-		prev, err := m.Checkpoint(ctx, sourceKey)
-		if err != nil {
-			return err
-		}
-		if prev == marker {
-			continue
-		}
-		e := Event{EventID: nativeID(r.ID+":"+sourceKey, marker), MachineID: r.ID, Service: s.Resource, Source: "service", Fingerprint: fingerprint, Status: status, Severity: severity, Summary: summary, ObservedAt: latest}
-		if _, err = m.ingest(ctx, e, true); err != nil {
-			return err
-		}
-		if fresh && s.Health != monitor.HealthUnknown {
-			e.EventID = nativeID(r.ID+":"+sourceKey+":gap-recovery", marker)
-			e.Fingerprint = "observation-gap"
-			e.Status = "resolved"
-			e.Severity = "info"
-			e.Summary = "Service health observations restored"
-			if _, err = m.ingest(ctx, e, true); err != nil {
-				return err
-			}
-		}
-		if err = m.checkpoint(ctx, sourceKey, marker); err != nil {
-			return err
 		}
 	}
 	if err := m.checkpoint(ctx, "last_error", ""); err != nil {
@@ -199,44 +123,28 @@ func nativeID(source, marker string) string {
 	return "native-" + hex.EncodeToString(d[:])
 }
 
-func (m *Manager) serviceGapReady(ctx context.Context, key string, now time.Time) (bool, error) {
-	tick := now.UTC().Truncate(time.Minute).Format(time.RFC3339)
-	prev, err := m.Checkpoint(ctx, key+":gap_tick")
-	if err != nil {
-		return false, err
-	}
-	raw, err := m.Checkpoint(ctx, key+":gap_count")
-	if err != nil {
-		return false, err
-	}
-	count, _ := strconv.Atoi(raw)
-	if prev != tick {
-		count = min(count+1, 2)
-		if err = m.checkpoint(ctx, key+":gap_count", strconv.Itoa(count)); err != nil {
-			return false, err
-		}
-		if err = m.checkpoint(ctx, key+":gap_tick", tick); err != nil {
-			return false, err
-		}
-	}
-	return count >= 2, nil
-}
-
-// retireRemovedServices closes observation scope, not service health. Only the
-// configured immutable Machine's existing episodes may be retired; external
-// ingestion still requires a currently registered Service.
-func (m *Manager) retireRemovedServices(ctx context.Context) error {
+// retireServiceEpisodes closes episodes that are no longer being observed. A
+// service's health is reported by the monitor, so no incident of source
+// "service" is opened any more; one left open by an earlier version would
+// never recover and is retired. Episodes about a service that is no longer
+// registered are retired too. Only the configured immutable Machine's
+// existing episodes may be retired; external ingestion still requires a
+// currently registered Service.
+func (m *Manager) retireServiceEpisodes(ctx context.Context) error {
 	now := m.cfg.Clock.Now().UnixMilli()
-	type removedEpisode struct{ id, service string }
-	var retired []removedEpisode
+	type episode struct {
+		id, service string
+		health      bool
+	}
+	var retired []episode
 	err := m.cfg.DB.Write(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT id,service FROM security_incidents WHERE machine_id=? AND service!='' AND state='firing' AND NOT EXISTS(SELECT 1 FROM resources r WHERE r.name=security_incidents.service AND r.type='service' AND r.phase!='unmanaged') ORDER BY seq LIMIT 500`, m.cfg.MachineID)
+		rows, err := tx.QueryContext(ctx, `SELECT id,service,source='service' FROM security_incidents WHERE machine_id=? AND state='firing' AND (source='service' OR (service!='' AND NOT EXISTS(SELECT 1 FROM resources r WHERE r.name=security_incidents.service AND r.type='service' AND r.phase!='unmanaged'))) ORDER BY seq LIMIT 500`, m.cfg.MachineID)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
-			var item removedEpisode
-			if err = rows.Scan(&item.id, &item.service); err != nil {
+			var item episode
+			if err = rows.Scan(&item.id, &item.service, &item.health); err != nil {
 				_ = rows.Close()
 				return err
 			}
@@ -250,7 +158,11 @@ func (m *Manager) retireRemovedServices(ctx context.Context) error {
 			return err
 		}
 		for _, item := range retired {
-			if _, err = tx.ExecContext(ctx, `UPDATE security_incidents SET state='retired',summary='Service registration removed; episode retired without asserting recovery: ' || summary,delivery='disabled',last_error='',revision=revision+1,updated_at=? WHERE id=? AND machine_id=? AND state='firing'`, now, item.id, m.cfg.MachineID); err != nil {
+			note := "Service registration removed; episode retired without asserting recovery: "
+			if item.health {
+				note = "Service health is no longer recorded as an incident; episode retired without asserting recovery: "
+			}
+			if _, err = tx.ExecContext(ctx, `UPDATE security_incidents SET state='retired',summary=? || summary,delivery='disabled',last_error='',revision=revision+1,updated_at=? WHERE id=? AND machine_id=? AND state='firing'`, note, now, item.id, m.cfg.MachineID); err != nil {
 				return err
 			}
 			if _, err = tx.ExecContext(ctx, `DELETE FROM security_outbox WHERE incident_id=?`, item.id); err != nil {
@@ -270,7 +182,11 @@ func (m *Manager) retireRemovedServices(ctx context.Context) error {
 		return err
 	}
 	for _, item := range retired {
-		if err = m.cfg.Audit.Record(ctx, "security.incident.retire", item.id, audit.OutcomeOK, map[string]any{"machineId": m.cfg.MachineID, "service": item.service, "reason": "service_removed"}); err != nil {
+		reason := "service_removed"
+		if item.health {
+			reason = "service_health_not_recorded"
+		}
+		if err = m.cfg.Audit.Record(ctx, "security.incident.retire", item.id, audit.OutcomeOK, map[string]any{"machineId": m.cfg.MachineID, "service": item.service, "reason": reason}); err != nil {
 			return err
 		}
 	}

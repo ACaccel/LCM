@@ -46,6 +46,31 @@ func TestClassify(t *testing.T) {
 	}
 }
 
+func TestOffAttentionList(t *testing.T) {
+	for _, c := range []struct {
+		source, fingerprint string
+		want                bool
+	}{
+		{"collector", "backlog:audit", true},
+		{"collector", "stale:aide-status", true},
+		{"collector", "rotation:nginx", true},
+		{"collector", "notification-test:abc", true},
+		{"collector", "audit:loss", false},
+		{"collector", "audit:disabled", false},
+		{"collector", "audit:backlog", false},
+		{"collector", "queue:loss", false},
+		{"nginx", "limit-observation:web:auth", true},
+		{"nginx", "server-error:web:api", false},
+		{"auditd", "change:accounts", false},
+		{"aide", "integrity", false},
+		{"machine", "resource-pressure", false},
+	} {
+		if got := OffAttentionList(c.source, c.fingerprint); got != c.want {
+			t.Errorf("OffAttentionList(%s, %s) = %v, want %v", c.source, c.fingerprint, got, c.want)
+		}
+	}
+}
+
 func TestTitleAndDetail(t *testing.T) {
 	title := Title("auditd", "change:sudoers", "", "warning", "")
 	if title.Code != "security.change" || title.Params["category"] != "sudoers" {
@@ -201,7 +226,7 @@ func TestGroupsCountIncidentsPerCondition(t *testing.T) {
 		f.clk.Advance(12 * time.Hour)
 	}
 	f.ingest(t, f.event("acct"))
-	groups, err := f.m.Groups(f.ctx, start, f.clk.Now().Add(time.Minute), "", "")
+	groups, err := f.m.Groups(f.ctx, start, f.clk.Now().Add(time.Minute), "", "", "")
 	if err != nil || len(groups) != 2 {
 		t.Fatalf("groups = %+v %v", groups, err)
 	}
@@ -211,16 +236,16 @@ func TestGroupsCountIncidentsPerCondition(t *testing.T) {
 	if g := groups[1]; g.Fingerprint != "backlog:audit" || g.Count != 3 || g.Recent != 1 || g.Firing != 0 || g.Latest.State != "resolved" {
 		t.Errorf("backlog group = %+v", g)
 	}
-	if only, _ := f.m.Groups(f.ctx, start, time.Time{}, string(TierSustained), ""); len(only) != 1 || only[0].Fingerprint != "backlog:audit" {
+	if only, _ := f.m.Groups(f.ctx, start, time.Time{}, string(TierSustained), "", ""); len(only) != 1 || only[0].Fingerprint != "backlog:audit" {
 		t.Errorf("tier filter = %+v", only)
 	}
-	if _, err = f.m.Groups(f.ctx, time.Time{}, time.Time{}, "loud", ""); err == nil {
+	if _, err = f.m.Groups(f.ctx, time.Time{}, time.Time{}, "loud", "", ""); err == nil {
 		t.Error("unknown tier accepted")
 	}
-	if own, _ := f.m.Groups(f.ctx, start, time.Time{}, "", "machine-a"); len(own) != 2 {
+	if own, _ := f.m.Groups(f.ctx, start, time.Time{}, "", "machine-a", ""); len(own) != 2 {
 		t.Errorf("groups of the machine = %+v", own)
 	}
-	if other, _ := f.m.Groups(f.ctx, start, time.Time{}, "", "machine-b"); len(other) != 0 {
+	if other, _ := f.m.Groups(f.ctx, start, time.Time{}, "", "machine-b", ""); len(other) != 0 {
 		t.Errorf("groups of another machine = %+v", other)
 	}
 	// The same condition on another machine is a group of its own.
@@ -233,11 +258,42 @@ func TestGroupsCountIncidentsPerCondition(t *testing.T) {
 	if _, err = f.m.IngestFor(f.ctx, "machine-b", Event{EventID: "g-b", MachineID: "machine-b", Source: "collector", Fingerprint: "backlog:audit", Status: "firing", Severity: "warning", Summary: "backlog", ObservedAt: f.clk.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	if all, _ := f.m.Groups(f.ctx, start, time.Time{}, "", ""); len(all) != 3 {
+	if all, _ := f.m.Groups(f.ctx, start, time.Time{}, "", "", ""); len(all) != 3 {
 		t.Errorf("groups of two machines = %+v", all)
 	}
-	if other, _ := f.m.Groups(f.ctx, start, time.Time{}, "", "machine-b"); len(other) != 1 || other[0].Count != 1 || other[0].Latest.MachineID != "machine-b" {
+	if other, _ := f.m.Groups(f.ctx, start, time.Time{}, "", "machine-b", ""); len(other) != 1 || other[0].Count != 1 || other[0].Latest.MachineID != "machine-b" {
 		t.Errorf("groups of the other machine = %+v", other)
+	}
+}
+
+// TestGroupsFilterByService keeps the conditions that name one service, with
+// counts of that service only, and "__unassigned__" for those naming none.
+func TestGroupsFilterByService(t *testing.T) {
+	f, _ := countingSetup(t)
+	queryService(t, f)
+	start := f.clk.Now()
+	// Two conditions of the service, one condition that names none.
+	for n, event := range []struct{ service, fingerprint string }{{"website", "server-error:a"}, {"website", "server-error:b"}, {"", "backlog:audit"}} {
+		f.ingest(t, Event{EventID: fmt.Sprintf("s%d", n), MachineID: "machine-a", Service: event.service, Source: "nginx", Fingerprint: event.fingerprint, Status: "firing", Severity: "warning", Summary: "errors", ObservedAt: f.clk.Now()})
+		f.clk.Advance(time.Minute)
+	}
+	site, err := f.m.Groups(f.ctx, start, time.Time{}, "", "", "website")
+	if err != nil || len(site) != 2 {
+		t.Fatalf("groups of website = %+v %v", site, err)
+	}
+	for _, g := range site {
+		if g.Service != "website" || g.Latest.Service != "website" {
+			t.Errorf("group of another service: %+v", g)
+		}
+	}
+	if none, _ := f.m.Groups(f.ctx, start, time.Time{}, "", "", "__unassigned__"); len(none) != 1 || none[0].Service != "" {
+		t.Errorf("unassigned groups = %+v", none)
+	}
+	if other, _ := f.m.Groups(f.ctx, start, time.Time{}, "", "machine-b", "website"); len(other) != 0 {
+		t.Errorf("service on another machine = %+v", other)
+	}
+	if _, err = f.m.Groups(f.ctx, start, time.Time{}, "", "", "../etc"); err == nil {
+		t.Error("invalid service name accepted")
 	}
 }
 

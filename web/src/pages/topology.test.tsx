@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Relation } from "../api/types";
 import { stubGraphEnvironment } from "../test-graph-env";
 import { jsonResponse } from "./resource/test-fixtures";
-import { TopologyRedirect, TopologyView } from "./topology";
+import { TopologyView } from "./topology";
 
 beforeEach(stubGraphEnvironment);
 afterEach(() => vi.unstubAllGlobals());
@@ -23,7 +23,6 @@ const row = (name: string, type: "service" | "machine", health: "healthy" | "dow
   version: 1,
   updatedAt: "2026-11-01T00:00:00Z",
   deployedVersion: "",
-  managedBy: null,
   relations: rels,
 });
 
@@ -38,7 +37,6 @@ function renderPage(list = ["web", "db", "host", "alone"], entry = "/resources")
   });
   const router = createMemoryRouter(
     [
-      { path: "/topology", element: <TopologyRedirect /> },
       { path: "/resources", element: <TopologyView /> },
       { path: "/resources/:name", element: <p>detail page</p> },
     ],
@@ -53,14 +51,6 @@ function renderPage(list = ["web", "db", "host", "alone"], entry = "/resources")
 }
 
 describe("topology view", () => {
-  it("keeps the query string of the old address and shows the topology view of the resources page", async () => {
-    const { router } = renderPage(undefined, "/topology?q=web");
-    await screen.findByRole("button", { name: /^開啟資源 web/ });
-    expect(router.state.location.pathname).toBe("/resources");
-    expect(new URLSearchParams(router.state.location.search).get("view")).toBe("topology");
-    expect(new URLSearchParams(router.state.location.search).get("q")).toBe("web");
-  });
-
   it("draws the declared relations built from the resource documents", async () => {
     renderPage();
     expect(await screen.findByRole("button", { name: /^開啟資源 web/ })).toBeTruthy();
@@ -107,5 +97,24 @@ describe("topology view", () => {
     relations["db"] = [];
     renderPage(["web", "db"]);
     expect(await screen.findByText("沒有資源宣告關係。")).toBeTruthy();
+  });
+});
+
+describe("topology focus", () => {
+  it("outlines the resource named by the focus parameter", async () => {
+    relations["web"] = [{ type: "dependsOn", target: "db" }];
+    relations["db"] = [{ type: "runsOn", target: "host" }];
+    renderPage(["web", "db", "host", "alone"], "/resources?view=graph&focus=db");
+    const db = await screen.findByRole("button", { name: /^開啟資源 db/ });
+    expect(db.closest(".topo-node")?.className).toContain("focus");
+    expect(screen.getByRole("button", { name: /^開啟資源 web/ }).closest(".topo-node")?.className).not.toContain("focus");
+  });
+
+  it("shows a focused resource that has no relations even though only linked ones are listed by default", async () => {
+    relations["web"] = [{ type: "dependsOn", target: "db" }];
+    relations["db"] = [{ type: "runsOn", target: "host" }];
+    renderPage(["web", "db", "host", "alone"], "/resources?view=graph&focus=alone");
+    const alone = await screen.findByRole("button", { name: /^開啟資源 alone/ });
+    expect(alone.closest(".topo-node")?.className).toContain("focus");
   });
 });

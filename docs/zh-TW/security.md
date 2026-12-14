@@ -8,7 +8,7 @@
 
 資安整合預設停用。啟用後，觀測管線做三件事：
 
-- 對帳本機機器已保存的觀測，以及服務現有的健康檢查。
+- 對帳本機機器已保存的觀測。
 - 接收已清理過的 collector 輸入，來源包括本機機器，以及透過 agent 回報的[遠端機器](#遠端機器上的-collector)。
 - 保存 incident，並可選擇以有上限的方式投遞到[通知管道](#通知管道)。
 
@@ -140,12 +140,12 @@ Webhook 管道會把每個 incident 修訂以一筆 JSON 事件 POST 到你指�
 
 ## Incident
 
-每分鐘執行一次的對帳器，會讀取目前已保存的機器快照與服務檢查結果。通知投遞在另一個 worker 中執行，所以管道逾時不會拖慢觀測。
+每分鐘執行一次的對帳器，會讀取目前已保存的機器快照。通知投遞在另一個 worker 中執行，所以管道逾時不會拖慢觀測。
 
-- 機器資源告警沿用機器文件的連續樣本與恢復 hysteresis。服務自行設定的檢查失敗門檻仍然具有決定性。
+- 機器資源告警沿用機器文件的連續樣本與恢復 hysteresis。
 - CPU 或記憶體壓力絕不會自動導致封鎖。
 - 連續兩次每分鐘輪詢時，機器觀測缺少、未知或已過期，會產生另一個監控缺口 incident。
-- 超過檢查間隔兩倍（至少一分鐘）的服務觀測，會歸類為缺口，而不是攻擊。為了避免啟動時的雜訊，它們同樣需要兩次每分鐘輪詢。
+- 服務的健康不是資安事件。服務的健康變化與缺少檢查由健康監控回報，顯示在資源頁與紀錄動態中，不會開啟或通知資安事件。
 - 不會轉送監控器原始的失敗訊息。
 - 進度檢查點與 incident 條件在重新啟動後仍然保留。對帳器依據目前的狀態運作，不重播歷史，也不依賴會遺失訊息的事件匯流排。
 - 機器與它的服務各自保有獨立的身分。incident 時間戳記與不可變的機器 id，讓你可以拿 incident 和它們的監控歷史比對。
@@ -167,7 +167,7 @@ Webhook 管道會把每個 incident 修訂以一筆 JSON 事件 POST 到你指�
 
 ### 已移除的服務
 
-服務資源被解除納管時，對帳會替所設定的機器退役它現有的 episode、取消待送的投遞，並釋放作用中條件的容量。已退役 episode 的歷史顯示 `retired`，並不表示該服務已恢復。
+服務資源被解除納管時，對帳會替所設定的機器退役它現有的 episode、取消待送的投遞，並釋放作用中條件的容量。已退役 episode 的歷史顯示 `retired`，並不表示該服務已恢復。舊版本開啟的 `service` 來源 episode 也以同樣方式退役，因為不會再有東西讓它們恢復。
 
 外部接收仍然無法引用未知的服務。退役時已在傳送中的 HTTP 請求可能會完成，但它遲來的結果無法復原已取消的佇列，也無法覆寫退役狀態。
 
@@ -179,13 +179,13 @@ Webhook 管道會把每個 incident 修訂以一筆 JSON 事件 POST 到你指�
 |---|---|---|
 | `immediate` | 開啟時。 | 帳號、ssh、sudoers 或 cron 的稽核變更。未歸因於 LCM 的 deploy、systemd 與 nginx 變更。AIDE 變更或錯誤。稽核紀錄遺失、稽核停用或規則缺少。collector 佇列遺失。 |
 | `sustained` | 寬限期（預設 15 分鐘）過後仍在觸發時。 | collector 積壓、逾時或缺少的回報、無法讀取的輸入。機器資源壓力與觀測缺口。Nginx 伺服器錯誤。此伺服器尚不認識的 collector 條件。 |
-| `record` | 從不。 | LCM 自己對 deploy、systemd 與 nginx 檔案的變更（`change:<category>:lcm`）。探測。短暫的收集缺口（截斷、輪替、容量、解析、過大、不完整、流量指標）。Nginx dry-run 觀測。乾淨的 AIDE 檢查。服務健康（監控告警已經會回報）。 |
+| `record` | 從不。 | LCM 自己對 deploy、systemd 與 nginx 檔案的變更（`change:<category>:lcm`）。探測。短暫的收集缺口（截斷、輪替、容量、解析、過大、不完整、流量指標）。Nginx dry-run 觀測。乾淨的 AIDE 檢查。 |
 
 - 在 `important` 下，進行中的 incident 只有在已通知 episode 恢復，或嚴重度上升時才會再次通知。在寬限期內就恢復的 sustained 條件，不會送出任何通知。
 - `all` 預設組合會為每個達到最低嚴重度的 incident 通知。更新會合併為每個冷卻期一次（預設 15 分鐘）；恢復與嚴重度上升不受冷卻期限制。
 - 稽核變更與 collector 的一次性缺口從不回報恢復。它們的 incident 在一天沒有新回報後結束：狀態變成 `ended`，之後再有回報會開啟新的 incident。缺口發生後，collector 自己的狀態會把它列為問題，直到連續 10 分鐘沒有再發生為止。
 - 未確認的 `immediate` incident 在結束後，仍留在首頁的需要處理清單，直到有人確認（[主控台](console.md#首頁)）。
-- 主控台依條件把 incident 分組（`GET /api/v1/security/incident-groups`，可用 `machineId` 限定一台機器），所以一週內在同一台機器上恢復了 40 次的積壓只顯示為一列，附上次數。
+- 主控台依條件把 incident 分組（`GET /api/v1/security/incident-groups`，可用 `machineId` 限定一台機器、用 `service` 限定一個服務），所以一週內在同一台機器上恢復了 40 次的積壓只顯示為一列，附上次數。
 - incident 的標題與細節是由主控台翻譯的訊息代號。collector 的英文摘要仍然可用。
 
 ## 稽核變更的來源
@@ -231,7 +231,7 @@ LCM 自己的變更使用 fingerprint `change:<category>:lcm`；其他變更維�
 | `eventId`、`fingerprint` | 1 到 100 個字元，取自 `[A-Za-z0-9._:-]`，並以字母或數字開頭。 |
 | `machineId` | 納管中、不可變的機器 id。由伺服器驗證。 |
 | `service` | 選填。已註冊的服務名稱；未知的服務會被拒絕。 |
-| `source` | `nginx`、`auditd`、`aide` 或 `collector`。`machine` 與 `service` 保留給原生觀測。 |
+| `source` | `nginx`、`auditd`、`aide` 或 `collector`。`machine` 與 `service` 保留給原生觀測；LCM 不再開啟 `service` incident，但舊版本留下的仍在歷史中。 |
 | `status` | `firing` 或 `resolved`。 |
 | `severity` | `info`、`warning` 或 `critical`。 |
 | `summary` | 1 到 500 個可列印字元。 |
@@ -277,7 +277,7 @@ LCM 自己的變更使用 fingerprint `change:<category>:lcm`；其他變更維�
 
 ### 流量查詢
 
-`GET /api/v1/security/traffic` 列出觀測。可用的篩選是機器、服務（`__unassigned__` 選取沒有服務的）、分類與時間。`GET /api/v1/security/traffic/series` 把它們分組為 60、300、900 或 3600 秒的區間。
+`GET /api/v1/security/traffic` 列出觀測。可用的篩選是機器、服務（`__unassigned__` 選取沒有服務的）、分類與時間。`GET /api/v1/security/traffic/series` 把它們分組為 60、300、900 或 3600 秒的區間，`GET /api/v1/security/traffic/services` 則在最長七天的範圍內依服務加總。
 
 - 序列需要完整且被包含的觀測，最多涵蓋七天與 1000 個 UTC 區間。
 - 計數器屬於其觀測開始的那個區間。延遲平均使用總和除以請求數；最大值使用來源的最大值。
@@ -361,6 +361,7 @@ LCM 自己的變更使用 fingerprint `change:<category>:lcm`；其他變更維�
 - 更新時省略預設組合或寬限期，會保留已儲存的值。
 - 不可變的 root 啟用設定與管道設定，優先於已保存的偏好設定。
 - 停用投遞會取消佇列；啟用時不會重播已取消的歷史。
+- 讓 LCM 通知變少的變更，會直接向管道宣告一次，不經過佇列：關閉通知、從 `all` 改成 `important`，或在同一個預設組合內提高最低嚴重度、拉長冷卻期或寬限期。這則訊息是來源為 `lcm`、fingerprint 為 `notification-settings` 的事件，寫明操作者與理由；它不會存成 incident。收通知的人因此會知道通知被關掉了。稽核項目 `security.settings.notice` 記錄是否每個管道都收下；送出失敗不會重試，也不會還原這次變更。
 - 對已經投遞過的 incident，恢復更新仍然符合資格，即使低於最低的觸發嚴重度。
 - collector 提供的 fingerprint 無法繞過嚴重度篩選。
 - 目的地與憑證無法透過主控台編輯或讀取。

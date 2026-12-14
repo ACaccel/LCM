@@ -79,6 +79,12 @@ func operator(ctx context.Context) (string, error) {
 	}
 	return string(a.Kind) + ":" + a.ID, nil
 }
+
+// actorName shows who an operator was by name (see auth.ActorName).
+func (m *Manager) actorName(ctx context.Context, actor string) string {
+	return auth.ActorName(ctx, m.cfg.DB.Reader(), actor)
+}
+
 func (m *Manager) UpdateSettings(ctx context.Context, version int64, u SettingsUpdate) (Settings, error) {
 	if !validReason(u.Reason) {
 		return Settings{}, invalidField("reason", "use 1 to 500 printable characters")
@@ -100,7 +106,7 @@ func (m *Manager) UpdateSettings(ctx context.Context, version int64, u SettingsU
 	}
 	m.tickMu.Lock()
 	defer m.tickMu.Unlock()
-	var out Settings
+	var out, before Settings
 	err := m.cfg.DB.Write(ctx, func(tx *sql.Tx) error {
 		current, err := m.settings(ctx, tx)
 		if err != nil {
@@ -109,6 +115,7 @@ func (m *Manager) UpdateSettings(ctx context.Context, version int64, u SettingsU
 		if version != current.Version {
 			return ErrVersionConflict
 		}
+		before = current
 		if u.Preset == "" {
 			u.Preset = current.Preset
 		}
@@ -139,7 +146,61 @@ func (m *Manager) UpdateSettings(ctx context.Context, version int64, u SettingsU
 	if err != nil {
 		return Settings{}, err
 	}
+	if err = m.announceQuieter(ctx, before, out, u.Reason); err != nil {
+		return Settings{}, err
+	}
 	return out, nil
+}
+
+// SettingsNoticeFingerprint marks the notice sent when the notification
+// settings start notifying less. It is a message to the channels, not a
+// stored incident.
+const SettingsNoticeFingerprint = "notification-settings"
+
+// quieter reports how a settings change makes LCM notify less: "off" when
+// notifications were on and are now off, "reduced" when they stay on with a
+// narrower scope under the same preset or a move from "all" to
+// "important", "" otherwise.
+func quieter(before, after Settings) string {
+	if !before.RootEnabled || !before.NotificationConfigured || !before.NotificationsEnabled {
+		return ""
+	}
+	if !after.NotificationsEnabled {
+		return "off"
+	}
+	switch {
+	case before.Preset == PresetAll && after.Preset == PresetImportant,
+		before.Preset == PresetAll && after.Preset == PresetAll && severityRank(after.MinimumSeverity) > severityRank(before.MinimumSeverity),
+		before.Preset == PresetAll && after.Preset == PresetAll && after.CooldownSeconds > before.CooldownSeconds,
+		before.Preset == PresetImportant && after.Preset == PresetImportant && after.GraceSeconds > before.GraceSeconds:
+		return "reduced"
+	}
+	return ""
+}
+
+// announceQuieter tells the channels, once and without the outbox, that
+// notifications were turned off or narrowed, so a change made from the
+// console cannot silence alerts unnoticed: whoever receives the alerts also
+// receives this. Turning notifications off cancels the outbox, hence the
+// direct send. Sending is best effort; the audit log records whether every
+// channel accepted it, and only a failure to record that is an error.
+func (m *Manager) announceQuieter(ctx context.Context, before, after Settings, reason string) error {
+	how := quieter(before, after)
+	if how == "" {
+		return nil
+	}
+	actor, _ := operator(ctx)
+	summary := "Security notifications were turned off by " + m.actorName(ctx, actor) + ": " + reason
+	if how == "reduced" {
+		summary = "Security notifications were reduced by " + m.actorName(ctx, actor) + ": " + reason
+	}
+	now := m.cfg.Clock.Now()
+	notice := Incident{ID: newID(), MachineID: m.cfg.MachineID, Source: "lcm", Fingerprint: SettingsNoticeFingerprint, State: "firing", Severity: "warning", Summary: summary, OpenedAt: now, ObservedAt: now, UpdatedAt: now, Occurrences: 1, Revision: 1, Tier: TierImmediate}
+	outcome := audit.OutcomeOK
+	if err := m.sendAll(ctx, notice); err != nil {
+		outcome = audit.OutcomeError
+	}
+	return m.cfg.Audit.Record(ctx, "security.settings.notice", "", outcome, map[string]any{"version": after.Version, "change": how})
 }
 func cancelQueue(ctx context.Context, tx *sql.Tx, now time.Time) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE security_incidents SET state='retired',summary='[TEST] Security notification test cancelled',revision=revision+1,updated_at=? WHERE state='firing' AND id IN (SELECT incident_id FROM security_notification_tests)`, now.UnixMilli()); err != nil {
@@ -195,7 +256,11 @@ func (m *Manager) Handling(ctx context.Context, id string) (Handling, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return Handling{}, nil
 	}
-	return h, err
+	if err != nil {
+		return Handling{}, err
+	}
+	h.UpdatedBy = m.actorName(ctx, h.UpdatedBy)
+	return h, nil
 }
 func (m *Manager) HandlingHistory(ctx context.Context, id string) ([]HandlingHistory, error) {
 	rows, err := m.cfg.DB.Reader().QueryContext(ctx, `SELECT id,action,reason,actor,at,silence_until FROM security_handling_history WHERE incident_id=? ORDER BY id DESC LIMIT 100`, id)
@@ -212,6 +277,7 @@ func (m *Manager) HandlingHistory(ctx context.Context, id string) ([]HandlingHis
 			return nil, err
 		}
 		v.At = time.UnixMilli(at).UTC()
+		v.Actor = m.actorName(ctx, v.Actor)
 		if until.Valid {
 			u := time.UnixMilli(until.Int64).UTC()
 			v.SilenceUntil = &u
@@ -368,6 +434,7 @@ func (m *Manager) SettingsHistory(ctx context.Context) ([]SettingsHistory, error
 			return nil, err
 		}
 		h.At = time.UnixMilli(at).UTC()
+		h.Actor = m.actorName(ctx, h.Actor)
 		out = append(out, h)
 	}
 	return out, rows.Err()

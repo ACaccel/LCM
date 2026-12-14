@@ -2,11 +2,13 @@ package security
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/ACaccel/lcm/internal/auth"
 	"github.com/ACaccel/lcm/internal/store/storetest"
 )
 
@@ -139,7 +141,8 @@ func TestSettingsFilteringRecoveryAndDisable(t *testing.T) {
 	if err = f.m.Deliver(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(sent) != 2 {
+	// The third message is the notice that notifications were turned off.
+	if len(sent) != 3 || sent[2].Fingerprint != SettingsNoticeFingerprint {
 		t.Fatal("reenable replayed cancelled queue")
 	}
 }
@@ -215,5 +218,90 @@ func TestHandlingRollsBackWithoutAudit(t *testing.T) {
 	}
 	if h, err := f.m.Handling(f.ctx, id); err != nil || h.Version != 0 || h.Acknowledged {
 		t.Fatalf("handling = %+v, %v", h, err)
+	}
+}
+
+func TestHistoryNamesTheOperator(t *testing.T) {
+	f := setup(t)
+	if err := f.cfg.DB.Write(f.ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(f.ctx, `INSERT INTO users(id,username,password_hash,created_at,updated_at) VALUES(7,'ada','x',1,1)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := auth.WithActor(f.ctx, auth.Actor{Kind: auth.KindUser, ID: "7", Name: "ada"})
+	if _, err := f.m.UpdateSettings(ctx, 0, SettingsUpdate{NotificationsEnabled: true, CooldownSeconds: 60, MinimumSeverity: "info", Reason: "Named"}); err != nil {
+		t.Fatal(err)
+	}
+	history, err := f.m.SettingsHistory(f.ctx)
+	if err != nil || len(history) != 1 || history[0].Actor != "ada" {
+		t.Fatalf("history = %+v, %v; want the user name", history, err)
+	}
+	id := f.ingest(t, f.event("named")).IncidentID
+	if _, err := f.m.UpdateHandling(ctx, id, 0, HandlingUpdate{Action: "acknowledge", Reason: "Named"}); err != nil {
+		t.Fatal(err)
+	}
+	if h, err := f.m.Handling(f.ctx, id); err != nil || h.UpdatedBy != "ada" {
+		t.Fatalf("handling = %+v, %v; want the user name", h, err)
+	}
+	if got := f.m.actorName(f.ctx, "user:99"); got != "user:99" {
+		t.Fatalf("an unknown account stays as stored, got %q", got)
+	}
+	if got := f.m.actorName(f.ctx, "system:cli"); got != "system:cli" {
+		t.Fatalf("other kinds stay as stored, got %q", got)
+	}
+}
+
+// Turning notifications off or narrowing them from the console tells the
+// channels once, directly, so alerts cannot be silenced unnoticed; widening
+// them or changing nothing that matters sends nothing.
+func TestQuieterSettingsAnnounceToChannels(t *testing.T) {
+	var sent []Incident
+	fail := false
+	f := setup(t, func(c *Config) {
+		c.Channels = []Channel{testChannel(func(_ context.Context, i Incident) error {
+			sent = append(sent, i)
+			if fail {
+				return errors.New("down")
+			}
+			return nil
+		})}
+	})
+	update := func(version int64, u SettingsUpdate) {
+		t.Helper()
+		if _, err := f.m.UpdateSettings(f.ctx, version, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Wider: every incident instead of the important ones.
+	update(0, SettingsUpdate{NotificationsEnabled: true, CooldownSeconds: 60, MinimumSeverity: "info", Preset: PresetAll, Reason: "Everything"})
+	if len(sent) != 0 {
+		t.Fatalf("a wider scope announced: %+v", sent)
+	}
+	// Narrower: a higher minimum severity.
+	update(1, SettingsUpdate{NotificationsEnabled: true, CooldownSeconds: 60, MinimumSeverity: "critical", Preset: PresetAll, Reason: "Critical only"})
+	if len(sent) != 1 || sent[0].Fingerprint != SettingsNoticeFingerprint || sent[0].Summary != "Security notifications were reduced by system:cli: Critical only" {
+		t.Fatalf("narrowing: %+v", sent)
+	}
+	if title := Title(sent[0].Source, sent[0].Fingerprint, "", sent[0].Severity, sent[0].Summary); title.Code != "security.settingsNotice" {
+		t.Fatalf("title: %+v", title)
+	}
+	// Off: announced even when the channel fails; the change still holds and
+	// the notice is not an incident.
+	fail = true
+	update(2, SettingsUpdate{NotificationsEnabled: false, CooldownSeconds: 60, MinimumSeverity: "critical", Preset: PresetAll, Reason: "Pause"})
+	if len(sent) != 2 || sent[1].Summary != "Security notifications were turned off by system:cli: Pause" {
+		t.Fatalf("turning off: %+v", sent)
+	}
+	if st, err := f.m.Settings(f.ctx); err != nil || st.NotificationsEnabled {
+		t.Fatalf("settings: %+v %v", st, err)
+	}
+	if rows := f.incidents(t); len(rows) != 0 {
+		t.Fatalf("the notice was stored as an incident: %+v", rows)
+	}
+	// Already off: narrowing further or turning it on says nothing.
+	update(3, SettingsUpdate{NotificationsEnabled: true, CooldownSeconds: 60, MinimumSeverity: "critical", Preset: PresetAll, Reason: "Resume"})
+	if len(sent) != 2 {
+		t.Fatalf("turning on announced: %+v", sent)
 	}
 }

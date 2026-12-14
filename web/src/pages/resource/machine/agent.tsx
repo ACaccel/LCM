@@ -3,9 +3,12 @@ import { useState } from "react";
 import { client, unwrap } from "../../../api/client";
 import { agentQuery, qk } from "../../../api/queries";
 import type { AgentState, EnrollmentCreated, ResourceDetail } from "../../../api/types";
-import { ConfirmDialog, Dialog } from "../../../components/dialog";
-import { Facts, Line, Lines, StateLine } from "../../../components/layout-blocks";
+import { ConfirmDialog } from "../../../components/confirm-dialog";
+import { Card } from "../../../components/card";
 import type { Tone } from "../../../components/layout-blocks";
+import { SettingRow } from "../../../components/setting-row";
+import { StatusBadge } from "../../../components/status-badge";
+import { Time } from "../../../components/time";
 import { useToast } from "../../../components/toast";
 import { ErrorBox } from "../../../components/ui";
 import { useTick } from "../../../hooks";
@@ -80,52 +83,38 @@ function EnrollDialog({ machine, security, onClose }: { machine: string; securit
   });
   const issued = mutation.data;
   return (
-    <Dialog
+    <ConfirmDialog
       title={s.agent.enroll.title(machine)}
-      onClose={onClose}
-      pending={mutation.isPending}
-      footer={
-        issued ? (
-          <button type="button" className="btn primary" onClick={onClose}>
-            {s.common.close}
-          </button>
-        ) : (
-          <>
-            <button type="button" className="btn" onClick={onClose}>
-              {s.common.cancel}
-            </button>
-            <button type="button" className="btn primary" disabled={mutation.isPending} onClick={() => mutation.mutate()}>
-              {s.agent.enroll.create}
-            </button>
-          </>
-        )
+      tier="preview"
+      confirmLabel={s.agent.enroll.create}
+      busy={mutation.isPending}
+      error={mutation.error}
+      onClose={() => !mutation.isPending && onClose()}
+      onConfirm={() => mutation.mutate()}
+      body={
+        <div className="stack">
+          <p>{s.agent.enroll.about}</p>
+          <label className="check">
+            <input type="checkbox" checked={withSecurity} onChange={(e) => setWithSecurity(e.target.checked)} />
+            {s.agent.enroll.security}
+          </label>
+        </div>
       }
-    >
-      <div className="stack">
-        {issued ? (
-          <JoinCommand enrollment={issued} />
-        ) : (
-          <>
-            <p>{s.agent.enroll.about}</p>
-            <label className="check">
-              <input type="checkbox" checked={withSecurity} onChange={(e) => setWithSecurity(e.target.checked)} />
-              {s.agent.enroll.security}
-            </label>
-          </>
-        )}
-        <ErrorBox error={mutation.error} />
-      </div>
-    </Dialog>
+      progress={
+        issued
+          ? { status: <StatusBadge pill outcome="succeeded" />, steps: [{ label: s.rd.agent.issued, state: "done" }], output: <JoinCommand enrollment={issued} />, finished: true }
+          : undefined
+      }
+    />
   );
 }
 
 /** Revoking needs a reason; the machine's credential and any open join code stop working at once. */
 function RevokeDialog({ machine, onClose }: { machine: string; onClose: () => void }) {
-  const [reason, setReason] = useState("");
   const qc = useQueryClient();
   const toast = useToast();
   const mutation = useMutation({
-    mutationFn: () => unwrap(client.POST("/resources/{resource}/agent/revoke", { params: { path: { resource: machine } }, body: { reason: reason.trim() } })),
+    mutationFn: (reason: string) => unwrap(client.POST("/resources/{resource}/agent/revoke", { params: { path: { resource: machine } }, body: { reason: reason.trim() } })),
     onSuccess: () => {
       toast.success(s.agent.revoke.done);
       void qc.invalidateQueries({ queryKey: qk.resourceAll(machine) });
@@ -135,51 +124,25 @@ function RevokeDialog({ machine, onClose }: { machine: string; onClose: () => vo
   return (
     <ConfirmDialog
       title={s.agent.revoke.title(machine)}
+      tier="reason"
       confirmLabel={s.agent.revoke.action}
       danger
       busy={mutation.isPending}
-      disabled={reason.trim() === ""}
       error={mutation.error}
+      reasonPlaceholder={s.agent.revoke.reasonHint}
       onClose={() => !mutation.isPending && onClose()}
-      onConfirm={() => mutation.mutate()}
-      body={
-        <div className="stack">
-          <p>{s.agent.revoke.about}</p>
-          <div className="field">
-            <label htmlFor="agent-revoke-reason">{s.agent.revoke.reason}</label>
-            <textarea id="agent-revoke-reason" maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} data-autofocus />
-            <span className="hint">{s.agent.revoke.reasonHint}</span>
-          </div>
-        </div>
-      }
-    />
-  );
-}
-
-function AgentFacts({ agent }: { agent: AgentState }) {
-  const info = agent.credential?.agent;
-  const last = agent.credential?.lastSeenAt;
-  if (!info || !last) return null;
-  const grants = info.grants.map(itemName).join(s.punct.list);
-  return (
-    <Facts
-      items={[
-        { key: "last", label: s.agent.lastReport, value: formatDateTime(last) },
-        { key: "version", label: s.agent.version, value: <code>{info.version || s.machine.unknown}</code> },
-        { key: "platform", label: s.agent.platform, value: info.platform || s.machine.unknown },
-        ...(grants ? [{ key: "grants", label: s.agent.grants, value: grants }] : []),
-        ...(info.dropped > 0 ? [{ key: "dropped", label: s.agent.dropped, value: <span title={s.agent.droppedHint}>{info.dropped}</span> }] : []),
-      ]}
+      onConfirm={({ reason }) => mutation.mutate(reason)}
+      body={<p>{s.agent.revoke.about}</p>}
     />
   );
 }
 
 /**
- * The agent of a remote machine on its manage tab: whether it reports, which
+ * The agent of a remote machine on its config tab: whether it reports, which
  * build it runs, what the machine granted, and the two things an operator does
  * with it: a new join command and revoking its credential.
  */
-export function AgentPanel({ detail, selector }: { detail: ResourceDetail; selector: string }) {
+export function AgentCard({ detail, selector }: { detail: ResourceDetail; selector: string }) {
   const q = useQuery(agentQuery(selector));
   const now = useTick(5000);
   const [dialog, setDialog] = useState<"enroll" | "revoke" | null>(null);
@@ -187,36 +150,55 @@ export function AgentPanel({ detail, selector }: { detail: ResourceDetail; selec
   const agent = q.data;
   const view = agent && agentView(agent, agent.credential?.lastSeenAt ? machineFresh(detail, now) : undefined);
   const mismatch = agent?.versionMatches === false;
+  const info = agent?.credential?.agent;
+  const last = agent?.credential?.lastSeenAt;
+  const grants = info?.grants.map(itemName).join(s.punct.list);
+  const connected = agent?.state === "active" && !!last;
   return (
-    <section className="panel stack">
-      <h2>{s.agent.title}</h2>
+    <Card title={s.agent.title} right={view ? <StatusBadge tone={view.tone === "idle" ? "off" : view.tone} label={view.label} /> : undefined} flush>
       <ErrorBox error={q.error} onRetry={() => void q.refetch()} />
       {agent && view && (
         <>
-          <div className="stack">
-            <StateLine tone={view.tone} value={view.label} help={agent.state === "revoked" ? s.agent.revokedAt(formatDateTime(agent.credential?.revokedAt), agent.credential?.revokeReason ?? "") : view.help} />
-            {mismatch && <div className="banner warn">{s.agent.mismatch(agent.credential?.agent.version ?? "", agent.server.version)}</div>}
-            <AgentFacts agent={agent} />
-            {/* A narrow block keeps each button next to its label. */}
-            <div className="narrow">
-              <Lines>
-                {agent.state !== "active" && (
-                  <Line
-                    label={s.agent.enroll.label}
-                    value={agent.state === "pending" && agent.enrollment ? s.agent.enroll.open(formatTime(agent.enrollment.expiresAt)) : s.agent.enroll.help}
-                    control={{ label: s.agent.enroll.action, onClick: () => setDialog("enroll") }}
-                  />
-                )}
-                {(agent.state === "active" || agent.state === "pending") && (
-                  <Line label={s.agent.revoke.label} value={s.agent.revoke.valid} control={{ label: s.agent.revoke.action, danger: true, onClick: () => setDialog("revoke") }} />
-                )}
-              </Lines>
+          {(view.help || agent.state === "revoked") && (
+            <div className="rd-li muted small">{agent.state === "revoked" ? s.agent.revokedAt(formatDateTime(agent.credential?.revokedAt), agent.credential?.revokeReason ?? "") : view.help}</div>
+          )}
+          {mismatch && (
+            <div className="rd-li">
+              <div className="rd-notice warn">{s.agent.mismatch(info?.version ?? "", agent.server.version)}</div>
             </div>
-          </div>
+          )}
+          {last && info && (
+            <>
+              <SettingRow label={s.agent.lastReport} value={<><Time at={last} />{" "}<span className="muted small">{s.rd.agent.staleNote}</span></>} />
+              <SettingRow label={s.agent.version} value={`${info.version || s.machine.unknown}${s.punct.list}${info.platform || s.machine.unknown}`} />
+              {grants && <SettingRow label={s.agent.grants} value={grants} />}
+              <SettingRow label={s.agent.dropped} value={<span title={s.agent.droppedHint}>{info.dropped}</span>} />
+            </>
+          )}
+          <SettingRow
+              label={s.agent.enroll.label}
+              value={agent.state === "pending" && agent.enrollment ? s.agent.enroll.open(formatTime(agent.enrollment.expiresAt)) : connected ? <span className="muted">{s.rd.agent.joinBlocked}</span> : s.agent.enroll.help}
+              action={
+                <button type="button" className="btn small" disabled={connected} title={connected ? s.rd.agent.joinBlocked : undefined} onClick={() => setDialog("enroll")}>
+                  {s.rd.agent.enrollAsk}
+                </button>
+              }
+            />
+          {(agent.state === "active" || agent.state === "pending") && (
+            <SettingRow
+              label={s.agent.revoke.label}
+              value={agent.credential?.createdAt ? s.rd.agent.issuedAt(formatDateTime(agent.credential.createdAt)) : s.agent.revoke.valid}
+              action={
+                <button type="button" className="btn small danger" onClick={() => setDialog("revoke")}>
+                  {s.rd.agent.revokeAsk}
+                </button>
+              }
+            />
+          )}
         </>
       )}
-      {dialog === "enroll" && <EnrollDialog machine={detail.name} security={agent?.credential?.agent.grants.includes("security") ?? false} onClose={() => setDialog(null)} />}
+      {dialog === "enroll" && <EnrollDialog machine={detail.name} security={info?.grants.includes("security") ?? false} onClose={() => setDialog(null)} />}
       {dialog === "revoke" && <RevokeDialog machine={detail.name} onClose={() => setDialog(null)} />}
-    </section>
+    </Card>
   );
 }

@@ -1,5 +1,6 @@
 import type { ResourceSummary } from "../../api/types";
 import { startOfDay } from "../../lib/format";
+import { factsOfSummary, resourceState } from "../../lib/resource-status";
 import { healthView, stateView } from "../../lib/status";
 import type { StatusView } from "../../lib/status";
 import { s } from "../../strings";
@@ -20,10 +21,9 @@ export function mergedStatus(r: Pick<ResourceSummary, "state" | "health">): Stat
   return [stateView(r.state), healthView(r.health)];
 }
 
-/** A managed resource that is unhealthy, failed or offline; retired resources and operator stops are not problems. */
-export function hasProblem(r: Pick<ResourceSummary, "state" | "health" | "phase">): boolean {
-  if (r.phase !== "managed") return false;
-  return r.health === "down" || r.health === "degraded" || r.state === "failed" || r.state === "offline";
+/** A managed resource in a red or amber state by the shared status rule; retired resources and operator stops are not problems. */
+export function hasProblem(r: Pick<ResourceSummary, "state" | "health" | "phase" | "firingAlerts">): boolean {
+  return resourceState(factsOfSummary(r)).problem;
 }
 
 /** Services whose adapter LCM only observes: it never deploys or controls them. */

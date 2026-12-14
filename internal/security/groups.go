@@ -28,9 +28,10 @@ type IncidentGroup struct {
 
 // Groups returns the conditions with incidents observed in [from, to),
 // most recently observed first. tier, when set, keeps one tier and machineID
-// one machine, so the counts of a condition are that machine's own.
-func (m *Manager) Groups(ctx context.Context, from, to time.Time, tier, machineID string) ([]IncidentGroup, error) {
-	f := IncidentFilter{From: from, To: to, Tier: tier, MachineID: machineID}
+// one machine, so the counts of a condition are that machine's own; service
+// keeps the incidents naming one service (or "__unassigned__" for none).
+func (m *Manager) Groups(ctx context.Context, from, to time.Time, tier, machineID, service string) ([]IncidentGroup, error) {
+	f := IncidentFilter{From: from, To: to, Tier: tier, MachineID: machineID, Service: service}
 	if err := f.validate(); err != nil {
 		return nil, err
 	}
@@ -44,7 +45,7 @@ func (m *Manager) Groups(ctx context.Context, from, to time.Time, tier, machineI
 	if tier != "" {
 		where, args = append(where, "tier=?"), append(args, tier)
 	}
-	where, args = appendScopeFilter(where, args, machineID, "")
+	where, args = appendScopeFilter(where, args, machineID, service)
 	args = append(args, MaxGroups)
 	rows, err := m.cfg.DB.Reader().QueryContext(ctx, `SELECT source,fingerprint,service,COUNT(*),SUM(observed_at>=?),SUM(state='firing'),MAX(seq),MAX(observed_at) AS latest
 		FROM security_incidents WHERE `+strings.Join(where, " AND ")+`

@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ResourceGrants } from "../../api/types";
 import { ToastProvider } from "../../components/toast";
-import { GrantsPanel, GrantsView } from "./grants";
+import { GrantsCard, GrantsView } from "./grants";
 import { jsonResponse, resourceFixture } from "./test-fixtures";
 
 afterEach(() => {
@@ -73,16 +73,17 @@ describe("GrantsView", () => {
   });
 });
 
-describe("GrantsPanel", () => {
+describe("GrantsCard", () => {
   it("reads the grants of a managed resource", async () => {
     vi.stubGlobal("fetch", async () => jsonResponse(grants));
-    renderWithClient(<GrantsPanel detail={resourceFixture()} selector="web" />);
-    expect(await screen.findByText("等待授權")).toBeTruthy();
+    renderWithClient(<GrantsCard detail={resourceFixture()} selector="web" />);
+    expect((await screen.findAllByText("等待授權")).length).toBeGreaterThan(0);
+    expect(screen.getByText("sudo bin/lcm host allow blog --port 8080 --route /blog/")).toBeTruthy();
   });
 
   it("stays out of the way of a retired resource", () => {
     vi.stubGlobal("fetch", async () => jsonResponse(grants));
-    const { container } = renderWithClient(<GrantsPanel detail={{ ...resourceFixture(), phase: "retired" }} selector="web" />);
+    const { container } = renderWithClient(<GrantsCard detail={{ ...resourceFixture(), phase: "retired" }} selector="web" />);
     expect(container.textContent).toBe("");
   });
 });

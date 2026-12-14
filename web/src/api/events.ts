@@ -101,7 +101,6 @@ export function createEventApplier(qc: QueryClient): EventApplier {
       default:
         if (sig.kind.startsWith("resource.")) {
           invalidate(qk.resource(name));
-          invalidate(qk.ownership());
         }
     }
   }
@@ -124,7 +123,7 @@ export function createEventApplier(qc: QueryClient): EventApplier {
     }
   }
 
-  /** A document or phase change: lists, the detail by name and by id, and ownership. */
+  /** A document or phase change: lists, the detail by name and by id. */
   function onResource(env: EventEnvelope, change: ResourceChange) {
     const name = change.name || env.resource;
     const id = change.id || env.resourceId;
@@ -133,7 +132,6 @@ export function createEventApplier(qc: QueryClient): EventApplier {
     if (change.change === "phase" || change.change === "unmanaged") invalidate(qk.archivesAll());
     if (name) invalidate(qk.resourceAll(name));
     if (id) invalidate(qk.resourceAll(`@${id}`));
-    invalidate(qk.ownership());
   }
 
   /** A stored machine or router event: the detail (state, health, operation) and its observation lists. */

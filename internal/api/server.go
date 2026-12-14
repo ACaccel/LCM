@@ -13,8 +13,8 @@ import (
 	"github.com/ACaccel/lcm/internal/buildinfo"
 	"github.com/ACaccel/lcm/internal/catalog"
 	"github.com/ACaccel/lcm/internal/clock"
-	"github.com/ACaccel/lcm/internal/configsync"
 	"github.com/ACaccel/lcm/internal/connection"
+	"github.com/ACaccel/lcm/internal/docapply"
 	"github.com/ACaccel/lcm/internal/engine"
 	"github.com/ACaccel/lcm/internal/enroll"
 	"github.com/ACaccel/lcm/internal/events"
@@ -110,8 +110,8 @@ type Deps struct {
 	Registry      *node.Registry
 	Secrets       secret.Source
 	Events        *events.Hub
-	// ConfigSync serves apply, export and the config source endpoints.
-	ConfigSync *configsync.Syncer
+	// DocApply serves apply and export.
+	DocApply *docapply.Applier
 
 	// Context is the application lifetime. Service actions started through
 	// the API run on it rather than on the request, so they outlive the
@@ -172,7 +172,7 @@ type Server struct {
 	registry  *node.Registry
 	secrets   secret.Source
 	hub       *events.Hub
-	sync      *configsync.Syncer
+	applier   *docapply.Applier
 	ctx       context.Context
 
 	eventHeartbeat time.Duration
@@ -200,7 +200,7 @@ func New(d Deps) *Server {
 		cop:     http.NewCrossOriginProtection(),
 		catalog: d.Catalog, manager: d.Manager, monitor: d.Monitor, engine: d.Engine, triggers: d.Triggers,
 		modules: d.Modules, state: d.State, locks: d.Locks, registry: d.Registry, secrets: d.Secrets,
-		hub: d.Events, sync: d.ConfigSync, ctx: d.Context, githubSecret: d.GitHubWebhookSecret,
+		hub: d.Events, applier: d.DocApply, ctx: d.Context, githubSecret: d.GitHubWebhookSecret,
 		actions:   newActionTracker(maxTrackedActions),
 		groups:    newGroupTracker(),
 		resources: d.Resources, types: map[string]ResourceType{},

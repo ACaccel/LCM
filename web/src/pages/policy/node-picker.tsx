@@ -1,13 +1,15 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import type { NodeType } from "../../api/types";
+import { localizeNodeType } from "../../lib/node-docs";
 import { categoryColor, groupNodeTypes } from "../../policy/schema";
 import { s } from "../../strings";
 
 /**
  * "+ Add node": a search box over the server's node types, so the library
  * does not take a column of the editor. Choosing a type adds it to the
- * policy; the type list and descriptions all come from the server's schemas.
+ * policy; the type list comes from the server's schemas, the descriptions from the
+ * console dictionary (the server's text when a type is missing there).
  */
 export function NodePicker({ types, onAdd }: { types: readonly NodeType[]; onAdd: (type: string) => void }) {
   const [open, setOpen] = useState(false);
@@ -17,7 +19,8 @@ export function NodePicker({ types, onAdd }: { types: readonly NodeType[]; onAdd
   const input = useRef<HTMLInputElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const listId = useId();
-  const options = useMemo(() => groupNodeTypes(types, search).flatMap((g) => g.types), [types, search]);
+  const localized = useMemo(() => types.map((t) => localizeNodeType(t)), [types]);
+  const options = useMemo(() => groupNodeTypes(localized, search).flatMap((g) => g.types), [localized, search]);
   const current = Math.min(active, Math.max(0, options.length - 1));
 
   useEffect(() => {

@@ -9,23 +9,23 @@ import { useEffect, useRef } from "react";
 // Colours come from the page's CSS variables so the editor follows the
 // light and dark theme without a second palette.
 const theme = EditorView.theme({
-  "&": { backgroundColor: "var(--card)", color: "var(--foreground)", border: "1px solid var(--border)", borderRadius: "8px", fontSize: "12.5px" },
-  "&.cm-focused": { outline: "2px solid var(--ring)", outlineOffset: "1px" },
-  ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "1.5", minHeight: "var(--editor-min, 220px)", maxHeight: "var(--editor-max, 70vh)" },
-  ".cm-gutters": { backgroundColor: "var(--muted)", color: "var(--muted-foreground)", border: "0", borderRadius: "8px 0 0 8px" },
-  ".cm-activeLine": { backgroundColor: "color-mix(in srgb, var(--muted) 60%, transparent)" },
+  "&": { backgroundColor: "var(--surface)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: "8px", fontSize: "12.5px" },
+  "&.cm-focused": { outline: "2px solid var(--accent)", outlineOffset: "1px" },
+  ".cm-scroller": { fontFamily: "var(--mono)", lineHeight: "1.5", minHeight: "var(--editor-min, 220px)", maxHeight: "var(--editor-max, 70vh)" },
+  ".cm-gutters": { backgroundColor: "var(--sunken)", color: "var(--muted)", border: "0", borderRadius: "8px 0 0 8px" },
+  ".cm-activeLine": { backgroundColor: "color-mix(in srgb, var(--sunken) 60%, transparent)" },
   ".cm-activeLineGutter": { backgroundColor: "var(--border)" },
-  ".cm-cursor": { borderLeftColor: "var(--foreground)" },
-  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground": { backgroundColor: "color-mix(in srgb, var(--primary) 28%, transparent)" },
+  ".cm-cursor": { borderLeftColor: "var(--text)" },
+  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground": { backgroundColor: "color-mix(in srgb, var(--accent) 28%, transparent)" },
 });
 
 const highlight = HighlightStyle.define([
   { tag: [t.propertyName, t.definition(t.propertyName)], color: "var(--chart-1)" },
   { tag: [t.string, t.special(t.string)], color: "var(--chart-2)" },
   { tag: [t.number, t.bool, t.null, t.atom], color: "var(--chart-4)" },
-  { tag: t.comment, color: "var(--muted-foreground)", fontStyle: "italic" },
+  { tag: t.comment, color: "var(--muted)", fontStyle: "italic" },
   { tag: [t.meta, t.labelName, t.typeName], color: "var(--chart-3)" },
-  { tag: [t.punctuation, t.separator], color: "var(--muted-foreground)" },
+  { tag: [t.punctuation, t.separator], color: "var(--muted)" },
 ]);
 
 /** Marks changes that came from the parent, so they are not reported back as edits. */

@@ -41,13 +41,13 @@ var getKinds = map[string]getKind{
 	},
 	"policies": {
 		list: "/policies", show: func(n string) string { return client.Path("policies", n) }, key: "name",
-		header: []string{"NAME", "VERSION", "DEPLOYED", "PAUSED", "TRIGGERS", "LAST RUN", "MANAGED BY"},
+		header: []string{"NAME", "VERSION", "DEPLOYED", "PAUSED", "TRIGGERS", "LAST RUN"},
 		row: func(m map[string]any) []string {
 			dep := "no"
 			if v := field(m, "deployedVersion"); v != "-" {
 				dep = "v" + v
 			}
-			return []string{field(m, "name"), field(m, "latestVersion"), dep, field(m, "paused"), triggers(m), field(m, "lastRun.status"), managed(m)}
+			return []string{field(m, "name"), field(m, "latestVersion"), dep, field(m, "paused"), triggers(m), field(m, "lastRun.status")}
 		},
 	},
 	"runs": {
@@ -76,14 +76,6 @@ var getKinds = map[string]getKind{
 		header: []string{"BACKUP ID", "KIND", "STARTED", "OUTCOME", "RESTORABLE", "SIZE"},
 		row: func(m map[string]any) []string {
 			return []string{field(m, "backupId"), field(m, "kind"), when(m, "startedAt"), field(m, "outcome"), field(m, "restorable"), byteSize(m, "size")}
-		},
-	},
-	"sources": {
-		list: "/config/sources", show: func(n string) string { return client.Path("config", "sources", n) }, key: "name",
-		header: []string{"NAME", "REPO", "BRANCH", "PATH", "INTERVAL", "ENABLED", "LAST SYNC", "COMMIT", "ERROR"},
-		row: func(m map[string]any) []string {
-			return []string{field(m, "name"), field(m, "repo"), field(m, "branch"), field(m, "path"), field(m, "interval"),
-				field(m, "enabled"), when(m, "lastSyncAt"), short(field(m, "lastCommit")), field(m, "lastError")}
 		},
 	},
 }
@@ -151,21 +143,6 @@ func short(s string) string {
 	return s
 }
 
-// managed renders managedBy as "source", with flags for drift and conflict.
-func managed(m map[string]any) string {
-	src := field(m, "managedBy.source")
-	if src == "-" {
-		return "-"
-	}
-	if field(m, "managedBy.conflict") == "true" {
-		return src + " (conflict)"
-	}
-	if field(m, "managedBy.drifted") == "true" {
-		return src + " (drifted)"
-	}
-	return src
-}
-
 // health renders the health of a resource summary (a string) or detail (an
 // object with a status).
 func health(m map[string]any) string {
@@ -215,11 +192,11 @@ func (a *app) get(ctx context.Context, args []string) error {
 		return err
 	}
 	if len(pos) < 1 || len(pos) > 2 {
-		return usagef("get: expected <resources|policies|runs|locks|sources|connections> [name] or backups <resource>")
+		return usagef("get: expected <resources|policies|runs|locks|connections> [name] or backups <resource>")
 	}
 	res, ok := getKinds[pos[0]]
 	if !ok {
-		return usagef("get: unknown kind %q; expected resources, policies, runs, locks, sources, connections or backups", pos[0])
+		return usagef("get: unknown kind %q; expected resources, policies, runs, locks, connections or backups", pos[0])
 	}
 	if res.parent != nil {
 		if len(pos) != 2 {

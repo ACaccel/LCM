@@ -1,10 +1,7 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { Deployment } from "../../api/types";
-import { DeploymentChart, DeploymentsTab, chartedDeployments } from "./deployments";
-import { jsonResponse } from "./test-fixtures";
+import { DeploymentChart, DeploymentSummary, chartedDeployments } from "./deployments";
 
 const T0 = Date.parse("2026-11-05T00:00:00Z");
 const deployment = (id: number, minutes: number, seconds: number | null, outcome: Deployment["outcome"]): Deployment => ({
@@ -22,8 +19,6 @@ const deployment = (id: number, minutes: number, seconds: number | null, outcome
   logExcerpt: "",
 });
 
-afterEach(() => vi.unstubAllGlobals());
-
 describe("deployment chart", () => {
   it("charts the latest deployments oldest first", () => {
     const items = Array.from({ length: 40 }, (_, i) => deployment(i, 40 - i, 10, "succeeded"));
@@ -37,7 +32,7 @@ describe("deployment chart", () => {
     const items = [deployment(3, 30, 20, "failed"), deployment(2, 20, 60, "succeeded"), deployment(1, 10, 5, "succeeded")];
     const { container } = render(<DeploymentChart items={items} />);
     const fills = [...container.querySelectorAll("rect.chart-bar")].map((r) => r.getAttribute("fill"));
-    expect(fills).toEqual(["var(--success)", "var(--success)", "var(--destructive)"]);
+    expect(fills).toEqual(["var(--ok)", "var(--ok)", "var(--bad)"]);
     // The tallest bar is the 60 s deployment.
     const heights = [...container.querySelectorAll("rect.chart-bar")].map((r) => Number(r.getAttribute("height")));
     expect(heights[1]).toBe(Math.max(...heights));
@@ -54,18 +49,15 @@ describe("deployment chart", () => {
   });
 });
 
-describe("deployments tab", () => {
-  it("shows the success rate as a bar next to the history", async () => {
-    vi.stubGlobal("fetch", async () => jsonResponse({ items: [deployment(3, 30, 20, "failed"), deployment(2, 20, 60, "succeeded"), deployment(1, 10, 5, "succeeded")], nextCursor: null }));
-    render(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <MemoryRouter>
-          <DeploymentsTab resource="web" deployedVersion="" hasSource={false} onDeploy={() => undefined} />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
-    const meter = await screen.findByRole("meter", { name: "成功率" });
-    expect(meter.getAttribute("aria-valuenow")).toBe("66.67");
-    expect(screen.getByText("67% (2/3)")).toBeTruthy();
+describe("deployment summary", () => {
+  it("shows the success rate of the finished deployments beside the chart", () => {
+    render(<DeploymentSummary items={[deployment(3, 30, 20, "failed"), deployment(2, 20, 60, "succeeded"), deployment(1, 10, 5, "succeeded")]} />);
+    expect(screen.getByText(/成功率 67% \(2\/3\)/)).toBeTruthy();
+    expect(screen.getByRole("group", { name: /部署耗時/ })).toBeTruthy();
+  });
+
+  it("leaves a running deployment out of the rate", () => {
+    render(<DeploymentSummary items={[deployment(2, 20, null, "running"), deployment(1, 10, 5, "succeeded")]} />);
+    expect(screen.getByText(/成功率 100% \(1\/1\)/)).toBeTruthy();
   });
 });

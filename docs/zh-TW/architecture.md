@@ -17,16 +17,14 @@ flowchart LR
     API --> Res[resource store]
     API --> Cat[catalog + Manager]
     API --> Eng[engine]
-    API --> CS[configsync]
+    API --> CS[docapply]
     API --> Mach[machine manager]
     API --> Rtr[router manager]
     API --> Sec[security]
-    Git[(git repos)] --> CS
     CS --> Res
     CS --> Eng
     Res -->|type hooks| Cat & Mach & Rtr
     Res -.->|change subscriptions| Hub & Mach & Rtr & Mon
-    CS -.->|phase guard| Res
     Mach & Rtr -->|native health| Mon
     Mon[monitor] -->|check, health, alert signals| Bus((signal bus))
     Cat -->|lifecycle signals| Bus
@@ -59,7 +57,7 @@ flowchart LR
 
 | 元件 | 職責 |
 |---|---|
-| `app` | 依相依順序建構所有元件、註冊資源型別、載入連線、復原機器與路由器的操作與閘門，執行觀測、trigger、monitor 與設定同步、retention 與 reconciliation，並以相反順序關閉。這是唯一連接元件的地方。 |
+| `app` | 依相依順序建構所有元件、註冊資源型別、載入連線、復原機器與路由器的操作與閘門，執行觀測、trigger、monitor 同步、retention 與 reconciliation，並以相反順序關閉。這是唯一連接元件的地方。 |
 | `config` | 環境變數與旗標設定、驗證、slog 設定。 |
 | `store` | SQLite，一條寫入連線加一個讀取連線池。`migrations/` 中編號的遷移在啟動時套用，較新的 schema 會被拒絕。`storetest` 為測試開啟暫存目錄中的資料庫。 |
 | `selfbackup` | LCM 自己的資料庫與 secret 檔案的備份，由伺服器本身以非特權寫出（[operations.md](operations.md#備份與還原)）。 |
@@ -89,7 +87,7 @@ flowchart LR
 | `machine` | 機器型別：身分、snapshot 與分鐘點、健康轉換、journal checkpoint、維護，以及持久化的電源操作。也處理遠端機器的報告。`observe` 有受限的唯讀 probe；`local` 是觀測所在機器的 observer，由伺服器與 agent 共用；`power` 有受限的特權協定與獨立的收據儲存。 |
 | `router` | 路由器型別：每台路由器的觀測迴圈、原生健康，以及持久化的重新啟動操作。`xiaomi` 是路由器 web API 的 allowlist 用戶端；`xiaomitest` 是它的模擬器（[routers.md](routers.md)）。 |
 | `connection` | 載入並驗證主機連線檔案；文件可以指名連線，但不能擴大它們。 |
-| `maintenance` | 橫跨資源、服務與設定同步寫入的本機寫入閘門，會跨機器維護而持久保存，並由所有元件共用。 |
+| `maintenance` | 橫跨資源、服務與文件寫入的本機寫入閘門，會跨機器維護而持久保存，並由所有元件共用。 |
 | `lock` | 有到期時間的持久化具名鎖。 |
 
 **自動化**
@@ -104,7 +102,7 @@ flowchart LR
 | `state` | 每個 policy 的 key-value 狀態，以及 `state` 表達式變數。 |
 | `modules` | 有版本的 module store，也是引擎的 module resolver。 |
 | `templates` | 內建 policy 範本：描述與建立在 `examples/templates/*.yaml` 上的渲染器。 |
-| `configsync` | Policy-as-code：從檔案或 git 套用 Resource、Policy 與 Module 文件，追蹤擁有權、drift 與衝突，並執行同步迴圈。 |
+| `docapply` | 從檔案套用 Resource、Policy 與 Module 文件並匯出（`lcm apply`、`lcm export`）。 |
 
 **觀測與事件**
 
@@ -152,12 +150,11 @@ flowchart LR
 
 所有資源型別共用一個 registry 與一條寫入路徑。型別專屬的工作在 store 寫入 transaction 內，於該型別的 hook 中執行，所以不會有可能覆寫第一份的第二份資源副本。`internal/app` 在建構之後連接 store 的其他協作者。
 
-### 變更訂閱與階段 guard
+### 變更訂閱
 
 - **變更訂閱**（`Store.Subscribe`）。commit 之後，每個訂閱者在自己的 goroutine 上依 commit 順序收到變更，絕不合併或丟棄。落後於有上限佇列的訂閱者會讓寫入者等待。訂閱者可以讀取 store，但不能寫入，`Close` 會排空佇列。
 - **訂閱者。** 事件 hub（其後是機器型別分階段的控制事件）、路由器迴圈與 monitor 同步都會訂閱。
 - **必須在呼叫返回前就可見的變更，** 例如階段變更時忘記 monitor 狀態，由該型別的 `ChangePhase` 完成，而不是由訂閱者。
-- **階段 guard**（`resource.PhaseGuard`）。在每個階段變更 transaction 內檢查。設定同步的 guard 會拒絕解除納管一個被擁有的資源。
 
 ### 觀測與單一控制器
 
@@ -197,7 +194,7 @@ LCM 會重新啟動服務並執行指令，所以它是高權限系統。設計�
 
 LCM 以非特權使用者執行。它執行的任何東西（服務的 `build`、`install`、`backup` 與 `jobs` 指令、command runtime、command 健康檢查）都以該使用者經由 `execx` 執行，並使用簡短的環境變數 allowlist：`PATH`、`HOME`、`USER`、`LOGNAME`、`LANG`、`LC_ALL`、`TZ`、`TMPDIR`、`XDG_RUNTIME_DIR`、`DBUS_SESSION_BUS_ADDRESS`、`DOCKER_HOST` 與 `DOCKER_CONFIG`。LCM 自己的變數絕不會傳到子程序。
 
-能寫入服務 Resource 文件的人（admin session 或 token，或設定同步儲存庫）可以讓 LCM 以該使用者執行指令。請把這些文件的寫入權限視同 LCM 使用者的 shell 存取權。
+能寫入服務 Resource 文件的人（admin session 或 token）可以讓 LCM 以該使用者執行指令。請把這些文件的寫入權限視同 LCM 使用者的 shell 存取權。
 
 這包含該使用者持有的每一條 sudo 規則：`self-install`、systemctl 規則，以及已安裝時的機器電源與資安 host helper。文件中的指令可以直接呼叫 helper，而不經過 API 路徑所記錄的維護確認與稽核條目。
 
@@ -233,7 +230,7 @@ lcm ALL=(root) NOPASSWD: LCM_UNITS
 
 經網路連到的資源（路由器）使用主機 `LCM_CONNECTIONS_FILE` 中的連線，只有主機管理員能修改它（[resources.md](resources.md#連線)）。
 
-- 該檔案與它上方的每一層目錄都必須由 root 擁有，且群組與其他人不可寫。它不是文件，不從 Git 同步，也不能透過 API 寫入。
+- 該檔案與它上方的每一層目錄都必須由 root 擁有，且群組與其他人不可寫。它不是文件，也不能透過 API 寫入。
 - 文件只能指名連線。由連線決定哪些資源可以使用它（`allowResources`），以及允許哪些寫入（`allowActions`）。兩者都是 allowlist，所以空清單表示全部不允許。
 - 連線密碼是在啟動時解析的 secret 名稱，絕不記錄、稽核或回傳。`GET /connections` 不回傳位址或使用者名稱。
 - 路由器用戶端只呼叫固定的端點 allowlist，其中排除會回傳密碼的端點（[routers.md](routers.md#endpoint-與限制)）。
@@ -264,10 +261,6 @@ lcm ALL=(root) NOPASSWD: LCM_UNITS
 - 文件與 policy 以名稱引用 secret（`urlSecret`、`tokenSecret` 等）。值在節點執行時讀取，並且不出現在日誌、稽核細節、run trace 與 API 回應中。
 - 每個改變狀態的動作都會寫入帶有 actor 的稽核條目：使用者、token、系統或 policy run。直接開啟資料庫的 CLI 指令記錄為 `system` 與 `cli`（[cli.md](cli.md#本機指令)）。
 
-### 設定擁有權
-
-從 git 設定來源套用的文件屬於該來源。在網頁主控台的編輯會立即生效，並把資源標為 drifted。新的 commit 絕不覆寫已 drifted 的資源，也絕不刪除任何東西；衝突與孤兒會被回報（[policies.md](policies.md#policy-as-code)）。Git 只經由 `execx` 以固定的環境變數執行，並在資料目錄下 LCM 自己的 clone 中運作。
-
 ## 套件契約
 
 有些介面的規格就放在它們的程式碼旁邊。這些檔案是各自子系統的權威來源：
@@ -284,6 +277,11 @@ lcm ALL=(root) NOPASSWD: LCM_UNITS
 
 事後代價高昂的選擇，或維護者在不知道原因時很可能會推翻的選擇。
 
+**不做 Git 管理的設定。**
+- 決策：執行期間，主控台與 API 是修改定義的唯一方式。`lcm apply` 與 `lcm export` 在檔案與 LCM 之間搬移文件，但 LCM 絕不為此 clone、監看或同步儲存庫，也不記錄文件的來源。
+- 原因：第二個寫入者迫使每個文件檢視、主控台與動作規則都要處理擁有權、drift 與衝突狀態，而單一操作者的實例並不使用這項功能。被否決的替代方案：把 Git 同步保留為選用，這樣沒有使用者卻仍保留那一整片介面。
+- 結果：Git 是匯出定義的備份，用 `lcm apply` 還原；`trigger.git` 與服務的 `source` 仍會讀取儲存庫來部署。
+
 **資安通知分級。**
 - 決策：每個 incident 在儲存時依來源與 fingerprint 分類為 `immediate`、`sustained` 或 `record`。預設 preset `important` 對 `immediate` 立即通知，對 `sustained` 只在寬限期之後通知，對 `record` 從不通知（[security.md](security.md#通知層級)）。
 - 原因：只看嚴重程度時，每次例行的 collector 延遲都會送出通知。被否決的替代方案：每條規則各自覆寫嚴重程度，這會把調校交給營運者。
@@ -292,7 +290,7 @@ lcm ALL=(root) NOPASSWD: LCM_UNITS
 **資安通知管道。**
 - 決策：投遞會把每個到期的通知送往所有已設定的管道（Konata、webhook），這些管道都在同一個 `security.Channel` 介面之後，每個管道至少送達一次：任何一個管道失敗，就全部重試。目的地與憑證來自主機的環境變數與 secret，不來自主控台或文件（[security.md](security.md#通知管道)）。
 - 原因：這樣新增目的地時，只需要一個管道實作、它的設定 key 與文件，不必改 outbox、狀態或主控台。被否決的替代方案：可在主控台編輯的目的地，因為文件與主控台不帶權限，而目的地含有憑證，會讓任何能登入的人改送資安警示。
-- 後果：接收端必須容忍重複，並依 incident id 與修訂去重。
+- 後果：接收端必須容忍重複，並依 incident id 與修訂去重。主控台仍然可以關閉通知或縮小通知範圍，所以這類變更會先向管道宣告（[security.md](security.md#通知設定)）：被盜的登入可以讓警示靜音，但不會無聲無息，也無法改送到別處。
 **遠端機器透過 agent 推送。**
 - 決策：遠端 Linux 機器執行 `lcm agent`（同一個執行檔），由一行 root 指令安裝，再以自己可撤銷的憑證透過 HTTPS 把觀測與轉送的資安事件推送給 LCM。LCM 不持有任何能連進機器的憑證（[machines.md](machines.md#遠端機器)）。
 - 原因：LCM 本身權限很高，這樣它就無法在其他機器上執行任何東西，而且由機器的管理者決定授予什麼。被否決的替代方案：LCM 以固定 host key 與受限 helper 透過 SSH 連線，這會讓 LCM 持有一把能對每台機器取得 shell 的金鑰。

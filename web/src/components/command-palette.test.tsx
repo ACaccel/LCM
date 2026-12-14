@@ -26,6 +26,7 @@ const offer = (name: string, available = true): ResourceAction => ({
 });
 
 const summary = (name: string, type: ResourceSummary["type"] = "service"): ResourceSummary => ({
+  firingAlerts: 0,
   id: `id-${name}`,
   name,
   type,
@@ -38,7 +39,6 @@ const summary = (name: string, type: ResourceSummary["type"] = "service"): Resou
   version: 1,
   updatedAt: "2026-11-01T00:00:00Z",
   deployedVersion: "",
-  managedBy: null,
   relations: [],
 });
 
@@ -54,7 +54,6 @@ const policy = (name: string, over: object = {}) => ({
   triggers: [{ id: "t", type: "trigger.git", props: {} }],
   targets: [],
   lastRun: null,
-  managedBy: null,
   relation: null,
   ...over,
 });
@@ -221,7 +220,7 @@ describe("command palette", () => {
     const user = setup();
     await user.type(box(), "auto-deploy");
     const row = await screen.findByRole("option", { name: /pleiades-auto-deploy/ });
-    expect(row.textContent).toContain("Git 推送時");
+    expect(row.textContent).toContain(s.automation.trigger.git("main"));
     expect(row.textContent).toContain(s.runStatus.succeeded);
     await user.keyboard("{Enter}");
     expect(where()).toBe("/automation/policies/pleiades-auto-deploy");
@@ -230,9 +229,9 @@ describe("command palette", () => {
   it("jumps to pages and says when nothing matches", async () => {
     stubServer();
     const user = setup();
-    await user.type(box(), "token");
-    await user.click(await screen.findByRole("option", { name: new RegExp(s.settings.tabs.tokens) }));
-    expect(where()).toBe("/settings/tokens");
+    await user.type(box(), "API");
+    await user.click(await screen.findByRole("option", { name: new RegExp(s.settings.tabs.api) }));
+    expect(where()).toBe("/settings/api");
     await user.click(screen.getByRole("button", { name: "open palette" }));
     await user.type(box(), "zzzzzz");
     expect(await screen.findByText(s.palette.empty)).toBeTruthy();

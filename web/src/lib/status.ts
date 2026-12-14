@@ -1,5 +1,5 @@
 import type { Severity } from "../api/security";
-import type { Action, Backup, CheckStatus, Deployment, Health, NodeStatus, PolicySummary, ResourcePhase, RouterSnapshot, RouterStatus, RunStatus, TimelineEntry } from "../api/types";
+import type { Action, CheckStatus, Deployment, Health, NodeStatus, PolicySummary, ResourcePhase, RouterSnapshot, RouterStatus, RunStatus, TimelineEntry } from "../api/types";
 import { s, sec } from "../strings";
 import { timelineField } from "./timeline";
 
@@ -140,10 +140,6 @@ const routeGlyph: Record<string, Omit<StatusView, "label">> = {
 /** The outcome of sending a service's route section to the host. */
 export function routeStateView(state: string): StatusView {
   return { ...(routeGlyph[state] ?? { tone: "neutral", icon: "○" }), label: s.route.states[state] ?? state };
-}
-
-export function backupOutcomeView(outcome: Backup["outcome"]): StatusView {
-  return { ...deploymentGlyph[outcome], label: s.backups.outcomes[outcome] };
 }
 
 const actionGlyph: Record<Action["status"], StatusView> = {

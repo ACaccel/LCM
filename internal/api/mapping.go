@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/ACaccel/lcm/internal/catalog"
-	"github.com/ACaccel/lcm/internal/configsync"
 	"github.com/ACaccel/lcm/internal/deployhelper"
+	"github.com/ACaccel/lcm/internal/docapply"
 	"github.com/ACaccel/lcm/internal/engine"
 	"github.com/ACaccel/lcm/internal/lock"
 	"github.com/ACaccel/lcm/internal/maintenance"
@@ -105,10 +105,10 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error, extra m
 		errors.Is(err, engine.ErrPolicyNotFound), errors.Is(err, engine.ErrRunNotFound),
 		errors.Is(err, engine.ErrPolicyNotDeployed), errors.Is(err, lock.ErrNotHeld),
 		errors.Is(err, monitor.ErrUnknownCheck), errors.Is(err, alert.ErrUnknownSource),
-		errors.Is(err, trigger.ErrNoListener), errors.Is(err, configsync.ErrNotFound):
+		errors.Is(err, trigger.ErrNoListener), errors.Is(err, docapply.ErrNotFound):
 		writeError(w, http.StatusNotFound, codeNotFound, publicMessage(err), details(nil))
 
-	case errors.Is(err, modules.ErrExists), errors.Is(err, configsync.ErrExists), errors.Is(err, engine.ErrPolicyExists):
+	case errors.Is(err, modules.ErrExists), errors.Is(err, engine.ErrPolicyExists):
 		writeError(w, http.StatusConflict, codeAlreadyExists, publicMessage(err), details(nil))
 	case errors.Is(err, modules.ErrConflict), errors.Is(err, engine.ErrVersionConflict):
 		writeError(w, http.StatusConflict, codeVersionConflict, publicMessage(err), details(nil))

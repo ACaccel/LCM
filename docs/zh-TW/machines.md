@@ -15,7 +15,7 @@
 
 ## 註冊與設定
 
-在主控台用 *資源 > 建立* 建立機器（[主控台](console.md#資源)），或套用文件。下面的範例是文件中除了 `units` 與 `journal` 以外，其餘欄位都使用預設值的版本：
+在主控台用 *資源* 的 *＋ 新增資源* 建立機器（[主控台](console.md#資源)），或套用文件。下面的範例是文件中除了 `units` 與 `journal` 以外，其餘欄位都使用預設值的版本：
 
 ```yaml
 apiVersion: lcm/v2
@@ -50,8 +50,7 @@ lcm get resources workstation -o json
 lcm export resource/workstation
 ```
 
-- 機器文件和所有資源文件一樣有版本，包括 Git 擁有權、drift 與孤立（orphan）處理（[Policy](policies.md#policy-as-code)）。
-- 從 Git 移除文件不會讓機器關機、退役或解除納管。
+- 機器文件和所有資源文件一樣有版本，也能像其他文件一樣套用與匯出（[Policy](policies.md#policy-as-code)）。
 - 機器和任何資源一樣可以使用 `checks` 與 `relations`。
 
 ### 設定欄位
@@ -134,14 +133,14 @@ LCM 第一次觀測到這台機器時，會綁定一個由本機 machine-id 衍�
 lcm resource rebind-identity workstation --reason 'Host moved' --confirm workstation
 ```
 
-主控台在 *維護* 提供同樣的操作（見[主控台](console.md#資源詳情)）；API 呼叫是 `POST /api/v1/resources/{resource}/identity/rebind`，帶 `If-Match` 與內容 `{reason, confirm}`。
+主控台在 *身分變更* 橫幅的 *接受目前身分…* 提供同樣的操作（見[主控台](console.md#資源詳情)）；API 呼叫是 `POST /api/v1/resources/{resource}/identity/rebind`，帶 `If-Match` 與內容 `{reason, confirm}`。
 
 ### 重新綁定規則
 
 - 重新綁定是管理員的直接請求。policy 會被拒絕。
 - 除非機器在納管中、身分在新鮮的觀測中讀為 `changed`，且 `confirm` 是完全相同的機器名稱，否則會被拒絕。
 - 它會取一個新樣本，並在儲存該樣本的同一個交易中，把該樣本的設備雜湊設為預期值。不完整的樣本（探測失敗、缺少身分或 boot ID），或再次符合舊身分的樣本，會被拒絕且不儲存。
-- 它保留資源 ID、文件、版本、歷史、事件、維護與 Git 擁有權。這個 ID 也是 helper 的 `controllerID` 與資安元件的 `machineId`，所以兩者都不會改變。
+- 它保留資源 ID、文件、版本、歷史、事件與維護。這個 ID 也是 helper 的 `controllerID` 與資安元件的 `machineId`，所以兩者都不會改變。
 - 健康由重新綁定的樣本評估，因此健康變化會以一般的 `health.changed` signal 傳給 policy。機器沒有 lifecycle signal。
 
 ### 稽核與事件
@@ -255,11 +254,11 @@ lcm resource operation workstation <operation-id>
 接著在寫入閘門下的單一交易中，伺服器進入維護（若維護已啟用則略過），記錄理由、電源動作與工作負載清單，並儲存 operation 與其稽核項目。已啟用的維護會原封不動地沿用。被拒絕的電源請求不會留下維護。
 
 - helper 會拒絕所有登入 session 與 inhibitor，並在送出時重複檢查。沒有強制覆寫的方式。
-- 能力輸出會說明停用的前置條件，但不會保留，也不保證之後一定能送出。
+- 能力輸出會說明停用的前置條件，並指出 helper 預檢失敗的原因：電源控制未開啟（`LCM_MACHINE_POWER`）、helper 尚未設定、主機上的 helper 缺少或不受信任、尚未驗證 controller autostart，或正在驗證 LCM 自我更新。它不會保留，也不保證之後一定能送出。
 
 ### 維護
 
-維護把共用的本機寫入閘門持久化，重新啟動後仍然有效。啟用期間，它會擋下服務動作、deploy 與回復、備份與作業、資源文件與階段的寫入、路由器重新開機、config-sync 套用、policy 與模組變更、新的或恢復的 policy run，以及 self-deploy。觀測與讀取存取照常進行。
+維護把共用的本機寫入閘門持久化，重新啟動後仍然有效。啟用期間，它會擋下服務動作、deploy 與回復、備份與作業、資源文件與階段的寫入、路由器重新開機、文件套用、policy 與模組變更、新的或恢復的 policy run，以及 self-deploy。觀測與讀取存取照常進行。
 
 - 進入維護時，會以 409 拒絕有衝突且進行中的寫入，而不是中斷它們。
 - 啟動時會先還原並對帳機器 operation 與閘門，之後自動化與手動寫入才開放。
@@ -320,7 +319,7 @@ lcm resource unmanage workstation --reason 'Archived' --confirm workstation
 - 退役會停止觀測與控制，但保留註冊與歷史。恢復納管會讓機器回到納管狀態。
 - 解除納管需要機器已退役，它會封存機器並釋放啟用中的名額。
 - 退役與解除納管都不會改變 OS 電源，也不會摧毀硬體。
-- 未解決的 operation 會擋下階段變更。解除納管之前請先釋放 Git 擁有權。
+- 未解決的 operation 會擋下階段變更。
 - 退役再解除納管，不是接受設備身分變更的方法：重新註冊會讓機器得到新的 ID。
 
 ### 讀取封存
@@ -364,6 +363,8 @@ spec:
 2. 代碼只能用一次，效期一小時。建立新代碼會取消前一個尚未使用的代碼。機器還有有效憑證時不會發出代碼，必須先撤銷。
 3. 在那台機器上以 root 執行該指令。它會從 LCM 下載 agent 執行檔，執行前先核對 SHA-256，用代碼換取這台機器自己的憑證，再啟動 `lcm-agent` 服務。代碼經由管線交給 agent，不會成為程序參數（[加入另一台機器](install.md#加入另一台機器)）。
 4. `lcm resource agent nas` 顯示狀態（`notEnrolled`、`pending`、`active` 或 `revoked`）、憑證最後一次回報的時間，以及 agent 的版本、平台與已授予的項目。`versionMatches` 表示 agent 是否執行 LCM 自己的建置；不一致只是警告，不影響健康狀態，重新加入就會安裝目前的建置。
+
+主控台在機器的「設定」分頁顯示同樣的狀態、加入指令與「撤銷…」（[主控台](console.md#設定分頁)）。
 
 指令中的位址是那台機器連到 LCM 用的位址：`--server-url`、`LCM_AGENT_URL`，未設定時用建立代碼那個請求所連到的位址（[設定](operations.md#元件)）。loopback 位址絕不取自請求，因為在那台機器上它指的是機器本身：透過 SSH 通道連到 LCM 的管理者要明確傳入位址。
 

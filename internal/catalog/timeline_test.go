@@ -22,8 +22,6 @@ func TestTimelineFollowsSignals(t *testing.T) {
 	e.bus.Publish(signal.Signal{Kind: signal.KindAlert, Resource: "app", Source: "webhook",
 		Data: map[string]any{"alert": "HighLatency", "status": "firing"}})
 	e.bus.Publish(signal.Signal{Kind: signal.KindAlert, Source: "webhook", Data: map[string]any{"alert": "global"}}) // no resource
-	// Config sync writes the timeline entry of its own signals.
-	e.bus.Publish(signal.Signal{Kind: "resource.config.conflict", Resource: "app", ResourceType: "service", Source: "configsync"})
 	// The catalog writes its own lifecycle entries; the follower must not duplicate them.
 	e.setState("app", catalog.StateRunning)
 	f.Close()
@@ -101,6 +99,15 @@ func TestTimelineQueryAndPagination(t *testing.T) {
 	if len(page.Entries) != 1 || page.Entries[0].Kind != "k2" || page.Next != 0 {
 		t.Fatalf("kind filter = %+v", page)
 	}
+	page, _ = e.cat.Timeline(ctx, catalog.TimelineQuery{Resource: "a", ExcludeKinds: []string{"k1"}})
+	if len(page.Entries) == 0 {
+		t.Fatal("excluding one kind left nothing")
+	}
+	for _, en := range page.Entries {
+		if en.Kind == "k1" {
+			t.Fatalf("excluded kind returned: %+v", en)
+		}
+	}
 	page, _ = e.cat.Timeline(ctx, catalog.TimelineQuery{Resource: "a", Kinds: []string{"k1", "k2"}, From: epoch.Add(2 * time.Minute), To: epoch.Add(5 * time.Minute)})
 	if len(page.Entries) != 3 {
 		t.Fatalf("time range [2m,5m) = %d entries", len(page.Entries))
@@ -115,6 +122,36 @@ func TestTimelineQueryAndPagination(t *testing.T) {
 	}
 	if err := e.cat.AppendTimeline(ctx, catalog.Entry{Kind: "k"}); err == nil {
 		t.Fatal("entry without service accepted")
+	}
+}
+
+func TestLatestTimeline(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	add := func(resource, summary string, at time.Duration) {
+		t.Helper()
+		if err := e.cat.AppendTimeline(ctx, catalog.Entry{Resource: resource, Kind: "k", Summary: summary, Time: epoch.Add(at)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("a", "a old", time.Minute)
+	add("a", "a new", 2*time.Minute)
+	add("b", "b only", 3*time.Minute)
+	add("c", "not asked for", 4*time.Minute)
+
+	got, err := e.cat.LatestTimeline(ctx, []string{"a", "b", "quiet"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got["a"].Summary != "a new" || got["b"].Summary != "b only" {
+		t.Fatalf("latest = %+v, want the newest entry of a and b only", got)
+	}
+	if got["a"].Data == nil || !got["a"].Time.Equal(epoch.Add(2*time.Minute)) {
+		t.Fatalf("entry a = %+v", got["a"])
+	}
+	none, err := e.cat.LatestTimeline(ctx, nil)
+	if err != nil || len(none) != 0 {
+		t.Fatalf("no names = %v, %v", none, err)
 	}
 }
 

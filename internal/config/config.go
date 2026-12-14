@@ -96,8 +96,6 @@ const (
 	// the data directory.
 	SecretsDirName  = "secrets"
 	CalendarDirName = "calendars"
-	// SourcesDirName holds LCM's own clones of config sources.
-	SourcesDirName = "sources"
 	// WorkDirName holds the build checkout of every service with a source.
 	WorkDirName = "work"
 
@@ -218,7 +216,7 @@ type Config struct {
 	// PruneInterval is how often the retention jobs run.
 	PruneInterval time.Duration
 	// AutomationOff starts the controller without resuming interrupted
-	// policy runs, policy triggers and config sync (so no self-deploy
+	// policy runs and policy triggers (so no self-deploy
 	// either); the API, observation and the retention jobs still run.
 	// "lcm host upgrade" validates a migration this way.
 	AutomationOff bool
@@ -507,7 +505,7 @@ func (c *Config) RegisterFlags(fs *flag.FlagSet) {
 	fs.IntVar(&c.FailedLoginKeep, "failed-login-retention-keep", c.FailedLoginKeep, "failed-login audit entries kept ("+EnvFailedLoginKeep+")")
 	fs.DurationVar(&c.PruneInterval, "prune-interval", c.PruneInterval, "how often retention jobs run ("+EnvPruneInterval+")")
 	fs.StringVar(&c.MemoryLimit, "memory-limit", c.MemoryLimit, "soft memory limit such as 40MiB, 0 or off to disable ("+EnvMemoryLimit+")")
-	fs.Func("automation", "on (default) or off: off keeps policy triggers, interrupted run recovery and config sync from running ("+EnvAutomation+")", c.setAutomation)
+	fs.Func("automation", "on (default) or off: off keeps policy triggers and interrupted run recovery from running ("+EnvAutomation+")", c.setAutomation)
 	fs.StringVar(&c.PprofListen, "pprof-listen", c.PprofListen, "serve pprof on this loopback address, off when empty ("+EnvPprofListen+")")
 	fs.StringVar(&c.HostConfig, "host-config", c.HostConfig,
 		"host configuration LCM reads to show the grants of the host, default "+DefaultHostConfig+" ("+EnvHostConfig+")")
@@ -725,13 +723,6 @@ func (c Config) CalendarPath() string {
 	return filepath.Join(c.DataDir, CalendarDirName)
 }
 
-// SourcesPath returns the directory of config source clones. It is always
-// inside the data directory: clones are LCM's own state and must never
-// share a directory with a user's working copy.
-func (c Config) SourcesPath() string {
-	return filepath.Join(c.DataDir, SourcesDirName)
-}
-
 // WorkPath returns the absolute build directory: LCM clones the source of
 // each service into <work>/<resource name> and deploys from there. It is
 // absolute because documents are checked against it.
@@ -743,10 +734,10 @@ func (c Config) WorkPath() (string, error) {
 	return abs, nil
 }
 
-// EnsureServeDirs creates the secrets, calendar and config source
+// EnsureServeDirs creates the secrets and calendar
 // directories (mode 0700) when missing.
 func (c Config) EnsureServeDirs() error {
-	dirs := map[string]string{"secrets dir": c.SecretsPath(), "calendar dir": c.CalendarPath(), "sources dir": c.SourcesPath()}
+	dirs := map[string]string{"secrets dir": c.SecretsPath(), "calendar dir": c.CalendarPath()}
 	for name, dir := range dirs {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return fmt.Errorf("%s %q: %w", name, dir, err)

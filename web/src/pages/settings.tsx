@@ -1,35 +1,26 @@
-import { NavLink, useParams } from "react-router";
-import { PageHead } from "../components/ui";
+import { Navigate, useParams } from "react-router";
+import { PageHeader } from "../components/page-header";
+import { Tabs } from "../components/tabs";
 import { s } from "../strings";
 import { AccountPanel } from "./settings/account";
-import { ConnectionsPanel } from "./settings/connections";
-import { LocksPanel } from "./settings/locks";
-import { OwnershipPanel } from "./settings/ownership";
-import { SourcesPanel } from "./settings/sources";
-import { TokensPanel } from "./settings/tokens";
+import { ApiPanel } from "./settings/api";
+import { NotificationsPanel } from "./settings/notifications";
+import "../styles/settings.css";
 
-const TABS = ["tokens", "sources", "ownership", "locks", "connections", "account"] as const;
+const TABS = ["account", "api", "notifications"] as const;
 type Tab = (typeof TABS)[number];
 
 export function SettingsPage() {
   const { tab } = useParams();
-  const active: Tab = (TABS as readonly string[]).includes(tab ?? "") ? (tab as Tab) : "tokens";
+  if (tab === undefined) return <Navigate replace to="/settings/account" />;
+  const active: Tab = (TABS as readonly string[]).includes(tab) ? (tab as Tab) : "account";
   return (
     <div className="page">
-      <PageHead title={s.settings.title} />
-      <nav className="tabs" aria-label={s.settings.title}>
-        {TABS.map((t) => (
-          <NavLink key={t} to={`/settings/${t}`} aria-current={active === t ? "page" : undefined} className={active === t ? "active" : undefined}>
-            {s.settings.tabs[t]}
-          </NavLink>
-        ))}
-      </nav>
-      {active === "tokens" && <TokensPanel />}
-      {active === "sources" && <SourcesPanel />}
-      {active === "ownership" && <OwnershipPanel />}
-      {active === "locks" && <LocksPanel />}
-      {active === "connections" && <ConnectionsPanel />}
+      <PageHeader title={s.settings.title} summary={s.settings.about} />
+      <Tabs label={s.settings.title} base="/settings" active={active} tabs={TABS.map((id) => ({ id, label: s.settings.tabs[id] }))} />
       {active === "account" && <AccountPanel />}
+      {active === "api" && <ApiPanel />}
+      {active === "notifications" && <NotificationsPanel />}
     </div>
   );
 }

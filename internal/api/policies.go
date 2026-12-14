@@ -55,6 +55,70 @@ func targetsOf(plan *engine.Plan) []targetDTO {
 	return out
 }
 
+// notificationDTO is one notify step of the deployed version: where it
+// sends, never the address or a secret value.
+type notificationDTO struct {
+	// Node is the scoped node id of the notify step.
+	Node string `json:"node"`
+	// Kind is the notify target (discord, konata, webhook, ntfy); empty when
+	// the policy decides it while running.
+	Kind string `json:"kind"`
+	// Destination is the name of the secret that holds the destination:
+	// urlSecret, or for konata the relay's tokenSecret. Empty when the
+	// address is written in the document or decided while running.
+	Destination string `json:"destination"`
+}
+
+// notificationsOf lists the notify steps of a plan that can send. A step
+// marked optional whose address is known to be empty (a template parameter
+// left blank) sends nothing and is left out.
+func notificationsOf(plan *engine.Plan) []notificationDTO {
+	out := []notificationDTO{}
+	if plan == nil {
+		return out
+	}
+	for _, n := range plan.StaticNodes("notify", "target", "url", "urlSecret", "tokenSecret", "optional") {
+		str := func(prop string) (string, bool) {
+			v, known := n.Props[prop]
+			s, _ := v.(string)
+			return s, known
+		}
+		url, urlKnown := str("url")
+		urlSecret, secretKnown := str("urlSecret")
+		if optional, _ := n.Props["optional"].(bool); optional && urlKnown && secretKnown && url == "" && urlSecret == "" {
+			continue
+		}
+		kind, _ := str("target")
+		d := notificationDTO{Node: n.Node, Kind: kind, Destination: urlSecret}
+		if d.Destination == "" && kind == "konata" {
+			d.Destination, _ = str("tokenSecret")
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// dayOutcomeDTO counts the finished runs created on one local day.
+type dayOutcomeDTO struct {
+	// Day is the calendar day, YYYY-MM-DD, in the time zone of the request.
+	Day       string `json:"day"`
+	Succeeded int    `json:"succeeded"`
+	Failed    int    `json:"failed"`
+}
+
+// recentDays is how many days, today included, the policy list reports.
+const recentDays = 7
+
+// recentDayStarts returns the start of each of the last recentDays days in
+// loc, oldest first, and the end of today.
+func recentDayStarts(now time.Time, loc *time.Location) (starts []time.Time, end time.Time) {
+	y, m, d := now.In(loc).Date()
+	for i := recentDays - 1; i >= 0; i-- {
+		starts = append(starts, time.Date(y, m, d-i, 0, 0, 0, 0, loc))
+	}
+	return starts, time.Date(y, m, d+1, 0, 0, 0, 0, loc)
+}
+
 type lastRunDTO struct {
 	ID        string           `json:"id"`
 	Status    engine.RunStatus `json:"status"`
@@ -77,8 +141,11 @@ type policySummaryDTO struct {
 	// Targets are the deployed version's nodes that act on a resource.
 	Targets []targetDTO `json:"targets"`
 	LastRun *lastRunDTO `json:"lastRun"`
-	// ManagedBy is null when only the web UI and API manage the policy.
-	ManagedBy *managedByDTO `json:"managedBy"`
+	// Notifications are the notify steps of the deployed version.
+	Notifications []notificationDTO `json:"notifications"`
+	// RecentRuns counts the finished runs of each of the last seven days,
+	// oldest first.
+	RecentRuns []dayOutcomeDTO `json:"recentRuns"`
 	// Relation is set only when the list is filtered by resource.
 	Relation *policyRelationDTO `json:"relation"`
 }
@@ -129,10 +196,56 @@ func (s *Server) policyRelation(policy string, rec resource.Record) *policyRelat
 	return nil
 }
 
-func (s *Server) policySummary(r *http.Request, info engine.PolicyInfo) (policySummaryDTO, error) {
+// recentRuns is the day-by-day outcome counts of every policy for one list
+// request.
+type recentRuns struct {
+	days     []string
+	outcomes map[string][]engine.DayOutcome
+}
+
+func (rr recentRuns) of(policy string) []dayOutcomeDTO {
+	out := make([]dayOutcomeDTO, len(rr.days))
+	counts := rr.outcomes[policy]
+	for i, day := range rr.days {
+		out[i] = dayOutcomeDTO{Day: day}
+		if i < len(counts) {
+			out[i].Succeeded, out[i].Failed = counts[i].Succeeded, counts[i].Failed
+		}
+	}
+	return out
+}
+
+// loadRecentRuns counts the outcomes of the last seven days, with the days
+// cut in the time zone the request names (`tz`, an IANA name; UTC by
+// default).
+func (s *Server) loadRecentRuns(w http.ResponseWriter, r *http.Request) (recentRuns, bool) {
+	loc := time.UTC
+	if tz := r.URL.Query().Get("tz"); tz != "" {
+		l, err := time.LoadLocation(tz)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, codeBadRequest, "unknown time zone", map[string]any{"param": "tz", "value": tz})
+			return recentRuns{}, false
+		}
+		loc = l
+	}
+	starts, end := recentDayStarts(s.clock.Now(), loc)
+	outcomes, err := s.engine.RunOutcomesByDay(r.Context(), starts, end)
+	if err != nil {
+		s.internalError(w, r, err)
+		return recentRuns{}, false
+	}
+	days := make([]string, len(starts))
+	for i, t := range starts {
+		days[i] = t.Format(time.DateOnly)
+	}
+	return recentRuns{days: days, outcomes: outcomes}, true
+}
+
+func (s *Server) policySummary(r *http.Request, info engine.PolicyInfo, recent recentRuns) (policySummaryDTO, error) {
 	out := policySummaryDTO{
 		Name: info.Name, Labels: map[string]string{}, LatestVersion: info.LatestVersion, Paused: info.Paused,
 		DeployedAt: optTime(info.DeployedAt), UpdatedAt: info.UpdatedAt, Triggers: []triggerDTO{}, Targets: []targetDTO{},
+		Notifications: []notificationDTO{}, RecentRuns: recent.of(info.Name),
 	}
 	if info.DeployedVersion > 0 {
 		v := info.DeployedVersion
@@ -140,6 +253,7 @@ func (s *Server) policySummary(r *http.Request, info engine.PolicyInfo) (policyS
 		if plan, ok := s.engine.Plan(info.Name); ok {
 			out.Triggers = triggersOf(plan)
 			out.Targets = targetsOf(plan)
+			out.Notifications = notificationsOf(plan)
 			if l := plan.Labels(); l != nil {
 				out.Labels = l
 			}
@@ -183,15 +297,17 @@ func (s *Server) handleListPolicies(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	managed := s.managedIndex(r, model.KindPolicy)
+	recent, ok := s.loadRecentRuns(w, r)
+	if !ok {
+		return
+	}
 	items := make([]policySummaryDTO, 0, len(page))
 	for _, info := range page {
-		item, err := s.policySummary(r, info)
+		item, err := s.policySummary(r, info, recent)
 		if err != nil {
 			s.internalError(w, r, err)
 			return
 		}
-		item.ManagedBy = managed[info.Name]
 		item.Relation = relations[info.Name]
 		items = append(items, item)
 	}
@@ -214,7 +330,7 @@ type policyDetailDTO struct {
 	DeployedAt      *time.Time        `json:"deployedAt"`
 	Triggers        []triggerDTO      `json:"triggers"`
 	LastRun         *lastRunDTO       `json:"lastRun"`
-	ManagedBy       *managedByDTO     `json:"managedBy"`
+	Notifications   []notificationDTO `json:"notifications"`
 	// Warnings are non-fatal findings of the compiler, such as unreachable
 	// nodes.
 	Warnings []issueBody `json:"warnings"`
@@ -254,14 +370,14 @@ func (s *Server) policyDetail(r *http.Request, name string) (policyDetailDTO, er
 	if err != nil {
 		return policyDetailDTO{}, err
 	}
-	sum, err := s.policySummary(r, info)
+	sum, err := s.policySummary(r, info, recentRuns{})
 	if err != nil {
 		return policyDetailDTO{}, err
 	}
 	out := policyDetailDTO{
 		policyDocDTO: toPolicyDoc(pv), Name: sum.Name, Labels: sum.Labels, LatestVersion: sum.LatestVersion,
 		DeployedVersion: sum.DeployedVersion, Deployed: sum.Deployed, Paused: sum.Paused, DeployedAt: sum.DeployedAt,
-		Triggers: sum.Triggers, LastRun: sum.LastRun, Warnings: []issueBody{}, ManagedBy: s.managedFor(r, model.KindPolicy, name),
+		Triggers: sum.Triggers, LastRun: sum.LastRun, Notifications: sum.Notifications, Warnings: []issueBody{},
 	}
 	if plan, ok := s.engine.Plan(name); ok && info.DeployedVersion > 0 {
 		out.Warnings = issuesBody(plan.Warnings())
@@ -331,7 +447,7 @@ func (s *Server) handlePutPolicy(w http.ResponseWriter, r *http.Request) {
 
 	// The check here picks the status of a request that cannot succeed;
 	// Deploy repeats it atomically with the write, so a concurrent change
-	// (from the API or a config source) is refused rather than overwritten.
+	// (from another API request) is refused rather than overwritten.
 	current := 0
 	switch vs, err := s.engine.PolicyVersions(r.Context(), name); {
 	case err == nil:

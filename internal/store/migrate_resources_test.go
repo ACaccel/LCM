@@ -39,6 +39,36 @@ func legacyDB(t *testing.T, upTo int) *sql.DB {
 	return db
 }
 
+// beforeSourceDrop is the last schema that still has the config source and
+// ownership tables, which the conversion tests of earlier migrations read.
+const beforeSourceDrop = 20
+
+// migrateThrough applies the migrations a database lacks up to and
+// including version upTo.
+func migrateThrough(t *testing.T, db *sql.DB, env migrateEnv, upTo int) error {
+	t.Helper()
+	ms, err := loadMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range ms {
+		if m.version > upTo {
+			break
+		}
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, m.version).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 {
+			continue
+		}
+		if err := apply(context.Background(), db, m, env); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func execAll(t *testing.T, db *sql.DB, queries ...string) {
 	t.Helper()
 	for _, q := range queries {
@@ -75,7 +105,6 @@ const (
 )
 
 func TestResourceMigration(t *testing.T) {
-	ctx := context.Background()
 	db := legacyDB(t, 13)
 	execAll(t, db,
 		// web: active with two versions; db: active; old: retired; gone: deleted.
@@ -124,7 +153,7 @@ func TestResourceMigration(t *testing.T) {
 		`INSERT INTO config_ownership VALUES('Machine','workstation','repo','ws.yaml','c1',1,`+quote(wsV1)+`,'','','',0,0,1)`,
 		`INSERT INTO config_ownership VALUES('Policy','restart','repo','p.yaml','c1',1,`+quote(polV1)+`,'','','',0,1,1)`,
 	)
-	if err := migrate(ctx, db, testEnv(t)); err != nil {
+	if err := migrateThrough(t, db, testEnv(t), beforeSourceDrop); err != nil {
 		t.Fatal(err)
 	}
 

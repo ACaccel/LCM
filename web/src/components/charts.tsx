@@ -5,51 +5,6 @@ import { formatDuration, formatTime, formatUptime } from "../lib/format";
 import { s } from "../strings";
 import { ChartFrame, ChartKey, LineSeries, TimeMarks, fmtMs } from "./chart";
 
-const SPARK_W = 100;
-const SPARK_H = 24;
-
-/**
- * Availability over time as a small line. Gaps (no check ran) break the
- * line; buckets with failures get a marker so the dip is visible without
- * relying on colour alone.
- */
-export function Sparkline({ buckets, tone }: { buckets: readonly Bucket[]; tone: "ok" | "warn" | "bad" | "neutral" }) {
-  const n = buckets.length;
-  const x = (i: number) => (n <= 1 ? SPARK_W / 2 : (i / (n - 1)) * SPARK_W);
-  // 0.9 and below all sit on the baseline: small dips matter most here.
-  const y = (r: number) => 3 + (SPARK_H - 6) * (1 - Math.max(0, Math.min(1, (r - 0.9) / 0.1)));
-  const segments: string[] = [];
-  let cur: string[] = [];
-  buckets.forEach((b, i) => {
-    if (b.ratio === null) {
-      if (cur.length) segments.push(cur.join(" "));
-      cur = [];
-      return;
-    }
-    // A lone bucket becomes a short flat stroke, which stays visible
-    // under the non-uniform scaling that stretches circles.
-    if (cur.length === 0 && (i === n - 1 || buckets[i + 1]?.ratio === null)) {
-      segments.push(`${(x(i) - 1.5).toFixed(1)},${y(b.ratio).toFixed(1)} ${(x(i) + 1.5).toFixed(1)},${y(b.ratio).toFixed(1)}`);
-      return;
-    }
-    cur.push(`${x(i).toFixed(1)},${y(b.ratio).toFixed(1)}`);
-  });
-  if (cur.length) segments.push(cur.join(" "));
-  const color = `var(--${tone === "ok" ? "success" : tone === "warn" ? "warning" : tone === "bad" ? "destructive" : "muted-foreground"})`;
-  return (
-    <svg className="spark" viewBox={`0 0 ${SPARK_W} ${SPARK_H}`} preserveAspectRatio="none" role="img" aria-label={s.overview.uptime24h}>
-      {segments.map((pts, i) => (
-        <polyline key={i} fill="none" stroke={color} strokeWidth="1.5" vectorEffect="non-scaling-stroke" points={pts} />
-      ))}
-      {buckets.map((b, i) =>
-        b.failures > 0 && b.ratio !== null ? (
-          <line key={`f${i}`} x1={x(i)} x2={x(i)} y1={y(b.ratio) - 2} y2={y(b.ratio) + 2} stroke="var(--destructive)" strokeWidth="2" vectorEffect="non-scaling-stroke" />
-        ) : null,
-      )}
-    </svg>
-  );
-}
-
 function PointTip({ point, stepMs }: { point: SeriesPoint; stepMs: number }) {
   const ok = point.count - point.failures;
   const start = formatTime(point.time);
@@ -108,7 +63,7 @@ export function LatencyChart({ points, from, to, stepMs, name }: { points: reado
       height={150}
       footer={<UptimeStrip buckets={bucketUptime(points as SeriesPoint[], from, to, STRIP_CELLS)} from={from} to={to} />}
     >
-      <TimeMarks times={failed} color="var(--destructive)" />
+      <TimeMarks times={failed} color="var(--bad)" />
       <LineSeries points={points.map((p, i) => ({ t: times[i] ?? 0, v: p.count - p.failures > 0 ? p.avgLatencyMs : null }))} color="var(--chart-1)" gapMs={stepMs > 0 ? stepMs * 1.5 : undefined} />
     </ChartFrame>
   );
@@ -121,7 +76,7 @@ export function ChartLegend({ bucketMs }: { bucketMs: number }) {
       <ChartKey
         items={[
           { name: s.checks.legend.latency, color: "var(--chart-1)" },
-          { name: s.checks.legend.failed, color: "var(--destructive)", dashed: true },
+          { name: s.checks.legend.failed, color: "var(--bad)", dashed: true },
         ]}
       />
       <div className="chart-legend">

@@ -92,6 +92,30 @@ func Classify(source, fingerprint, severity string) Tier {
 	return TierSustained
 }
 
+// OffAttentionList reports conditions that never belong on the operator's
+// needs-attention list although they notify or sustain: the collector's own
+// data gaps and delays, which the host protection page lists with what to do
+// (lost evidence, such as audit loss, a disabled audit or dropped events, is
+// a protection failure and stays), and
+// Nginx limit observations, which only observe and mean no attack.
+func OffAttentionList(source, fingerprint string) bool {
+	switch source {
+	case "collector":
+		if fingerprint == "audit:loss" || fingerprint == "audit:disabled" || fingerprint == "audit:backlog" || fingerprint == "queue:loss" {
+			return false
+		}
+		if strings.HasPrefix(fingerprint, "notification-test:") {
+			return true
+		}
+		kind, _, _ := strings.Cut(fingerprint, ":")
+		_, known := collectorKinds[kind]
+		return known
+	case "nginx":
+		return strings.HasPrefix(fingerprint, "limit-observation")
+	}
+	return false
+}
+
 // oneShotSQL selects the conditions the detector never resolves: audited
 // changes and the collector's one-shot gaps. Each report is a single
 // happening, so their incidents end after EndAfter of quiet instead.
@@ -124,6 +148,10 @@ var collectorKinds = map[string]string{
 // Title is the translatable one-line name of an incident's condition.
 func Title(source, fingerprint, service, severity, summary string) message.Message {
 	switch source {
+	case "lcm":
+		if fingerprint == SettingsNoticeFingerprint {
+			return message.New("security.settingsNotice", "Security notification settings changed")
+		}
 	case "auditd":
 		if m := changeFingerprint.FindStringSubmatch(fingerprint); m != nil {
 			if m[2] != "" {

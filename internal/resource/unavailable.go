@@ -18,7 +18,6 @@ const (
 	RouterUnavailable         = "router is not available"
 	ResolveOperationFirst     = "resolve the outstanding operation first"
 	ExitMaintenanceFirst      = "exit maintenance first"
-	ReleaseOwnershipFirst     = "release Git ownership first"
 	OperationUnresolved       = "an unresolved operation already exists"
 	NoObserver                = "no observer is configured"
 	RemoteObservationOnly     = "a remote machine is observed through its agent only"
@@ -31,7 +30,11 @@ const (
 	PowerNeedsFresh           = "fresh verified observations are required"
 	PowerNeedsHealthy         = "required health checks must be healthy"
 	PowerNeedsEvidence        = "required OS evidence sources are unavailable"
-	PowerPreflightFailed      = "power control is disabled or its helper/autostart preflight failed"
+	PowerPreflightFailed      = "the power helper preflight failed"
+	PowerSwitchedOff          = "machine power control is switched off for this server"
+	PowerUpdatePending        = "a controller self-update is waiting to be verified"
+	PowerWrapperUntrusted     = "the power wrapper on the host is missing or not trusted"
+	PowerAutostartUnverified  = "the controller's autostart is not verified"
 	NoPowerOn                 = "no independent power-on channel; manual power-on is required"
 	ConnectionNoReboot        = "connection does not allow reboot"
 	NeedsObservation          = "a fresh successful observation is required"
@@ -76,7 +79,6 @@ var unavailableReasons = map[string]message.Message{
 	RouterUnavailable:         message.New("action.unavailable", RouterUnavailable, "type", "router"),
 	ResolveOperationFirst:     message.New("action.resolveFirst", ResolveOperationFirst),
 	ExitMaintenanceFirst:      message.New("action.exitMaintenanceFirst", ExitMaintenanceFirst),
-	ReleaseOwnershipFirst:     message.New("action.releaseOwnershipFirst", ReleaseOwnershipFirst),
 	OperationUnresolved:       message.New("action.operationUnresolved", OperationUnresolved),
 	NoObserver:                message.New("action.noObserver", NoObserver),
 	RemoteObservationOnly:     message.New("action.remoteObservationOnly", RemoteObservationOnly),
@@ -90,6 +92,10 @@ var unavailableReasons = map[string]message.Message{
 	PowerNeedsHealthy:         message.New("capability.needsHealthy", PowerNeedsHealthy),
 	PowerNeedsEvidence:        message.New("capability.needsEvidence", PowerNeedsEvidence),
 	PowerPreflightFailed:      message.New("capability.preflightFailed", PowerPreflightFailed),
+	PowerSwitchedOff:          message.New("capability.powerSwitchedOff", PowerSwitchedOff),
+	PowerUpdatePending:        message.New("capability.powerUpdatePending", PowerUpdatePending),
+	PowerWrapperUntrusted:     message.New("capability.powerWrapperUntrusted", PowerWrapperUntrusted),
+	PowerAutostartUnverified:  message.New("capability.powerAutostartUnverified", PowerAutostartUnverified),
 	NoPowerOn:                 message.New("capability.noPowerOn", NoPowerOn),
 	ConnectionNoReboot:        message.New("capability.connectionNoReboot", ConnectionNoReboot),
 	NeedsObservation:          message.New("capability.needsObservation", NeedsObservation),

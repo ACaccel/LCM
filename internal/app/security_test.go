@@ -272,7 +272,7 @@ func TestSecurityPollUsesRegisteredMachineIdentity(t *testing.T) {
 	configure := func(c *config.Config) { c.SecurityEnabled = true; c.SecurityMachineID = record.ID }
 	h.app = h.open(testOpts{dir: h.dir, clk: h.clk, runner: h.runner, configure: configure})
 	for range 2 {
-		if err = h.app.Security.Poll(h.ctx, h.app.Machines, h.app.Monitor); err != nil {
+		if err = h.app.Security.Poll(h.ctx, h.app.Machines); err != nil {
 			t.Fatal(err)
 		}
 		status, statusErr := h.app.Security.Status(h.ctx)

@@ -15,7 +15,7 @@ metadata:
   name: web
   labels: { tier: frontend }       # matched by trigger.signal label filters and group actions
   annotations:
-    lcm.dev/dashboard-url: https://grafana.example/d/web   # link in the console header
+    lcm.dev/dashboard-url: https://grafana.example/d/web   # link in the console
 spec:
   type: service
   adapter: systemd
@@ -37,7 +37,7 @@ spec:
     - { type: dependsOn, target: db }
 ```
 
-共用欄位（`metadata`、`spec.checks`、`spec.relations`）見 [resources.md](resources.md#文件)。Annotation `lcm.dev/dashboard-url` 會在主控台標頭顯示為連結。`relations` 供影響預覽與群組動作的順序使用（[resources.md](resources.md#關聯與影響)）。
+共用欄位（`metadata`、`spec.checks`、`spec.relations`）見 [resources.md](resources.md#文件)。Annotation `lcm.dev/dashboard-url` 連到外部儀表板：一般的 `http` 或 `https` 位址，任何資源類型都可以用。主控台把它顯示為資源概況上的 *外部儀表板*（[主控台](console.md#概況分頁)）。`relations` 供影響預覽與群組動作的順序使用（[resources.md](resources.md#關聯與影響)）。
 
 `spec.adapter` 是 `systemd`、`docker`、`compose`、`command`、`external` 或 `managed` 之一。`spec.config` 的欄位：
 
@@ -258,7 +258,7 @@ MongoDB 的細節：
 
 ### 保留
 
-每次備份成功後，LCM 會要求 helper 套用 `keep`：最近 `daily` 天與 `weekly` 週（UTC）中，每一天、每一週最新的一組會保留，最新的一組一定保留，其餘移除。無法讀取的組絕不會被移除。備份紀錄（`GET /api/v1/resources/{name}/backups`、主控台分頁 *管理*）在它們的組被移除之後，還會保留 `LCM_TIMELINE_RETENTION`（[console.md](console.md#資源詳情)）。
+每次備份成功後，LCM 會要求 helper 套用 `keep`：最近 `daily` 天與 `weekly` 週（UTC）中，每一天、每一週最新的一組會保留，最新的一組一定保留，其餘移除。無法讀取的組絕不會被移除。備份紀錄（`GET /api/v1/resources/{name}/backups`、主控台分頁 *紀錄*）在它們的組被移除之後，還會保留 `LCM_TIMELINE_RETENTION`（[console.md](console.md#資源詳情)）。
 
 ### 還原
 
@@ -390,7 +390,7 @@ config:
 - 動作在執行期間，每隔 `LCM_LOCK_TTL` 的三分之一續約一次它的鎖，所以 TTL 只限制當掉的程序留下的鎖，而不限制動作的長度。
 - Runtime 完成工作後，即使請求被取消，新的狀態仍會被記錄。
 - Managed 服務的 `start`、`stop` 或 `restart`，若 helper 在改變任何東西之前就拒絕（`refused`、`not_found`、`busy`；例如第一次部署之前，沒有 unit 存在時：「先部署這個服務」），狀態不會改變。
-- `?dryRun=true`（主控台：*預覽*）會回傳步驟與影響，不加鎖也不改變任何東西。
+- `?dryRun=true`（主控台在開啟動作對話框時執行）會回傳步驟與影響，不加鎖也不改變任何東西。
 - 對於被其他資源依賴、或需經由它來控制的服務，`stop`、`restart`、`deploy`、`rollback`、`restore` 與 `run-job` 需要 `acknowledgeImpact`（[resources.md](resources.md#關聯與影響)）。
 - 建置、安裝、備份與 job 指令以 `sh -c` 執行。步驟逾時預設為 15 分鐘（`source.timeout`）與 30 分鐘（備份與 job 的 `timeout`）。
 
@@ -530,6 +530,5 @@ LCM 停止時正在執行的部署會被結束為 `interrupted`。它的錯誤�
 - `config.changed`：文件版本與階段變更。
 - `lifecycle.changed`、`deployment`、`action`、`backup`、`job`。
 - `check.changed`、`health.changed`、`alert`。
-- 來自設定同步的 `config.conflict` 與 `config.invalid` 項目。
 
 時間軸以名稱為鍵，所以會跨 incarnation 延續（[resources.md](resources.md#身分與階段)）。它是給人看的紀錄，保留 `LCM_TIMELINE_RETENTION`；稽核紀錄才是誰做了什麼的紀錄。主控台在哪裡顯示它：[console.md](console.md#紀錄)。

@@ -11,7 +11,7 @@ Available today:
 - **Services.** Runtime adapters for systemd, Docker, Compose, commands and external processes, plus `managed` services built and run through a restricted root helper; deployments, rollbacks, health checks, typed backups, static publishing and a timeline.
 - **Machines.** Native OS observations, bounded event history, maintenance and durable manual power requests for the local machine; other Linux machines report through an agent installed by one root command (observation only).
 - **Routers.** Xiaomi router observation and controlled reboots.
-- **Policies.** Node-graph automation, built-in templates and policy-as-code from Git config sources.
+- **Policies.** Node-graph automation, built-in templates and applying or exporting documents as files.
 - **Host platform.** `lcm host` installs and upgrades the host components: deploy helper, nginx ingress with certificates, and the optional security component.
 
 Known limits:
@@ -31,8 +31,8 @@ bin/lcm serve                    # http://127.0.0.1:7800, data in ./data
 ```
 
 1. Open `http://127.0.0.1:7800` and log in as `admin`.
-2. Add a service under *Resources > Create* ([services.md](docs/services.md)), then attach a policy from a template on its *Automation* tab ([policies.md](docs/policies.md#templates)).
-3. For the CLI and scripts, create a token under *Settings > API tokens*, or run `bin/lcm token create --name cli > token && chmod 600 token` ([cli.md](docs/cli.md#connection-and-authentication)).
+2. Add a service with *+ Add resource* on *Resources* ([services.md](docs/services.md)), then attach a policy with *Apply template* on its overview ([policies.md](docs/policies.md#templates)).
+3. For the CLI and scripts, create a token under *Settings > API and integrations*, or run `bin/lcm token create --name cli > token && chmod 600 token` ([cli.md](docs/cli.md#connection-and-authentication)).
 
 To run LCM on a real host, follow [docs/install.md](docs/install.md).
 
@@ -53,7 +53,7 @@ To run LCM on a real host, follow [docs/install.md](docs/install.md).
 | [docs/services.md](docs/services.md) | Service resources: runtimes, managed services, deployments, health checks, lifecycle, timeline |
 | [docs/machines.md](docs/machines.md) | Machine resources: observation, events, maintenance, power requests, archives, remote machines and their agent |
 | [docs/routers.md](docs/routers.md) | Router resources: connections, observation, reboot |
-| [docs/policies.md](docs/policies.md) | Policies, templates, policy-as-code |
+| [docs/policies.md](docs/policies.md) | Policies, templates, apply and export |
 | [docs/security.md](docs/security.md) | Security incidents, traffic, notifications, collector contract |
 | [docs/cli.md](docs/cli.md) | Every `lcm` command and flag |
 | [docs/api.md](docs/api.md) | API conventions, authentication, events, inbound endpoints |

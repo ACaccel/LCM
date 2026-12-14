@@ -6,14 +6,19 @@ import { client, unwrap, yamlBody } from "../api/client";
 import { agentQuery, qk } from "../api/queries";
 import { Dialog } from "../components/dialog";
 import { useToast } from "../components/toast";
+import { Banner } from "../components/banner";
+import { Fold } from "../components/fold";
 import { StateLine } from "../components/layout-blocks";
+import { StatusBadge } from "../components/status-badge";
+import type { StatusTone } from "../components/status-badge";
 import { ErrorBox, Field, Spinner } from "../components/ui";
 import { IssueList } from "../components/validation";
-import { ADD_TYPES, canPlan, emptyForm, optionalItems, toDraft, TYPE_KINDS, typeOf } from "../lib/onboarding";
+import { ADD_TYPES, canPlan, emptyForm, optionalItems, summaryFacts, toDraft, TYPE_KINDS, typeOf } from "../lib/onboarding";
 import type { AddType, Form, Kind } from "../lib/onboarding";
 import { s } from "../strings";
 import { agentView, enrollMachine, JoinCommand } from "./resource/machine/agent";
 import { GrantsView, itemName } from "./resource/grants";
+import type { OnboardingPlan } from "../api/types";
 
 type Step = "type" | "details" | "review" | "join";
 const STEPS: readonly Step[] = ["type", "details", "review"];
@@ -39,7 +44,7 @@ type Span = 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 12;
  * never changes a host grant, so the review ends with the command root runs.
  * Another machine has one more step: the join command to run on it.
  */
-export function AddResourceDialog({ onClose, onImportYaml }: { onClose: () => void; onImportYaml: () => void }) {
+export function AddResourceDialog({ onClose }: { onClose: () => void }) {
   const [step, setStep] = useState<Step>("type");
   const [form, setForm] = useState<Form>(emptyForm("managed"));
   const [joining, setJoining] = useState<{ name: string; security: boolean } | null>(null);
@@ -86,9 +91,16 @@ export function AddResourceDialog({ onClose, onImportYaml }: { onClose: () => vo
   const steps = form.kind === "machine" && form.remote ? [...STEPS, "join" as const] : STEPS;
   const index = steps.indexOf(step);
   const joined = step === "join";
+  const kindWords = {
+    kind: form.kind === "machine" ? (form.remote ? s.onboard.kind.remoteMachine.title : s.onboard.kind.machine.title) : s.onboard.kind[form.kind].title,
+    adapter: s.onboard.adapter[form.adapter],
+    scope: s.onboard.scope[form.scope],
+    delivery: s.onboard.delivery[form.delivery],
+    journal: s.onboard.yes,
+  };
   const open = (name: string) => {
     onClose();
-    void navigate(`/resources/${encodeURIComponent(name)}/manage`);
+    void navigate(`/resources/${encodeURIComponent(name)}/config`);
   };
   return (
     <Dialog
@@ -99,24 +111,24 @@ export function AddResourceDialog({ onClose, onImportYaml }: { onClose: () => vo
       pending={create.isPending}
       footer={
         <>
-          <button type="button" className="btn" onClick={onClose}>
-            {joined ? s.common.close : s.common.cancel}
-          </button>
-          {joining && joined && (
-            <button type="button" className="btn primary" onClick={() => open(joining.name)}>
-              {s.agent.join.open}
-            </button>
-          )}
           {step !== "type" && !joined && (
             <button
               type="button"
-              className="btn"
+              className="btn push-left"
               onClick={() => {
                 plan.reset();
                 setStep(steps[index - 1] ?? "type");
               }}
             >
               {s.common.back}
+            </button>
+          )}
+          <button type="button" className="btn" onClick={onClose}>
+            {joined ? s.common.close : s.common.cancel}
+          </button>
+          {joining && joined && (
+            <button type="button" className="btn primary" onClick={() => open(joining.name)}>
+              {s.agent.join.open}
             </button>
           )}
           {step === "type" && (
@@ -137,51 +149,23 @@ export function AddResourceDialog({ onClose, onImportYaml }: { onClose: () => vo
         </>
       }
     >
-      <div className="stack">
-        <ol className="steps" aria-label={s.onboard.title}>
+      <div className="add">
+        <ol className="add-steps" aria-label={s.onboard.title}>
           {steps.map((st, i) => (
             <li key={st} aria-current={st === step ? "step" : undefined} className={i < index ? "done" : undefined}>
-              {s.onboard.steps[st]}
+              {i < index && <span aria-hidden="true">✓ </span>}
+              {i === 0 && i < index ? s.onboard.stepType(i + 1, s.onboard.steps[st], s.onboard.type[typeOf(form.kind)].title) : s.onboard.step(i + 1, s.onboard.steps[st])}
             </li>
           ))}
         </ol>
-        {step === "type" && <TypeStep type={typeOf(form.kind)} onPick={pickType} onImportYaml={onImportYaml} />}
+        {step === "type" && <TypeStep type={typeOf(form.kind)} onPick={pickType} />}
         {step === "details" && <DetailsStep form={form} set={set} onPickKind={pickKind} />}
         {step === "join" && joining && <JoinStep name={joining.name} security={joining.security} />}
         {step === "review" && (
           <div className="stack" aria-live="polite">
             {plan.isPending && <Spinner label={s.onboard.planning} />}
             <ErrorBox error={plan.error ?? create.error} />
-            {plan.data && (
-              <>
-                {plan.data.validation.valid ? (
-                  <div className="banner ok">{s.onboard.ready}</div>
-                ) : (
-                  <div className="banner error">
-                    {s.onboard.problems}
-                    <IssueList issues={plan.data.validation.issues} />
-                  </div>
-                )}
-                {plan.data.validation.warnings.length > 0 && (
-                  <div className="banner warn">
-                    {s.common.warnings}
-                    <IssueList issues={plan.data.validation.warnings} />
-                  </div>
-                )}
-                <GrantsView grants={plan.data} />
-                <p className="meta">{s.onboard.reviewHelp}</p>
-                <details className="disclosure">
-                  <summary>{s.onboard.documents}</summary>
-                  <div className="disclosure-body">
-                    {plan.data.documents.map((d) => (
-                      <pre key={`${d.kind}/${d.name}`} className="block">
-                        {d.yaml}
-                      </pre>
-                    ))}
-                  </div>
-                </details>
-              </>
-            )}
+            {plan.data && <Review plan={plan.data} facts={summaryFacts(form, kindWords)} />}
           </div>
         )}
       </div>
@@ -229,11 +213,11 @@ interface Option<T extends string> {
 /** Radio cards side by side; a list with one option stays one card wide so it can grow without a redesign. */
 function OptionList<T extends string>({ legend, name, options, value, onPick }: { legend: string; name: string; options: readonly Option<T>[]; value: T; onPick: (v: T) => void }) {
   return (
-    <fieldset className="choices">
+    <fieldset className="add-choices">
       <legend>{legend}</legend>
-      <div className="choice-grid">
+      <div className="add-choice-grid">
         {options.map((o) => (
-          <label key={o.value} className={`choice${value === o.value ? " selected" : ""}`}>
+          <label key={o.value} className={`add-choice${value === o.value ? " selected" : ""}`}>
             <input type="radio" name={name} checked={value === o.value} onChange={() => onPick(o.value)} data-autofocus={value === o.value || undefined} />
             <span>
               <b>{o.title}</b>
@@ -252,16 +236,73 @@ const MACHINE_CHOICES: Option<"local" | "remote">[] = [
   { value: "remote", ...s.onboard.kind.remoteMachine },
 ];
 
-function TypeStep({ type, onPick, onImportYaml }: { type: AddType; onPick: (t: AddType) => void; onImportYaml: () => void }) {
+function TypeStep({ type, onPick }: { type: AddType; onPick: (t: AddType) => void }) {
+  return <OptionList legend={s.onboard.pickType} name="resource-type" options={ADD_TYPES.map((t) => ({ value: t, ...s.onboard.type[t] }))} value={type} onPick={onPick} />;
+}
+
+const GRANT_TONE: Record<string, StatusTone> = { granted: "ok", waiting: "warn", manual: "warn" };
+
+/**
+ * The review: what will be created, whether the server accepts it and what the
+ * host must grant. Everything comes from the server's plan; creating the
+ * resource never changes a grant, so the review ends with the command root runs.
+ */
+function Review({ plan, facts }: { plan: OnboardingPlan; facts: ReturnType<typeof summaryFacts> }) {
   return (
-    <div className="stack">
-      <OptionList legend={s.onboard.pickType} name="resource-type" options={ADD_TYPES.map((t) => ({ value: t, ...s.onboard.type[t] }))} value={type} onPick={onPick} />
-      <p className="meta">
-        <button type="button" className="btn link" onClick={onImportYaml}>
-          {s.onboard.importYaml}
-        </button>{" "}
-        {s.onboard.importYamlHelp}
-      </p>
+    <div className="add-review">
+      <div className="add-col">
+        <section className="add-sect">
+          <h3>{s.onboard.summary}</h3>
+          <dl className="add-facts">
+            {facts.map((f) => (
+              <div key={f.key}>
+                <dt>{s.onboard.facts[f.key]}</dt>
+                <dd>{f.value}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+        <section className="add-sect">
+          <h3>{s.onboard.validation}</h3>
+          {plan.validation.valid ? (
+            <StatusBadge tone="ok" label={s.onboard.ready} />
+          ) : (
+            <Banner tone="bad">
+              {s.onboard.problems}
+              <IssueList issues={plan.validation.issues} />
+            </Banner>
+          )}
+          {plan.validation.warnings.length > 0 && (
+            <Banner tone="warn">
+              {s.common.warnings}
+              <IssueList issues={plan.validation.warnings} />
+            </Banner>
+          )}
+        </section>
+        <Fold summary={s.onboard.documents}>
+          {plan.documents.map((d) => (
+            <pre key={`${d.kind}/${d.name}`} className="block">
+              {d.yaml}
+            </pre>
+          ))}
+        </Fold>
+      </div>
+      <div className="add-col">
+        <section className="add-sect">
+          <h3>{s.onboard.hostGrants}</h3>
+          <ul className="add-grants">
+            {plan.items.map((i) => (
+              <li key={i.key}>
+                <span className="grow">{itemName(i.key)}</span>
+                <StatusBadge tone={GRANT_TONE[i.state] ?? "off"} label={s.grants.state[i.state]} />
+              </li>
+            ))}
+          </ul>
+        </section>
+        {/* Items are listed above; the view adds the root command and the connection help. */}
+        <GrantsView grants={{ ...plan, items: [] }} />
+        <p className="meta">{s.onboard.reviewHelp}</p>
+      </div>
     </div>
   );
 }
@@ -269,9 +310,9 @@ function TypeStep({ type, onPick, onImportYaml }: { type: AddType; onPick: (t: A
 /** A titled group of fields on the twelve-column form grid. */
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="form-section">
+    <section className="add-section">
       <h3>{title}</h3>
-      <div className="form-grid">{children}</div>
+      <div className="add-grid">{children}</div>
     </section>
   );
 }
@@ -368,16 +409,13 @@ function DetailsStep({ form, set, onPickKind }: { form: Form; set: <K extends ke
             {area("backupPaths", 7, "uploads", 2)}
             {form.publish && text("routePrefix", 5, { placeholder: "/app/" })}
           </Section>
-          <details className="disclosure">
-            <summary>{s.onboard.section.advanced}</summary>
-            <div className="disclosure-body">
-              <div className="form-grid">
-                {text("branch", 3, { placeholder: "main" })}
-                {text("artifact", 4, { placeholder: "." })}
-                {text("runtime", 5)}
-              </div>
+          <Fold summary={s.onboard.section.advanced}>
+            <div className="add-grid add-adv">
+              {text("branch", 3, { placeholder: "main" })}
+              {text("artifact", 4, { placeholder: "." })}
+              {text("runtime", 5)}
             </div>
-          </details>
+          </Fold>
         </>
       )}
       {form.kind === "existing" && (
@@ -441,11 +479,11 @@ function DetailsStep({ form, set, onPickKind }: { form: Form; set: <K extends ke
         </Section>
       )}
       {optional.length > 0 && (
-        <section className="form-section">
+        <section className="add-section">
           <h3>{s.onboard.section.items}</h3>
-          <div className="choice-grid">
+          <div className="add-choice-grid">
             {optional.map((key) => (
-              <label key={key} className={`choice${form.items.includes(key) ? " selected" : ""}`}>
+              <label key={key} className={`add-choice${form.items.includes(key) ? " selected" : ""}`}>
                 <input type="checkbox" checked={form.items.includes(key)} onChange={(e) => set("items", e.target.checked ? [...form.items, key] : form.items.filter((i) => i !== key))} />
                 <span>
                   <b>{itemName(key)}</b>

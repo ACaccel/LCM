@@ -48,6 +48,31 @@ type PowerBackend interface {
 	Query(context.Context, PowerRequest) (Receipt, error)
 }
 
+// Why a PowerBackend refuses its preflight. A backend wraps one of these so
+// that the capability can name the real cause; any other error is a generic
+// preflight failure.
+var (
+	ErrPowerSwitchedOff      = errors.New("machine power is disabled")
+	ErrPowerUpdatePending    = errors.New("self-update verification is pending")
+	ErrPowerWrapperUntrusted = errors.New("power wrapper is not trusted")
+	ErrPowerAutostart        = errors.New("controller autostart is not verified")
+)
+
+// preflightReason is the unavailable reason a failed preflight stands for.
+func preflightReason(err error) string {
+	switch {
+	case errors.Is(err, ErrPowerSwitchedOff):
+		return resource.PowerSwitchedOff
+	case errors.Is(err, ErrPowerUpdatePending):
+		return resource.PowerUpdatePending
+	case errors.Is(err, ErrPowerWrapperUntrusted):
+		return resource.PowerWrapperUntrusted
+	case errors.Is(err, ErrPowerAutostart):
+		return resource.PowerAutostartUnverified
+	}
+	return resource.PowerPreflightFailed
+}
+
 // ErrReceiptMissing is the helper's answer to a query for a request it has
 // no receipt of: it never prepared, and so never submitted, the request.
 var ErrReceiptMissing = errors.New("machine: helper has no receipt of the request")
@@ -102,7 +127,7 @@ func (m *Manager) Capabilities(ctx context.Context, name string) ([]Capability, 
 	}
 	if reason == "" {
 		if err := m.power.Preflight(ctx); err != nil {
-			reason = resource.PowerPreflightFailed
+			reason = preflightReason(err)
 		}
 	}
 	return []Capability{{Action: "reboot", Available: reason == "", Reason: reason}, {Action: "graceful-shutdown", Available: reason == "", Reason: reason}, {Action: "power-on", Available: false, Reason: resource.NoPowerOn}}, nil

@@ -1,7 +1,5 @@
 import { createContext, useContext, useEffect, useId, useMemo, useRef } from "react";
 import type { ReactNode } from "react";
-import { s } from "../strings";
-import { ErrorBox } from "./ui";
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -32,6 +30,8 @@ export function useDialogGuard(active: boolean) {
  * A stray backdrop click must not throw work away: while `dirty` (unsaved
  * input), `pending` (a request in flight) or a `useDialogGuard` in the
  * content is active, only Escape and the dialog's own buttons close it.
+ * `lockEscape` takes Escape away in those states too, for confirmations.
+ * Confirm actions use `ConfirmDialog`; this is the frame for other dialogs.
  */
 export function Dialog({
   title,
@@ -41,6 +41,9 @@ export function Dialog({
   wide,
   dirty,
   pending,
+  lockEscape,
+  eyebrow,
+  titleExtra,
 }: {
   title: string;
   onClose: () => void;
@@ -49,6 +52,12 @@ export function Dialog({
   wide?: boolean;
   dirty?: boolean;
   pending?: boolean;
+  /** Escape does nothing while the dialog is dirty, pending or guarded. */
+  lockEscape?: boolean;
+  /** A small line above the title, such as the confirmation tier. */
+  eyebrow?: ReactNode;
+  /** Beside the title, such as a status pill. */
+  titleExtra?: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -81,6 +90,7 @@ export function Dialog({
   function onKeyDown(e: React.KeyboardEvent) {
     if (e.key === "Escape") {
       e.stopPropagation();
+      if (lockEscape && (dirty || pending || guards.current.size > 0)) return;
       onCloseRef.current();
       return;
     }
@@ -109,59 +119,18 @@ export function Dialog({
         tabIndex={-1}
         onKeyDown={onKeyDown}
       >
-        <h2 id={titleId}>{title}</h2>
         <GuardContext.Provider value={registry}>
-          {children}
+          <header className="dialog-head">
+            {eyebrow && <div className="eyebrow">{eyebrow}</div>}
+            <div className="dialog-title">
+              <h2 id={titleId}>{title}</h2>
+              {titleExtra}
+            </div>
+          </header>
+          <div className="dialog-body">{children}</div>
           {footer && <div className="footer">{footer}</div>}
         </GuardContext.Provider>
       </div>
     </div>
-  );
-}
-
-/** Confirmation for a destructive or irreversible step. */
-export function ConfirmDialog({
-  title,
-  body,
-  confirmLabel = s.common.confirm,
-  danger,
-  busy,
-  disabled,
-  error,
-  onConfirm,
-  onClose,
-}: {
-  title: string;
-  body: ReactNode;
-  confirmLabel?: string;
-  danger?: boolean;
-  busy?: boolean;
-  /** Keeps the confirm button disabled, for example until an acknowledgement is given. */
-  disabled?: boolean;
-  error?: unknown;
-  onConfirm: () => void;
-  onClose: () => void;
-}) {
-  return (
-    <Dialog
-      title={title}
-      onClose={onClose}
-      pending={busy}
-      footer={
-        <>
-          <button type="button" className="btn" onClick={onClose} data-autofocus>
-            {s.common.cancel}
-          </button>
-          <button type="button" className={`btn ${danger ? "danger solid" : "primary"}`} disabled={busy || disabled} onClick={onConfirm}>
-            {confirmLabel}
-          </button>
-        </>
-      }
-    >
-      <div className="stack">
-        <div>{body}</div>
-        <ErrorBox error={error} />
-      </div>
-    </Dialog>
   );
 }

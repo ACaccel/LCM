@@ -263,3 +263,68 @@ func (e *Engine) PolicyVersion(ctx context.Context, name string, version int) (P
 	v.Document, v.Modules = row.document, row.modules
 	return v, nil
 }
+
+// DayOutcome counts the finished runs of one policy created within one day:
+// the ones that succeeded and the ones that did not (failed or interrupted).
+type DayOutcome struct {
+	Succeeded int
+	Failed    int
+}
+
+// RunOutcomesByDay counts the outcomes of finished runs per policy and day
+// for the days that start at `starts` (ascending; the last day ends at
+// `end`). The result maps a policy name to one DayOutcome per day, so the
+// caller decides what a day is (its own time zone). Runs that are queued,
+// running, suspended, cancelled or dropped have no outcome and are not
+// counted.
+func (e *Engine) RunOutcomesByDay(ctx context.Context, starts []time.Time, end time.Time) (map[string][]DayOutcome, error) {
+	if len(starts) == 0 {
+		return map[string][]DayOutcome{}, nil
+	}
+	// The day index is the position of the last start that is not after the
+	// run's creation time.
+	var day strings.Builder
+	day.WriteString("CASE")
+	args := make([]any, 0, len(starts)+2)
+	for i := len(starts) - 1; i > 0; i-- {
+		day.WriteString(" WHEN created_at >= ? THEN " + fmt.Sprint(i))
+		args = append(args, starts[i].UnixMilli())
+	}
+	day.WriteString(" ELSE 0 END")
+	args = append(args, starts[0].UnixMilli(), end.UnixMilli())
+	query := `SELECT policy, ` + day.String() + ` AS day, status = 'succeeded', COUNT(*)
+FROM runs
+WHERE status IN ('succeeded', 'failed', 'interrupted') AND created_at >= ? AND created_at < ?
+GROUP BY policy, day, status = 'succeeded'`
+	rows, err := e.db.Reader().QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("engine: run outcomes by day: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string][]DayOutcome{}
+	for rows.Next() {
+		var (
+			policy    string
+			dayIndex  int
+			succeeded bool
+			n         int
+		)
+		if err := rows.Scan(&policy, &dayIndex, &succeeded, &n); err != nil {
+			return nil, fmt.Errorf("engine: run outcomes by day: %w", err)
+		}
+		days, ok := out[policy]
+		if !ok {
+			days = make([]DayOutcome, len(starts))
+			out[policy] = days
+		}
+		if succeeded {
+			days[dayIndex].Succeeded += n
+		} else {
+			days[dayIndex].Failed += n
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("engine: run outcomes by day: %w", err)
+	}
+	return out, nil
+}

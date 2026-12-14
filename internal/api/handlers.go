@@ -238,6 +238,7 @@ func (s *Server) handleListAudit(w http.ResponseWriter, r *http.Request) {
 		Limit: limit, Before: before, From: from, To: to,
 		Actor: q.Get("actor"), Action: q.Get("action"), Target: q.Get("target"),
 		ExcludeRoutine: !routine,
+		ExcludeActions: listParam(r, "excludeAction"),
 	})
 	if err != nil {
 		s.internalError(w, r, err)

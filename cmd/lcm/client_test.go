@@ -251,7 +251,6 @@ func TestGetCommand(t *testing.T) {
 	s.cli("", "get", "policies").want(t, 0, "echo", "manual", "succeeded")
 	s.cli("", "get", "runs").want(t, 0, "echo", "succeeded", "ID")
 	s.cli("", "get", "locks").want(t, 0, "NAME")
-	s.cli("", "get", "sources").want(t, 0, "NAME", "REPO")
 	s.cli("", "get", "connections").want(t, 0, "NAME", "ALLOW ACTIONS", "USED BY")
 
 	var list []map[string]any
@@ -414,7 +413,7 @@ func TestClientCredentials(t *testing.T) {
 func TestClientCommandsInUsage(t *testing.T) {
 	a, out, errb, _ := newApp(t, "")
 	r := runCLI(t, a, out, errb, "help")
-	for _, want := range []string{"apply -f", "export [kind", "validate -f", "get resources", "run <policy>", "resource <command>", "get backups <resource>", "policy pause|resume", "source add|delete|sync|release", "LCM_TOKEN", "Exit status"} {
+	for _, want := range []string{"apply -f", "export [kind", "validate -f", "get resources", "run <policy>", "resource <command>", "get backups <resource>", "policy pause|resume", "LCM_TOKEN", "Exit status"} {
 		if !strings.Contains(r.stdout, want) {
 			t.Errorf("usage lacks %q", want)
 		}

@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { hostComponentsQuery } from "../../../api/queries";
 import type { HostComponent, HostFile } from "../../../api/types";
+import { Banner } from "../../../components/banner";
+import { useToast } from "../../../components/toast";
 import { docsUrl } from "../../../lib/docs";
 import { s } from "../../../strings";
 
@@ -40,20 +42,29 @@ function FileList({ rows }: { rows: { component: string; file: HostFile }[] }) {
  */
 export function HostDriftNotice() {
   const q = useQuery(hostComponentsQuery());
+  const toast = useToast();
   if (!q.data) return null;
   const drift = files(q.data, ["outdated", "missing"]);
   if (drift.length === 0) return null;
   return (
-    <div className="banner warn stack" role="status">
-      <strong>{s.hostDrift.title}</strong>
+    <Banner
+      tone="warn"
+      status={s.rd.banner.needsUpdate}
+      actions={
+        <button type="button" className="btn sm small" onClick={() => void navigator.clipboard?.writeText(s.hostDrift.command).then(() => toast.success(s.common.copied))}>
+          {s.common.copy}
+        </button>
+      }
+    >
+      <b>{s.hostDrift.title}</b>
       <FileList rows={drift} />
-      <pre className="block">{s.hostDrift.command}</pre>
+      <code className="rd-command">{s.hostDrift.command}</code>
       <p className="meta">
         {s.hostDrift.warning}{" "}
         <a href={updateGuide} target="_blank" rel="noreferrer">
           {s.hostDrift.docs}
         </a>
       </p>
-    </div>
+    </Banner>
   );
 }

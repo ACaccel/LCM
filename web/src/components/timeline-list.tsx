@@ -60,7 +60,7 @@ export function TimelineEvents({ entries, showResource }: { entries: readonly Ti
               {detail && <small>{detail}</small>}
               {runId && (
                 <small>
-                  <Link to={`/automation/runs/${encodeURIComponent(runId)}`}>{s.timeline.viewRun}</Link>
+                  <Link to={`/automation/runs?run=${encodeURIComponent(runId)}`}>{s.timeline.viewRun}</Link>
                 </small>
               )}
             </div>

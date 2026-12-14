@@ -187,9 +187,6 @@ type Config struct {
 	// that a check type or props error is refused for all resource types
 	// in one place.
 	Checks CheckValidator
-	// Phases, when set, takes part in every phase change, such as refusing
-	// to unmanage a resource a config source owns.
-	Phases PhaseGuard
 }
 
 // Store keeps resource identities, documents and phases.
@@ -200,7 +197,6 @@ type Store struct {
 	clk    clock.Clock
 	log    *slog.Logger
 	checks CheckValidator
-	phases PhaseGuard
 	subs   subscribers
 
 	mu    sync.RWMutex
@@ -212,7 +208,7 @@ func New(cfg Config) (*Store, error) {
 	if cfg.DB == nil || cfg.Audit == nil {
 		return nil, errors.New("resource: DB and Audit are required")
 	}
-	s := &Store{db: cfg.DB, gate: cfg.Gate, audit: cfg.Audit, clk: cfg.Clock, log: cfg.Log, checks: cfg.Checks, phases: cfg.Phases, hooks: map[string]TypeHooks{}}
+	s := &Store{db: cfg.DB, gate: cfg.Gate, audit: cfg.Audit, clk: cfg.Clock, log: cfg.Log, checks: cfg.Checks, hooks: map[string]TypeHooks{}}
 	if s.clk == nil {
 		s.clk = clock.Real()
 	}

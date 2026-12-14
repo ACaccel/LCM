@@ -79,7 +79,7 @@ export function ThresholdMark({ value, label, tone = "bad" }: { value: number; l
   const { y, plot, domain } = useChartScale();
   if (value < domain.min || value > domain.max) return null;
   const py = y(value);
-  const color = tone === "warn" ? "var(--warning)" : "var(--destructive)";
+  const color = tone === "warn" ? "var(--warn)" : "var(--bad)";
   return (
     <g className="chart-threshold" style={{ ["--series" as string]: color }}>
       <line x1={plot.left} x2={plot.right} y1={py} y2={py} />

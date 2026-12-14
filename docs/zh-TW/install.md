@@ -161,7 +161,7 @@ sudo bin/lcm host init --operator alice --deploy \
    2. 把服務的機密放進 `/etc/<svc>/env`（root:`<svc>` 0640，由 `allow` 建立為空檔），實例的機密放進 `/etc/<svc>/<instance>.env`。機密絕不放進文件或備份集。
    3. 為 `postgres` 與 `mongodb` 來源建立空的資料庫與其使用者。
 
-8. 套用 Resource 與 Policy 文件。可以從 checkout 執行 `lcm apply -f <dir>`，或註冊設定來源：`lcm source add --name <name> --repo <url> --branch main --path lcm`，也可以在 console 的 *設定 > 設定來源* 操作；`lcm source sync <name> --wait` 會立即同步。LCM 以 `lcm` 帳號 clone 設定來源，所以私有儲存庫需要為該帳號準備沒有 passphrase 的 SSH 金鑰，或 credential helper。
+8. 套用 Resource 與 Policy 文件。從 checkout 執行 `lcm apply -f <dir>`。
 9. 部署每個服務：`lcm resource action <svc> deploy --wait`。加上 `--version <commit>` 可以部署指定的 commit，而不是 branch 的最新版。第一次部署會寫入 unit、建置並啟動它。
 10. 若啟用了 ingress，用 `sudo bin/lcm host apply --check` 檢查產生的站台。網域解析到這台主機之後，用 `sudo bin/lcm host cert issue` 取得第一張憑證。要取代手工建立的 nginx 站台，請依 [host-components.md](host-components.md#ingress) 的切換流程進行。
 11. 若使用資安元件，把 `components.security.machineId` 設為步驟 6 的 ID，然後執行 `sudo bin/lcm host apply --check` 與 `sudo bin/lcm host apply`。之後檢視主機，並在本機接受 AIDE 基準；`apply` 絕不會代為接受（見 [host-components.md](host-components.md#security-component)）。若這台主機上的其他專案在 LCM 之外保有 root 部署工具，請把它們的路徑列在 `components.security.watch.deploy`。

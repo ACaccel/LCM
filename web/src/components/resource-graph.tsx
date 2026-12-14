@@ -3,8 +3,10 @@ import type { Edge, EdgeProps, Node, NodeProps } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { memo, useMemo } from "react";
 import { healthView } from "../lib/status";
+import type { ObjectState } from "../lib/state";
 import { edgeRoute, roundedPath } from "../lib/topology";
 import type { RelationType, Topology } from "../lib/topology";
+import { canvasAriaLabels } from "../lib/canvas-labels";
 import { s } from "../strings";
 
 interface ResourceNodeData extends Record<string, unknown> {
@@ -19,6 +21,14 @@ interface ResourceNodeData extends Record<string, unknown> {
 }
 
 type ResourceNode = Node<ResourceNodeData, "resource">;
+
+const STATE_VIEW: Record<ObjectState, { tone: string; icon: string }> = {
+  ok: { tone: "ok", icon: "✓" },
+  warn: { tone: "warn", icon: "▲" },
+  bad: { tone: "bad", icon: "✕" },
+  info: { tone: "info", icon: "↻" },
+  off: { tone: "neutral", icon: "?" },
+};
 
 /**
  * A resource as a button: keyboard users reach it with Tab and open it with
@@ -62,8 +72,8 @@ const nodeTypes = { resource: ResourceNodeView };
 const edgeTypes = { routed: RoutedEdge };
 
 const EDGE_STYLE: Record<RelationType, { stroke: string; dash?: string }> = {
-  dependsOn: { stroke: "var(--muted-foreground)" },
-  runsOn: { stroke: "var(--muted-foreground)", dash: "2 4" },
+  dependsOn: { stroke: "var(--muted)" },
+  runsOn: { stroke: "var(--muted)", dash: "2 4" },
   controlPath: { stroke: "var(--info)", dash: "7 4" },
 };
 
@@ -88,13 +98,17 @@ interface Props {
   focus?: string;
   /** A compact canvas for a tab. */
   small?: boolean;
+  /** Centre the view on the focused node instead of fitting the whole graph; the rest stays reachable by panning. */
+  centreOnFocus?: boolean;
 }
 
-function Inner({ topology, onOpen, focus, small }: Props) {
+function Inner({ topology, onOpen, focus, small, centreOnFocus }: Props) {
+  const centred = centreOnFocus && topology.nodes.some((n) => n.name === focus) ? focus : undefined;
   const nodes = useMemo<ResourceNode[]>(
     () =>
       topology.nodes.map((n) => {
-        const view = healthView(n.health);
+        // The shared status rule when the node knows the resource's state, else its health alone.
+        const view = n.status ? { ...STATE_VIEW[n.status.state], label: n.status.label ?? s.ui.status[n.status.state] } : healthView(n.health);
         return {
           id: n.name,
           type: "resource",
@@ -143,14 +157,15 @@ function Inner({ topology, onOpen, focus, small }: Props) {
         nodesConnectable={false}
         elementsSelectable={false}
         fitView
-        fitViewOptions={{ padding: 0.15, minZoom: small ? 0.5 : 0.45, maxZoom: 1 }}
+        fitViewOptions={{ padding: 0.15, minZoom: small ? 0.3 : 0.45, maxZoom: 1, ...(centred ? { nodes: [{ id: centred }] } : {}) }}
         minZoom={0.2}
         maxZoom={1.5}
-        colorMode="system"
+        colorMode="dark"
+        ariaLabelConfig={canvasAriaLabels}
         aria-label={s.topology.graph}
       >
         <Background gap={20} />
-        <Controls showInteractive={false} />
+        {!small && <Controls showInteractive={false} />}
       </ReactFlow>
     </div>
   );

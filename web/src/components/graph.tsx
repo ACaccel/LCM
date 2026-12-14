@@ -19,6 +19,7 @@ import { nodeStatusView } from "../lib/status";
 import type { MappedIssue } from "../policy/issues";
 import type { ModelEdge, ModelNode, PolicyModel, Position } from "../policy/model";
 import { categoryColor, hasInputPort, portsOf } from "../policy/schema";
+import { canvasAriaLabels } from "../lib/canvas-labels";
 import { s } from "../strings";
 
 export const NODE_TYPE_MIME = "application/x-lcm-node-type";
@@ -197,7 +198,7 @@ function GraphInner(props: GraphProps) {
         const err = e.port === "error";
         const run = !!takenEdges;
         const taken = takenEdges?.has(e.id) ?? false;
-        const stroke = err ? "var(--destructive)" : run && taken ? "var(--success)" : "var(--muted-foreground)";
+        const stroke = err ? "var(--bad)" : run && taken ? "var(--ok)" : "var(--muted)";
         return {
           id: e.id,
           source: e.from,
@@ -205,8 +206,8 @@ function GraphInner(props: GraphProps) {
           target: e.to,
           targetHandle: "in",
           label: e.port === "out" ? undefined : e.port,
-          labelStyle: { fontSize: 10, fill: "var(--muted-foreground)" },
-          labelBgStyle: { fill: "var(--background)" },
+          labelStyle: { fontSize: 10, fill: "var(--muted)" },
+          labelBgStyle: { fill: "var(--bg)" },
           style: { stroke, strokeWidth: run && taken ? 2.5 : 1.5, strokeDasharray: err ? "5 4" : undefined, opacity: run && !taken ? 0.35 : 1 },
           markerEnd: { type: MarkerType.ArrowClosed, color: stroke },
           deletable: editable,
@@ -269,7 +270,8 @@ function GraphInner(props: GraphProps) {
         fitViewOptions={{ padding: 0.15, minZoom: props.fitMinZoom ?? FIT_MIN_ZOOM, maxZoom: 1 }}
         minZoom={Math.min(0.25, props.fitMinZoom ?? 0.25)}
         maxZoom={2}
-        colorMode="system"
+        colorMode="dark"
+        ariaLabelConfig={canvasAriaLabels}
         aria-label={s.run.graph}
       >
         <Background gap={20} />

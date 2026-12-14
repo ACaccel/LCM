@@ -1,115 +1,129 @@
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useMemo } from "react";
+import { Fragment, useCallback, useMemo } from "react";
+import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { impactQuery, resourcesQuery } from "../../api/queries";
-import type { ImpactEntry, ResourceDetail, ResourceSummary } from "../../api/types";
-import { TypeTag } from "../../components/badges";
-import { Card, CardGrid } from "../../components/layout-blocks";
-import { ResourceGraph, TopologyLegend } from "../../components/resource-graph";
-import { Async, ErrorBox, Pill } from "../../components/ui";
+import type { Health, ImpactEntry, Relation, ResourceDetail } from "../../api/types";
+import { Card } from "../../components/card";
+import { ResourceGraph } from "../../components/resource-graph";
+import { StatusBadge } from "../../components/status-badge";
+import { ErrorBox } from "../../components/ui";
 import { buildNeighbourhood } from "../../lib/topology";
 import { s } from "../../strings";
 
-function ResourceLink({ name }: { name: string }) {
-  return <Link to={`/resources/${encodeURIComponent(name)}`}>{name}</Link>;
-}
+/** Health as the dot class of a list row. */
+export const HEALTH_DOT: Record<Health, string> = {
+  healthy: "ok",
+  degraded: "warn",
+  down: "bad",
+  unknown: "",
+};
 
-function AffectedList({ entries, empty }: { entries: ImpactEntry[]; empty: string }) {
-  if (!entries.length) return <p className="meta">{empty}</p>;
+/** The order the declared relation types are listed in. */
+const DECLARED_ORDER: readonly Relation["type"][] = ["dependsOn", "runsOn", "controlPath"];
+
+const resourcePath = (name: string) => `/resources/${encodeURIComponent(name)}`;
+
+/** The list graph view centred on a resource. */
+export const fullGraphPath = (name: string) => `/resources?view=graph&focus=${encodeURIComponent(name)}`;
+
+function Row({ lead, children }: { lead: ReactNode; children: ReactNode }) {
   return (
-    <ul className="plain-list">
-      {entries.map((e) => (
-        <li key={e.name} className="list-item divided">
-          <ResourceLink name={e.name} /> <span className="meta">{s.resourceType[e.type]}</span>
-          <span className="meta block">
-            {s.relations.types[e.relation] ?? e.relation} {s.relations.via} <ResourceLink name={e.via} />
-            {e.depth > 1 ? ` · ${s.relations.depth} ${e.depth}` : ""}
-          </span>
-        </li>
-      ))}
-    </ul>
+    <div className="rd-li">
+      <span className="lead">{lead}</span>
+      <div className="what">{children}</div>
+    </div>
   );
 }
 
-function DeclaredList({ detail, byName }: { detail: ResourceDetail; byName: Map<string, ResourceSummary> }) {
-  const relations = detail.document.spec.relations ?? [];
-  // The server says which targets exist; the list only adds links and types.
-  const unresolved = new Set(detail.unresolvedRelations);
-  if (relations.length === 0) return <p className="meta">{s.relations.empty}</p>;
+function Names({ children }: { children: ReactNode[] }) {
+  if (children.length === 0) return <span className="muted">{s.rd.relations.none}</span>;
   return (
-    <ul className="plain-list">
-      {relations.map((r) => {
-        const target = byName.get(r.target);
-        return (
-          <li key={`${r.type}/${r.target}`} className="list-item divided">
-            <span className="meta">{s.relations.types[r.type] ?? r.type}</span> {target ? <ResourceLink name={r.target} /> : r.target}{" "}
-            {unresolved.has(r.target) ? <Pill view={{ tone: "warn", icon: "▲", label: s.relations.unresolved }} /> : target && <TypeTag type={target.type} adapter={target.adapter} />}
-          </li>
-        );
-      })}
-    </ul>
+    <>
+      {children.map((c, i) => (
+        <Fragment key={i}>
+          {i > 0 && s.punct.list}
+          {c}
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+/** A dependent in compact form; one that reaches this resource through another says through which. */
+function entryLink(e: ImpactEntry, self: string): ReactNode {
+  return (
+    <span key={e.name}>
+      <Link to={resourcePath(e.name)} title={`${s.relations.types[e.relation] ?? e.relation} ${s.relations.via} ${e.via}`}>
+        {e.name}
+      </Link>
+      {e.via !== self && <span className="muted small"> {s.rd.relations.through(e.via)}</span>}
+    </span>
   );
 }
 
 /**
- * Relations the document declares, and the managed resources that depend on
- * this one or are controlled through it, as the server computes them, side by
- * side as cards. A resource with neither gets one short line instead of three
- * empty cards.
+ * What a resource relates to, in one card of its overview: the relations its
+ * document declares, the managed resources that depend on it or reach others
+ * through it, as the server computes them, a compact graph of that
+ * neighbourhood and a link to the full graph. The relations themselves are
+ * edited in the definition on the config tab.
  */
-export function RelationsTab({ detail }: { detail: ResourceDetail }) {
-  const declared = (detail.document.spec.relations ?? []).length > 0;
+export function RelationsCard({ detail }: { detail: ResourceDetail }) {
   const managed = detail.phase !== "unmanaged";
   const resources = useQuery(resourcesQuery());
   const impact = useQuery({ ...impactQuery(detail.name), enabled: managed });
-  const byName = new Map((resources.data ?? []).map((r) => [r.name, r]));
   const navigate = useNavigate();
-  const open = useCallback((name: string) => void navigate(`/resources/${encodeURIComponent(name)}`), [navigate]);
+  const open = useCallback((name: string) => void navigate(resourcePath(name)), [navigate]);
   const topology = useMemo(() => buildNeighbourhood(detail, impact.data, resources.data ?? []), [detail, impact.data, resources.data]);
-  const declaredCard = (
-    <Card title={s.relations.outgoing}>
-      <DeclaredList detail={detail} byName={byName} />
-      <ErrorBox error={resources.error} onRetry={() => void resources.refetch()} />
-    </Card>
+  const health = new Map((resources.data ?? []).map((r) => [r.name, r.health]));
+  const known = new Set((resources.data ?? []).map((r) => r.name));
+  // The server says which targets do not exist; the list only adds the health dot.
+  const unresolved = new Set(detail.unresolvedRelations);
+  const declared = detail.document.spec.relations ?? [];
+  const groups = DECLARED_ORDER.map((type) => ({ type, targets: declared.filter((r) => r.type === type).map((r) => r.target) })).filter((g) => g.targets.length > 0 || g.type === "dependsOn");
+  const dependents = impact.data?.dependents ?? [];
+  const control = impact.data?.controlDependents ?? [];
+
+  const target = (name: string) => (
+    <span key={name}>
+      <span className={`rd-dot ${HEALTH_DOT[health.get(name) ?? "unknown"]}`} aria-hidden="true" />{" "}
+      {known.has(name) ? <Link to={resourcePath(name)}>{name}</Link> : name}
+      {unresolved.has(name) && (
+        <>
+          {" "}
+          <StatusBadge state="warn" label={s.relations.unresolved} />
+        </>
+      )}
+    </span>
   );
-  const nonePanel = <p className="meta">{managed ? s.relations.none : s.relations.empty}</p>;
+
   return (
-    <div className="stack">
+    <Card title={s.rd.relations.title} right={topology.edges.length > 0 ? <Link to={fullGraphPath(detail.name)}>{s.rd.relations.fullGraph}</Link> : undefined} flush>
+      {groups.map((g) => (
+        <Row key={g.type} lead={g.type === "dependsOn" ? s.rd.relations.dependsOn : (s.relations.types[g.type] ?? g.type)}>
+          <Names>{g.targets.map(target)}</Names>
+        </Row>
+      ))}
+      {managed && (
+        <>
+          <Row lead={s.rd.relations.dependents}>{impact.isPending ? <span className="muted">…</span> : <Names>{dependents.map((e) => entryLink(e, detail.name))}</Names>}</Row>
+          <Row lead={s.relations.controlDependents}>{impact.isPending ? <span className="muted">…</span> : <Names>{control.map((e) => entryLink(e, detail.name))}</Names>}</Row>
+        </>
+      )}
+      {(resources.error || impact.error) && (
+        <div className="rd-li">
+          <ErrorBox error={resources.error ?? impact.error} onRetry={() => void (resources.error ? resources.refetch() : impact.refetch())} />
+        </div>
+      )}
       {topology.edges.length > 0 && (
-        <section className="panel stack">
-          <h2>{s.relations.graph}</h2>
-          <TopologyLegend />
+        <div className="rd-relgraph">
           <ResourceGraph topology={topology} focus={detail.name} onOpen={open} small />
-        </section>
+        </div>
       )}
-      {!managed ? (
-        declared ? (
-          <CardGrid>{declaredCard}</CardGrid>
-        ) : (
-          nonePanel
-        )
-      ) : (
-        <Async q={impact}>
-          {(imp) =>
-            !declared && imp.dependents.length === 0 && imp.controlDependents.length === 0 ? (
-              nonePanel
-            ) : (
-              <>
-                <CardGrid min={300}>
-                  {declaredCard}
-                  <Card title={s.relations.dependents}>
-                    <AffectedList entries={imp.dependents} empty={s.relations.noDependents} />
-                  </Card>
-                  <Card title={s.relations.controlDependents}>
-                    <AffectedList entries={imp.controlDependents} empty={s.relations.noControlDependents} />
-                  </Card>
-                </CardGrid>
-                <p className="meta">{s.relations.retiredNote}</p>
-              </>
-            )
-          }
-        </Async>
+      {managed && (
+        <p className="muted small rd-relnote">{s.relations.retiredNote}</p>
       )}
-    </div>
+    </Card>
   );
 }

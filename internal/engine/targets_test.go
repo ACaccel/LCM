@@ -63,3 +63,39 @@ func TestResourceTargets(t *testing.T) {
 		t.Fatalf("a policy without resource nodes has targets %v", ts)
 	}
 }
+
+func TestStaticNodes(t *testing.T) {
+	h := enginetest.New(t)
+	node.Register(h.Registry, node.Spec[actProps]{
+		Type: "test.act", Category: "test",
+		Run: func(context.Context, *node.RunContext, actProps) (node.Result, error) { return node.Result{}, nil },
+	})
+	p, err := compile(t, h, policy("p", `
+  params: { svc: web }
+  nodes:
+    - { id: start, type: trigger.manual, next: { out: [lit, par, dyn, none] } }
+    - { id: lit, type: test.act, props: { resource: api } }
+    - { id: par, type: test.act, props: { resource: "{{ params.svc }}" } }
+    - { id: dyn, type: test.act, props: { resource: "{{ trigger.resource }}" } }
+    - { id: none, type: test.act }
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]any{}
+	known := map[string]bool{}
+	for _, n := range p.StaticNodes("test.act", "resource") {
+		v, ok := n.Props["resource"]
+		got[n.Node], known[n.Node] = v, ok
+	}
+	want := map[string]any{"lit": "api", "par": "web", "dyn": nil, "none": nil}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("values = %v, want %v", got, want)
+	}
+	if !known["lit"] || !known["par"] || known["dyn"] || !known["none"] {
+		t.Fatalf("known = %v: a run-time value must be absent, an unset prop known", known)
+	}
+	if n := len(p.StaticNodes("data.set")); n != 0 {
+		t.Fatalf("nodes of another type = %d", n)
+	}
+}

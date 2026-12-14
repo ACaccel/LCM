@@ -27,6 +27,8 @@ Before the router document can be saved, the host needs a secret and a connectio
 3. Set `LCM_CONNECTIONS_FILE=/etc/lcm/connections.yaml` in `/etc/lcm/lcm.env` and restart LCM.
 4. Apply the router document ([Document](#document)).
 
+The console shows the connection of a router, with the actions and resources it allows, on the router's *Config* tab ([Console](console.md#config-tab)).
+
 A wrong connections file or an unresolvable secret stops startup, so check `journalctl -u lcm` when LCM does not come back. Two commands find the usual causes:
 
 - `namei -l /etc/lcm/connections.yaml` shows the owner and mode of the file and of every directory above it.

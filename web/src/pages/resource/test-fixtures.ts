@@ -68,7 +68,6 @@ export function resourceFixture(over: Partial<ResourceDetail> = {}): ResourceDet
     alerts: [],
     actions: [action("start", "action", false, "invalidState"), action("stop", "action"), action("restart", "action"), action("retire", "phase"), action("resume", "phase", false, "invalidState"), action("unmanage", "phase", false, "invalidState")],
     operation: null,
-    managedBy: null,
     unresolvedRelations: [],
     service: { deployedVersion: "", lastDeployment: null, route: null },
     ...over,

@@ -1,0 +1,406 @@
+/*
+ * Automation: the policy and run tables, the run drawer, the policy editor,
+ * the module page and the template dialog. Colors come from base.css only.
+ */
+
+.au-bad {
+  color: var(--bad);
+}
+
+.au-unsaved {
+  color: var(--warn);
+}
+
+/* Tables */
+
+.au-table td {
+  vertical-align: middle;
+}
+
+.ui-chips .au-search {
+  flex: none;
+  width: 240px;
+  margin-right: var(--space-2);
+}
+
+.au-table a {
+  text-decoration: none;
+}
+
+.au-table a:hover {
+  text-decoration: underline;
+}
+
+.au-table a.name {
+  color: var(--text);
+}
+
+.au-last {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.au-last:hover {
+  color: var(--accent);
+}
+
+/* The 7-day strip: one bar a day, oldest first. */
+.au-week {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 2px;
+  height: 16px;
+}
+
+.au-week i {
+  display: block;
+  width: 10px;
+  border-radius: 2px;
+  background: var(--border-strong);
+}
+
+.au-week i.ok {
+  background: var(--ok);
+}
+
+.au-week i.bad {
+  background: var(--bad);
+}
+
+.au-week i.none {
+  background: var(--sunken);
+}
+
+/* The run list: a row opens the drawer; a streak of successes folds into one row. */
+.au-run {
+  cursor: pointer;
+}
+
+.au-run.au-child td:first-child {
+  padding-left: var(--space-5);
+}
+
+.au-run.au-group td {
+  background: color-mix(in srgb, var(--sunken) 55%, transparent);
+}
+
+.au-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.au-link:hover {
+  color: var(--accent);
+}
+
+.au-count {
+  margin-left: var(--space-2);
+  color: var(--muted);
+  font-size: var(--fs-small);
+}
+
+.au-locks td {
+  padding: var(--space-2) var(--space-3);
+}
+
+.au-locks-none {
+  margin: var(--space-3) 0 0;
+}
+
+/* The run drawer */
+
+.au-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.au-steps-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+
+.au-steps-head h3 {
+  margin: 0;
+  font-size: var(--fs-heading);
+}
+
+.au-steps li.sel {
+  background: var(--accent-weak);
+}
+
+.au-step-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.au-step-pick .sub {
+  color: var(--muted);
+  font-size: var(--fs-small);
+}
+
+.au-run-graph {
+  height: 320px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.au-run-graph .graph-wrap {
+  height: 100%;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.au-facts {
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.au-facts h3 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--fs-heading);
+}
+
+.au-facts dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+}
+
+.au-facts dl > div {
+  display: contents;
+}
+
+.au-facts dt {
+  color: var(--muted);
+}
+
+.au-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The policy editor: canvas beside a side panel. */
+
+.au-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: var(--space-3);
+  height: calc(100vh - 280px);
+  min-height: 460px;
+}
+
+.au-editor > * {
+  min-width: 0;
+  min-height: 0;
+}
+
+.au-canvas {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.au-canvas .graph-wrap {
+  flex: 1;
+  height: auto;
+}
+
+.au-side {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.au-side-h {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+
+.au-side-b {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-3);
+}
+
+.au-lastnode {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: 6px;
+  background: var(--sunken);
+  font-size: var(--fs-small);
+}
+
+@media (max-width: 1100px) {
+  .au-editor {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+
+  .au-canvas .graph-wrap {
+    height: 60vh;
+  }
+}
+
+/* The module page */
+
+.au-module {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
+}
+
+.au-module > * {
+  min-width: 0;
+}
+
+@media (max-width: 1000px) {
+  .au-module {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.au-version {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+/* The state drawer of a policy. */
+
+.au-state {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.au-state li {
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.au-state pre {
+  margin: var(--space-2) 0;
+  max-height: 160px;
+  overflow: auto;
+}
+
+/* The template dialog: three steps. */
+
+.au-stepper {
+  display: flex;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+}
+
+.au-stepper li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.au-stepper .n {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--sunken);
+  font-size: var(--fs-small);
+}
+
+.au-stepper .now {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.au-stepper .now .n {
+  background: var(--accent-btn);
+  color: var(--on-accent);
+}
+
+.au-stepper .done .n {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.au-tpl-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.au-tpl {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.au-tpl:hover {
+  border-color: var(--border-strong);
+}
+
+.au-tpl.sel {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+}
+
+.au-tpl-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.tpl-fields .check {
+  gap: var(--space-1);
+  margin-right: var(--space-2);
+}

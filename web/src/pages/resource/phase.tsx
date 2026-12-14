@@ -4,11 +4,11 @@ import { useNavigate } from "react-router";
 import { client, unwrap } from "../../api/client";
 import { qk } from "../../api/queries";
 import type { ResourceAction, ResourceDetail, ResourcePhase } from "../../api/types";
-import { ConfirmDialog } from "../../components/dialog";
+import { ConfirmDialog } from "../../components/confirm-dialog";
 import { useToast } from "../../components/toast";
 import { actionLabel } from "../../lib/actions";
 import { s } from "../../strings";
-import { confirmLabel, ImpactAcknowledgement, useImpactAck } from "./impact";
+import { ImpactStatus, impactProp, useImpactAck } from "./impact";
 
 export type PhaseAction = "retire" | "resume" | "unmanage";
 
@@ -68,11 +68,13 @@ export function PhaseDialog({ detail, action, onClose }: { detail: ResourceDetai
   return (
     <ConfirmDialog
       title={s.phaseChange.title(verb, detail.name)}
-      confirmLabel={confirmLabel(s.common.confirm, verb, impact)}
+      tier="preview"
+      confirmLabel={s.rd.dialog.confirmVerb(verb)}
       danger={action !== "resume"}
       busy={mutation.isPending}
       disabled={!impact.ready}
       error={mutation.error}
+      impact={impactProp(impact)}
       onClose={() => !mutation.isPending && onClose()}
       onConfirm={() => mutation.mutate()}
       body={
@@ -82,8 +84,8 @@ export function PhaseDialog({ detail, action, onClose }: { detail: ResourceDetai
           </p>
           <p>{s.phaseChange[action]}</p>
           {action === "retire" && detail.type === "service" && <p>{s.phaseChange.retireService}</p>}
-          <p className="meta">{s.phaseChange.common}</p>
-          <ImpactAcknowledgement state={impact} />
+          <p className="muted small">{s.phaseChange.common}</p>
+          <ImpactStatus ack={impact} />
           <div className="field">
             <label htmlFor="phase-reason">{s.phaseChange.reason}</label>
             <textarea id="phase-reason" maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} />

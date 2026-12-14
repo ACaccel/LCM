@@ -1,0 +1,1177 @@
+{
+  "items": [
+    {
+      "type": "ci.status",
+      "category": "network",
+      "description": "Reads the GitHub Actions check runs of a commit, or with workflows the latest push run of each named workflow. Output: state (success, failure or pending) and runs. With waitFor it keeps polling while pending.",
+      "effect": "read",
+      "ports": [
+        "success",
+        "failure",
+        "pending"
+      ],
+      "props": [
+        {
+          "name": "repo",
+          "type": "string",
+          "required": true,
+          "description": "GitHub repository as owner/name"
+        },
+        {
+          "name": "commit",
+          "type": "string",
+          "required": true,
+          "description": "commit SHA (or a tag or branch name without slashes)"
+        },
+        {
+          "name": "workflows",
+          "type": "array",
+          "description": "workflow file names such as ci.yml; when set, the latest push run of each must have succeeded and other check runs are ignored",
+          "items": {
+            "name": "",
+            "type": "string"
+          }
+        },
+        {
+          "name": "tokenSecret",
+          "type": "string",
+          "description": "secret name of a GitHub token; needed for private repositories"
+        },
+        {
+          "name": "waitFor",
+          "type": "duration",
+          "description": "while checks are pending, keep polling for up to this long without holding a worker"
+        },
+        {
+          "name": "interval",
+          "type": "duration",
+          "default": "30s",
+          "description": "polling interval for waitFor"
+        },
+        {
+          "name": "timeout",
+          "type": "duration",
+          "default": "20s",
+          "description": "timeout of each API call"
+        }
+      ]
+    },
+    {
+      "type": "data.set",
+      "category": "data",
+      "description": "Outputs an object built from static values and expressions.",
+      "effect": "none",
+      "ports": [
+        "out"
+      ],
+      "props": [
+        {
+          "name": "values",
+          "type": "object",
+          "required": true,
+          "description": "output object; values may be expressions",
+          "items": {
+            "name": "",
+            "type": "any"
+          }
+        }
+      ]
+    },
+    {
+      "type": "flow.if",
+      "category": "flow",
+      "description": "Takes the true or false port depending on a condition.",
+      "effect": "none",
+      "ports": [
+        "true",
+        "false"
+      ],
+      "props": [
+        {
+          "name": "condition",
+          "type": "boolean",
+          "required": true,
+          "expr": true,
+          "description": "boolean expression, e.g. trigger.status == 'down'"
+        }
+      ]
+    },
+    {
+      "type": "flow.merge",
+      "category": "flow",
+      "description": "Join point for branches; with dead-path elimination it waits only for live branches.",
+      "effect": "none",
+      "ports": [
+        "out"
+      ],
+      "props": [
+        {
+          "name": "value",
+          "type": "any",
+          "description": "optional output, usually an expression over the merged branches"
+        }
+      ]
+    },
+    {
+      "type": "flow.switch",
+      "category": "flow",
+      "description": "Takes the port of the first matching case, or default.",
+      "effect": "none",
+      "ports": [
+        "default"
+      ],
+      "dynamicPorts": true,
+      "props": [
+        {
+          "name": "cases",
+          "type": "array",
+          "required": true,
+          "description": "evaluated in order; the first true case wins, otherwise default",
+          "items": {
+            "name": "",
+            "type": "object",
+            "props": [
+              {
+                "name": "port",
+                "type": "string",
+                "required": true,
+                "description": "output port taken when the case matches"
+              },
+              {
+                "name": "when",
+                "type": "boolean",
+                "required": true,
+                "expr": true,
+                "description": "boolean expression"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "type": "flow.wait",
+      "category": "flow",
+      "description": "Waits for a duration or until a time, without holding a worker. Dry runs do not wait.",
+      "effect": "none",
+      "ports": [
+        "out"
+      ],
+      "props": [
+        {
+          "name": "duration",
+          "type": "duration",
+          "description": "how long to wait"
+        },
+        {
+          "name": "until",
+          "type": "string",
+          "description": "RFC 3339 time to wait for"
+        }
+      ]
+    },
+    {
+      "type": "guard.window",
+      "category": "guard",
+      "description": "Passes only inside recurring time windows (weekdays, HH:MM ranges, time zone). Outside them it takes the blocked port, or waits for the next window with wait. Dry runs never wait.",
+      "effect": "none",
+      "ports": [
+        "out",
+        "blocked"
+      ],
+      "props": [
+        {
+          "name": "windows",
+          "type": "array",
+          "required": true,
+          "description": "the event passes inside any of these windows",
+          "items": {
+            "name": "",
+            "type": "object",
+            "props": [
+              {
+                "name": "days",
+                "type": "array",
+                "description": "mon, tue, wed, thu, fri, sat, sun; the window starts on these days (default: every day)",
+                "items": {
+                  "name": "",
+                  "type": "string"
+                }
+              },
+              {
+                "name": "start",
+                "type": "string",
+                "required": true,
+                "description": "HH:MM, inclusive"
+              },
+              {
+                "name": "end",
+                "type": "string",
+                "required": true,
+                "description": "HH:MM, exclusive; 24:00 means midnight; an end before the start runs into the next day"
+              }
+            ]
+          }
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "default": "UTC",
+          "description": "IANA zone such as Asia/Taipei"
+        },
+        {
+          "name": "wait",
+          "type": "boolean",
+          "description": "outside the windows, wait for the next one to open instead of blocking"
+        },
+        {
+          "name": "maxWait",
+          "type": "duration",
+          "description": "with wait: block instead when the next window is further away than this (0: no limit)"
+        }
+      ]
+    },
+    {
+      "type": "http.get",
+      "category": "network",
+      "description": "Sends an HTTP GET request; unlike http.request it is a read node, so dry runs and replays record its response.",
+      "effect": "read",
+      "ports": [
+        "out"
+      ],
+      "props": [
+        {
+          "name": "url",
+          "type": "string",
+          "required": true,
+          "description": "absolute http or https URL"
+        },
+        {
+          "name": "headers",
+          "type": "object",
+          "description": "request headers; do not put secrets here, use bearerSecret or headerSecrets",
+          "items": {
+            "name": "",
+            "type": "string"
+          }
+        },
+        {
+          "name": "timeout",
+          "type": "duration",
+          "default": "30s",
+          "description": "per-request timeout (at most 5m)"
+        },
+        {
+          "name": "expectStatus",
+          "type": "array",
+          "description": "accepted statuses such as 204 or 200-299 (default 200-299); others fail the node",
+          "items": {
+            "name": "",
+            "type": "string"
+          }
+        },
+        {
+          "name": "maxBytes",
+          "type": "integer",
+          "default": 65536,
+          "description": "response bytes kept (at most 196608); the rest is cut and truncated is set"
+        },
+        {
+          "name": "bearerSecret",
+          "type": "string",
+          "description": "secret name sent as a bearer token"
+        },
+        {
+          "name": "headerSecrets",
+          "type": "object",
+          "description": "header name to secret name",
+          "items": {
+            "name": "",
+            "type": "string"
+          }
+        }
+      ]
+    },
+    {
+      "type": "http.request",
+      "category": "network",
+      "description": "Sends an HTTP request. Output: status, ok, headers, body (decoded when JSON), truncated, durationMs. A status outside expectStatus fails the node.",
+      "effect": "write",
+      "ports": [
+        "out"
+      ],
+      "props": [
+        {
+          "name": "method",
+          "type": "string",
+          "required": true,
+          "enum": [
+            "GET",
+            "HEAD",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ],
+          "description": "HTTP method"
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "required": true,
+          "description": "absolute http or https URL"
+        },
+        {
+          "name": "effect",
+          "type": "string",
+          "enum": [
+            "read",
+            "write"
+          ],
+          "description": "read lets dry runs send the request; defaults to read for GET and HEAD, write otherwise"
+        },
+        {
+          "name": "headers",
+          "type": "object",
+          "description": "request headers; do not put secrets here, use bearerSecret or headerSecrets",
+          "items": {
+            "name": "",
+            "type": "string"
+          }
+        },
+        {
+          "name": "body",
+          "type": "any",
+          "description": "a string is sent as is, anything else as JSON"
+        },
+        {
+          "name": "timeout",
+          "type": "duration",
+          "default": "30s",
+          "description": "per-request timeout (at most 5m)"
+        },
+        {
+          "name": "expectStatus",
+          "type": "array",
+          "description": "accepted statuses such as 204 or 200-299 (default 200-299); others fail the node",
+          "items": {
+            "name": "",
+            "type": "string"
+          }
+        },
+        {
+          "name": "maxBytes",
+          "type": "integer",
+          "default": 65536,
+          "description": "response bytes kept (at most 196608); the rest is cut and truncated is set"
+        },
+        {
+          "name": "bearerSecret",
+          "type": "string",
+          "description": "secret name sent as a bearer token"
+        },
+        {
+          "name": "headerSecrets",
+          "type": "object",
+          "description": "header name to secret name",
+          "items": {
+            "name": "",
+            "type": "string"
+          }
+        }
+      ]
+    },
+    {
+      "type": "lifecycle.backup",
+      "category": "lifecycle",
+      "description": "Runs the service's backup: its command, or the typed backup of a managed service.",
+      "effect": "write",
+      "ports": [
+        "out"
+      ],
+      "props": [
+        {
+          "name": "resource",
+          "type": "string",
+          "required": true,
+          "description": "name of a service resource, usually an expression such as {{ trigger.resource }}"
+        },
+        {
+          "name": "acknowledgeImpact",
+          "type": "boolean",
+          "description": "allow a disruptive action on a service other managed resources depend on or are controlled through; without it such a node fails"
+        }
+      ]
+    },
+    {
+      "type": "lifecycle.deploy",
+      "category": "lifecycle",
+      "description": "Updates a service from its source repository: fetch, check out, build, install, restart.",
+      "effect": "write",
+      "ports": [
+        "out"
+      ],
+      "props": [
+        {
+          "name": "resource",
+          "type": "string",
+          "required": true,
+          "description": "name of a service resource"
+        },
+        {
+          "name": "version",
+          "type": "string",
+          "description": "commit sha to deploy; empty deploys the head of the configured branch"
+        },
+        {
+          "name": "acknowledgeImpact",
+          "type": "boolean",
+          "description": "allow a disruptive action on a service other managed resources depend on or are controlled through; without it such a node fails"
+        }
+      ]
+    },
+    {
+      "type": "lifecycle.restart",
+      "category": "lifecycle",
+      "description": "Restarts a service, or one instance of it; a stopped service is started.",
+      "effect": "write",
+      "ports": [
+        "out"
+      ],
+      "props": [
+        {
+          "name": "resource",
+          "type": "string",
+          "required": true,
+          "description": "name of a service resource, usually an expression such as {{ trigger.resource }}"
+        },
+        {
+          "name": "instance",
+          "type": "string",
+          "description": "instance of a managed service with instances to act on; empty acts on the whole service"
+        },
+        {
+          "name": "acknowledgeImpact",
+          "type": "boolean",
+          "description": "allow a disruptive action on a service other managed resources depend on or are controlled through; without it such a node fails"
+        }
+      ]
+    },
+    {
+      "type": "lifecycle.rollback",
+      "category": "lifecycle",
+      "description": "Redeploys the previous successful version of a service.",
+      "effect": "write",
+      "ports": [
+        "out"
+      ],
+      "props": [
+        {
+          "name": "resource",
+          "type": "string",
+          "required": true,
+          "description": "name of a service resource, usually an expression such as {{ trigger.resource }}"
+        },
+        {
+          "name": "acknowledgeImpact",
+          "type": "boolean",
+          "description": "allow a disruptive action on a service other managed resources depend on or are controlled through; without it such a node fails"
+        }
+      ]
+    },
+    {
+      "type": "lifecycle.run-job",
+      "category": "lifecycle",
+      "description": "Runs a job defined in the service config.",
+      "effect": "write",
+      "ports": [
+        "out"
+      ],
+      "props": [
+        {
+          "name": "resource",
+          "type": "string",
+          "required": true,
+          "description": "name of a service resource"
+        },
+        {
+          "name": "job",
+          "type": "string",
+          "required": true,
+          "description": "name of a job defined in the service config"
+        },
+        {
+          "name": "acknowledgeImpact",
+          "type": "boolean",
+          "description": "allow a disruptive action on a service other managed resources depend on or are controlled through; without it such a node fails"
+        }
+      ]
+    },
+    {
+      "type": "lifecycle.start",
+      "category": "lifecycle",
+      "description": "Starts a stopped or failed service, or one instance of a running one.",
+      "effect": "write",
+      "ports": [
+        "out"
+      ],
+      "props": [
+        {
+          "name": "resource",
+          "type": "string",
+          "required": true,
+          "description": "name of a service resource, usually an expression such as {{ trigger.resource }}"
+        },
+        {
+          "name": "instance",
+          "type": "string",
+          "description": "instance of a managed service with instances to act on; empty acts on the whole service"
+        },
+        {
+          "name": "acknowledgeImpact",
+          "type": "boolean",
+          "description": "allow a disruptive action on a service other managed resources depend on or are controlled through; without it such a node fails"
+        }
+      ]
+    },
+    {
+      "type": "lifecycle.stop",
+      "category": "lifecycle",
+      "description": "Stops a service, or one instance of it, which then stays stopped until started by name.",
+      "effect": "write",
+      "ports": [
+        "out"
+      ],
+      "props": [
+        {
+          "name": "resource",
+          "type": "string",
+          "required": true,
+          "description": "name of a service resource, usually an expression such as {{ trigger.resource }}"
+        },
+        {
+          "name": "instance",
+          "type": "string",
+          "description": "instance of a managed service with instances to act on; empty acts on the whole service"
+        },
+        {
+          "name": "acknowledgeImpact",
+          "type": "boolean",
+          "description": "allow a disruptive action on a service other managed resources depend on or are controlled through; without it such a node fails"
+        }
+      ]
+    },
+    {
+      "type": "lock",
+      "category": "state",
+      "description": "Takes a named lock for this run. The lock is held until an unlock node, the end of the run, or its ttl, whichever comes first. If it is busy, waits (without holding a worker) or takes the busy port.",
+      "effect": "write",
+      "ports": [
+        "out",
+        "busy"
+      ],
+      "props": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "lock name, e.g. host:db1"
+        },
+        {
+          "name": "ttl",
+          "type": "duration",
+          "default": "15m0s",
+          "description": "the lock frees itself after this long; choose longer than the guarded steps take"
+        },
+        {
+          "name": "ifBusy",
+          "type": "string",
+          "enum": [
+            "wait",
+            "skip"
+          ],
+          "default": "wait",
+          "description": "wait: retry until waitTimeout; skip: take the busy port at once"
+        },
+        {
+          "name": "waitTimeout",
+          "type": "duration",
+          "default": "10m0s",
+          "description": "how long ifBusy=wait keeps trying before taking the busy port"
+        },
+        {
+          "name": "pollInterval",
+          "type": "duration",
+          "default": "2s",
+          "description": "time between attempts while waiting"
+        }
+      ]
+    },
+    {
+      "type": "module",
+      "category": "module",
+      "description": "Uses a module; its ports are the module's output ports.",
+      "effect": "none",
+      "ports": [
+        "out"
+      ],
+      "props": [
+        {
+          "name": "module",
+          "type": "string",
+          "required": true,
+          "description": "module name"
+        },
+        {
+          "name": "params",
+          "type": "object",
+          "description": "module parameters; values may be expressions",
+          "items": {
+            "name": "",
+            "type": "any"
+          }
+        }
+      ]
+    },
+    {
+      "type": "module.input",
+      "category": "module",
+      "description": "Entry of a module; outputs the resolved module parameters.",
+      "effect": "none",
+      "ports": [
+        "out"
+      ],
+      "props": [],
+      "additionalProps": true
+    },
+    {
+      "type": "module.output",
+      "category": "module",
+      "description": "Exit of a module through the given port.",
+      "effect": "none",
+      "ports": [
+        "out"
+      ],
+      "props": [
+        {
+          "name": "port",
+          "type": "string",
+          "required": true,
+          "description": "module output port"
+        },
+        {
+          "name": "value",
+          "type": "any",
+          "description": "output of the module node in the calling policy"
+        }
+      ]
+    },
+    {
+      "type": "notify",
+      "category": "notify",
+      "description": "Sends a notification to a webhook, Discord, ntfy or a konata relay. With stateKey, Discord messages are edited in place on later runs and konata messages within a run. Output: sent, target, messageId, edited.",
+      "effect": "write",
+      "ports": [
+        "out"
+      ],
+      "props": [
+        {
+          "name": "target",
+          "type": "string",
+          "required": true,
+          "enum": [
+            "webhook",
+            "discord",
+            "ntfy",
+            "konata"
+          ],
+          "description": "where to send"
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "destination URL (konata: the route, such as http://127.0.0.1:4100/notifications/deploys); Discord webhook URLs contain a token, so prefer urlSecret"
+        },
+        {
+          "name": "urlSecret",
+          "type": "string",
+          "description": "secret name holding the destination URL"
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "required": true,
+          "description": "message text"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "short heading"
+        },
+        {
+          "name": "stateKey",
+          "type": "string",
+          "description": "Discord: remember the message id under this policy state key and edit that message on later runs; konata: nodes of one run with the same key edit one message"
+        },
+        {
+          "name": "payload",
+          "type": "any",
+          "description": "webhook: JSON body to send instead of the default {title, message, policy, run}"
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "enum": [
+            "min",
+            "low",
+            "default",
+            "high",
+            "urgent"
+          ],
+          "description": "ntfy priority"
+        },
+        {
+          "name": "tags",
+          "type": "array",
+          "description": "ntfy tags",
+          "items": {
+            "name": "",
+            "type": "string"
+          }
+        },
+        {
+          "name": "username",
+          "type": "string",
+          "description": "Discord: name shown for the message"
+        },
+        {
+          "name": "tokenSecret",
+          "type": "string",
+          "description": "secret name sent as a bearer token (webhook, ntfy, and konata where it is required)"
+        },
+        {
+          "name": "optional",
+          "type": "boolean",
+          "description": "send nothing, and succeed, when neither url nor urlSecret is set; for destinations that a template parameter may leave empty"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "enum": [
+            "running",
+            "succeeded",
+            "failed",
+            "cancelled"
+          ],
+          "description": "overall state; konata colours the message by it (default running), other targets add it to the text"
+        },
+        {
+          "name": "stages",
+          "type": "array",
+          "description": "progress steps shown with the message, at most 10",
+          "items": {
+            "name": "",
+            "type": "object",
+            "props": [
+              {
+                "name": "label",
+                "type": "string",
+                "required": true,
+                "description": "step name, at most 100 characters"
+              },
+              {
+                "name": "state",
+                "type": "string",
+                "required": true,
+                "enum": [
+                  "pending",
+                  "running",
+                  "done",
+                  "failed",
+                  "skipped"
+                ],
+                "description": "step state"
+              }
+            ]
+          }
+        },
+        {
+          "name": "link",
+          "type": "string",
+          "description": "http or https URL the notification refers to, such as a commit"
+        }
+      ]
+    },
+    {
+      "type": "state.get",
+      "category": "state",
+      "description": "Reads a value from the policy's durable state. Output: found, value, version.",
+      "effect": "read",
+      "ports": [
+        "out"
+      ],
+      "props": [
+        {
+          "name": "key",
+          "type": "string",
+          "required": true,
+          "description": "state key"
+        },
+        {
+          "name": "default",
+          "type": "any",
+          "description": "value reported when the key does not exist"
+        }
+      ]
+    },
+    {
+      "type": "state.set",
+      "category": "state",
+      "description": "Writes a value to the policy's durable state, optionally only if expect or expectVersion matches; otherwise it takes the conflict port with the current entry. Output: version.",
+      "effect": "write",
+      "ports": [
+        "out",
+        "conflict"
+      ],
+      "props": [
+        {
+          "name": "key",
+          "type": "string",
+          "required": true,
+          "description": "state key"
+        },
+        {
+          "name": "value",
+          "type": "any",
+          "description": "value to store (JSON, at most 64 KiB)"
+        },
+        {
+          "name": "expect",
+          "type": "any",
+          "description": "compare-and-set: store only if the current value equals this"
+        },
+        {
+          "name": "expectVersion",
+          "type": "integer",
+          "description": "compare-and-set: store only if the current version equals this; 0 means the key must not exist"
+        }
+      ]
+    },
+    {
+      "type": "trigger.cron",
+      "category": "trigger",
+      "description": "Starts a run on a cron schedule in a time zone, optionally restricted by a date calendar. Event: scheduled, fired, catchUp.",
+      "effect": "none",
+      "ports": [
+        "out"
+      ],
+      "props": [
+        {
+          "name": "schedule",
+          "type": "string",
+          "required": true,
+          "description": "five-field cron expression, e.g. 0 3 * * *"
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "default": "UTC",
+          "description": "IANA zone such as Asia/Taipei"
+        },
+        {
+          "name": "calendar",
+          "type": "string",
+          "description": "data file listing dates (YYYY-MM-DD per line)"
+        },
+        {
+          "name": "calendarMode",
+          "type": "string",
+          "enum": [
+            "skip",
+            "only"
+          ],
+          "default": "skip",
+          "description": "skip: do not fire on listed dates; only: fire only on listed dates"
+        },
+        {
+          "name": "catchUp",
+          "type": "string",
+          "enum": [
+            "skip",
+            "once",
+            "all"
+          ],
+          "default": "skip",
+          "description": "fires missed while LCM was down: skip, run the latest once, or run each (at most 100)"
+        }
+      ]
+    },
+    {
+      "type": "trigger.git",
+      "category": "trigger",
+      "description": "Starts a run when a branch of a git remote gets a new commit. Event: repo, branch, commit, previous.",
+      "effect": "none",
+      "ports": [
+        "out"
+      ],
+      "props": [
+        {
+          "name": "repo",
+          "type": "string",
+          "required": true,
+          "description": "repository URL or local path"
+        },
+        {
+          "name": "branch",
+          "type": "string",
+          "default": "main",
+          "description": "branch to watch"
+        },
+        {
+          "name": "interval",
+          "type": "duration",
+          "default": "1m0s",
+          "description": "how often to poll the remote"
+        },
+        {
+          "name": "fireOnFirst",
+          "type": "boolean",
+          "description": "start a run for the head commit seen first, instead of only recording it"
+        }
+      ]
+    },
+    {
+      "type": "trigger.manual",
+      "category": "trigger",
+      "description": "Started by hand from the UI, API or CLI; the supplied parameters become trigger.",
+      "effect": "none",
+      "ports": [
+        "out"
+      ],
+      "props": [
+        {
+          "name": "description",
+          "type": "string",
+          "description": "shown when starting the policy by hand"
+        }
+      ]
+    },
+    {
+      "type": "trigger.signal",
+      "category": "trigger",
+      "description": "Starts a run when a matching signal (check, health, lifecycle or alert) is published. The signal is the trigger event.",
+      "effect": "none",
+      "ports": [
+        "out"
+      ],
+      "props": [
+        {
+          "name": "kinds",
+          "type": "array",
+          "description": "signal kinds: check.changed, health.changed, lifecycle.changed, alert",
+          "items": {
+            "name": "",
+            "type": "string"
+          }
+        },
+        {
+          "name": "resources",
+          "type": "array",
+          "description": "resource names",
+          "items": {
+            "name": "",
+            "type": "string"
+          }
+        },
+        {
+          "name": "types",
+          "type": "array",
+          "description": "resource types: service, machine or router",
+          "items": {
+            "name": "",
+            "type": "string"
+          }
+        },
+        {
+          "name": "labels",
+          "type": "object",
+          "description": "signal labels that must all be present with these values",
+          "items": {
+            "name": "",
+            "type": "string"
+          }
+        },
+        {
+          "name": "severities",
+          "type": "array",
+          "description": "info, warning or critical",
+          "items": {
+            "name": "",
+            "type": "string"
+          }
+        },
+        {
+          "name": "statuses",
+          "type": "array",
+          "description": "resulting status: data.status of checks and alerts, data.health of health changes, data.state of lifecycle changes",
+          "items": {
+            "name": "",
+            "type": "string"
+          }
+        }
+      ]
+    },
+    {
+      "type": "trigger.webhook",
+      "category": "trigger",
+      "description": "Starts a run when a request arrives at the named webhook. Event: name, headers, body.",
+      "effect": "none",
+      "ports": [
+        "out"
+      ],
+      "props": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "name in the webhook URL"
+        },
+        {
+          "name": "hmacSecret",
+          "type": "string",
+          "description": "secret name; when set the body must carry a valid HMAC-SHA256 signature"
+        },
+        {
+          "name": "hmacHeader",
+          "type": "string",
+          "default": "X-Hub-Signature-256",
+          "description": "header carrying the hex signature, optionally prefixed sha256="
+        }
+      ]
+    },
+    {
+      "type": "unlock",
+      "category": "state",
+      "description": "Releases a lock taken by this run before the run ends. Output: released.",
+      "effect": "write",
+      "ports": [
+        "out"
+      ],
+      "props": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "lock name taken earlier in this run"
+        }
+      ]
+    },
+    {
+      "type": "wait.until",
+      "category": "flow",
+      "description": "Repeats an optional HTTP probe and a condition until the condition holds or the timeout passes, without holding a worker. Output: satisfied, polls, elapsedMs, probe. Dry runs check once and continue.",
+      "effect": "read",
+      "ports": [
+        "out",
+        "timeout"
+      ],
+      "props": [
+        {
+          "name": "interval",
+          "type": "duration",
+          "default": "30s",
+          "description": "time between checks"
+        },
+        {
+          "name": "timeout",
+          "type": "duration",
+          "default": "10m0s",
+          "description": "give up after this long and take the timeout port"
+        },
+        {
+          "name": "probe",
+          "type": "object",
+          "description": "request sent before each check",
+          "props": [
+            {
+              "name": "url",
+              "type": "string",
+              "required": true,
+              "description": "absolute http or https URL"
+            },
+            {
+              "name": "method",
+              "type": "string",
+              "enum": [
+                "GET",
+                "HEAD",
+                "POST"
+              ],
+              "default": "GET"
+            },
+            {
+              "name": "headers",
+              "type": "object",
+              "items": {
+                "name": "",
+                "type": "string"
+              }
+            },
+            {
+              "name": "body",
+              "type": "any",
+              "description": "a string is sent as is, anything else as JSON"
+            },
+            {
+              "name": "timeout",
+              "type": "duration",
+              "default": "10s"
+            },
+            {
+              "name": "expectStatus",
+              "type": "array",
+              "description": "statuses that make probe.ok true (default 200-299)",
+              "items": {
+                "name": "",
+                "type": "string"
+              }
+            },
+            {
+              "name": "maxBytes",
+              "type": "integer",
+              "default": 16384
+            },
+            {
+              "name": "bearerSecret",
+              "type": "string",
+              "description": "secret name sent as a bearer token"
+            },
+            {
+              "name": "headerSecrets",
+              "type": "object",
+              "description": "header name to secret name",
+              "items": {
+                "name": "",
+                "type": "string"
+              }
+            }
+          ]
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "description": "bare expression over probe, inputs, attempt, elapsedMs and run; defaults to probe.ok"
+        },
+        {
+          "name": "inputs",
+          "type": "object",
+          "description": "values for the condition, usually templates such as {{ nodes.deploy.version }}; available as inputs",
+          "items": {
+            "name": "",
+            "type": "any"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useBlocker } from "react-router";
 import { s } from "../strings";
-import { ConfirmDialog } from "./dialog";
+import { ConfirmDialog } from "./confirm-dialog";
 
 /**
  * Asks before leaving while `when` holds unsaved changes, both for

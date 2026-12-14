@@ -7,6 +7,7 @@ export type SecurityStatus = S["SecurityStatus"];
 export type Incident = S["SecurityIncident"];
 export type IncidentDetail = S["SecurityIncidentDetail"];
 export type Handling = S["SecurityHandling"];
+export type HandlingHistoryEntry = S["SecurityHandlingHistory"];
 export type HandlingInput = S["SecurityHandlingUpdate"];
 export type SecuritySettings = S["SecuritySettings"];
 export type SettingsHistoryEntry = S["SecuritySettingsHistory"];
@@ -24,6 +25,7 @@ export type Source = Incident["source"];
 export type DetectionState = Incident["state"];
 export type Category = NginxLimit["category"];
 export type Tier = S["SecurityTier"];
+export type ServiceTraffic = S["SecurityServiceTraffic"]["items"][number];
 export type Preset = S["SecurityPreset"];
 export type SettingsUpdate = S["SecuritySettingsUpdate"];
 
@@ -122,11 +124,23 @@ export const incidentsQuery = (filter: IncidentFilter) =>
     ...poll,
   });
 
-export const incidentGroupsQuery = (range: { from: string; to?: string; machineId?: string }) =>
+export const incidentGroupsQuery = (range: { from: string; to?: string; machineId?: string; service?: string }) =>
   queryOptions({
     queryKey: [...sk.all, "incident-groups", range],
     queryFn: async ({ signal }): Promise<IncidentGroup[]> => {
       const data = await unwrap(client.GET("/security/incident-groups", { params: { query: range }, signal }));
+      return data.items;
+    },
+    ...poll,
+  });
+
+/** Traffic totals per service over the filter's range, busiest first. */
+export const trafficServicesQuery = (filter: TrafficFilter) =>
+  queryOptions({
+    queryKey: [...sk.all, "traffic-services", filter],
+    queryFn: async ({ signal }): Promise<ServiceTraffic[]> => {
+      const { machineId, category, from, to } = filter;
+      const data = await unwrap(client.GET("/security/traffic/services", { params: { query: { machineId, category, from, to } }, signal }));
       return data.items;
     },
     ...poll,

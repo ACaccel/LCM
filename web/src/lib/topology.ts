@@ -1,4 +1,6 @@
 import type { Health, ImpactEntry, Relation, ResourceDetail, ResourcePhase, ResourceSummary, ResourceTypeName } from "../api/types";
+import { factsOfSummary, resourceState } from "./resource-status";
+import type { ObjectState } from "./state";
 
 export type RelationType = Relation["type"];
 
@@ -6,6 +8,8 @@ export interface TopoNode {
   name: string;
   type: ResourceTypeName | "unknown";
   health: Health;
+  /** The status by the shared rule, when the resource's state is known; otherwise only the health shows. */
+  status?: { state: ObjectState; label?: string };
   phase: ResourcePhase | "unknown";
   /** A relation names this resource but it does not exist. */
   missing: boolean;
@@ -209,4 +213,22 @@ export function buildNeighbourhood(detail: Pick<ResourceDetail, "name" | "type" 
 
 function nodeOf(name: string, known: Known | undefined): Omit<TopoNode, "depth" | "x" | "y"> {
   return known ? { name, type: known.type, health: known.health, phase: known.phase, missing: false } : { name, type: "unknown", health: "unknown", phase: "unknown", missing: true };
+}
+
+/**
+ * The topology with each known node's status by the shared rule, so the graph
+ * of the list page colors a resource the way the list does. Other graphs keep
+ * showing health alone.
+ */
+export function withStatus(topology: Topology, resources: readonly ResourceSummary[]): Topology {
+  const byName = new Map(resources.map((r) => [r.name, r]));
+  return {
+    ...topology,
+    nodes: topology.nodes.map((n) => {
+      const r = byName.get(n.name);
+      if (!r) return n;
+      const st = resourceState(factsOfSummary(r));
+      return { ...n, status: { state: st.state, label: st.label } };
+    }),
+  };
 }

@@ -7,23 +7,6 @@ import (
 	"github.com/ACaccel/lcm/internal/signal"
 )
 
-// Timeline kinds written by config sync; the catalog owns every timeline
-// kind so that it can describe each entry.
-const (
-	KindConfigConflict = "config.conflict"
-	KindConfigInvalid  = "config.invalid"
-)
-
-// Reasons why a config sync conflict ended, stored as the entry's
-// data.reason.
-const (
-	ConflictResolvedGit     = "resolvedGit"
-	ConflictResolvedCurrent = "resolvedCurrent"
-	ConflictReleased        = "released"
-	ConflictAgreed          = "agreed"
-	ConflictLocalMatches    = "localMatches"
-)
-
 // EntryMessage returns the summary of a timeline entry with a code for
 // translation. The code is derived from the entry's kind and data, so that
 // stored entries get one as well; an entry whose data lacks what the code
@@ -80,21 +63,6 @@ func EntryMessage(e Entry) message.Message {
 	case string(signal.KindAlert):
 		if inner != nil {
 			return m("timeline.alert", "alert", str(inner, "alert"), "status", str(inner, "status"))
-		}
-	case KindConfigConflict:
-		switch {
-		case d["resolved"] == true && has("reason"):
-			return m("timeline.configResolved", "source", str(d, "source"), "reason", str(d, "reason"))
-		case d["resolved"] == true:
-			return text()
-		case d["adopt"] == true:
-			return m("timeline.configAdopt", "source", str(d, "source"), "commit", shortSHA(str(d, "commit")), "path", str(d, "path"))
-		case d["adopt"] == false:
-			return m("timeline.configConflict", "source", str(d, "source"), "commit", shortSHA(str(d, "commit")), "path", str(d, "path"))
-		}
-	case KindConfigInvalid:
-		if has("issues") {
-			return m("timeline.configInvalid", "source", str(d, "source"), "commit", shortSHA(str(d, "commit")), "path", str(d, "path"), "issues", str(d, "issues"))
 		}
 	}
 	return text()

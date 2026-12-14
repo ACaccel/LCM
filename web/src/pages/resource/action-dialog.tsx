@@ -1,18 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
-import { Link } from "react-router";
+import { useEffect, useRef, useState } from "react";
 import { client, unwrap } from "../../api/client";
 import { actionQuery, backupsQuery, qk } from "../../api/queries";
 import type { Action, ActionName, ActionPlan, ActionStarted } from "../../api/types";
-import { Dialog } from "../../components/dialog";
-import { ErrorBox, Field, Pill, Spinner } from "../../components/ui";
-import { formatDuration, shortVersion } from "../../lib/format";
-import { actionStatusView } from "../../lib/status";
+import { ConfirmDialog } from "../../components/confirm-dialog";
+import type { ConfirmProgress } from "../../components/confirm-dialog";
+import type { Step } from "../../components/step-list";
+import { StatusBadge } from "../../components/status-badge";
+import { Field, Spinner } from "../../components/ui";
+import { useNow } from "../../hooks";
+import { shortVersion } from "../../lib/format";
 import { translate } from "../../lib/messages";
+import { formatSpan } from "../../lib/time";
 import { useLiveState } from "../../live";
 import { s } from "../../strings";
 import { holdsUsers } from "./backups";
-import { confirmLabel, ImpactAcknowledgement, useAck } from "./impact";
+import { ImpactStatus, impactProp, useAck } from "./impact";
 
 interface Props {
   /** Name of the service. */
@@ -20,16 +23,23 @@ interface Props {
   action: ActionName;
   /** Preset commit, for "deploy this version" from the history. */
   version?: string;
-  /** Preset backup set, for "restore this backup" from the backups tab; the newest when absent. */
+  /** Preset backup set, for "restore this backup" from a record; the newest when absent. */
   backupId?: string;
   /** Job names of the service, offered by run-job. */
   jobs?: string[];
   /** One instance of a managed service to start, stop or restart. */
   instance?: string;
+  /** An action that is already running: the dialog opens on its progress. */
+  actionId?: string | null;
+  /** The action started; the page keeps showing its progress when the dialog is closed. */
+  onStarted?: (id: string) => void;
   onClose: () => void;
 }
 
 const DANGEROUS: ReadonlySet<ActionName> = new Set(["stop", "rollback", "restore"]);
+
+/** How long the version field rests before the plan is asked for again. */
+const REPLAN_MS = 350;
 
 // One endpoint answers a dry run with the plan (200) and a real run with the
 // started action (202); the generated type is their union.
@@ -43,80 +53,32 @@ function expectStarted(r: ActionPlan | ActionStarted): ActionStarted {
   return r;
 }
 
-function ActionProgress({ id, onClose }: { id: string; onClose: () => void }) {
-  const live = useLiveState();
-  const q = useQuery({
-    ...actionQuery(id),
-    // The event stream patches this query; polling is only the fallback for
-    // when the stream is down.
-    refetchInterval: (query) => (query.state.data?.status === "running" && live !== "open" ? 2000 : false),
-  });
-  const a: Action | undefined = q.data;
-
-  if (q.isError) return <ErrorBox error={q.error} onRetry={() => void q.refetch()} />;
-  if (!a) return <Spinner label={s.action.running} />;
-  const running = a.status === "running";
-  const view = actionStatusView(a.status);
-  return (
-    <div className="stack" aria-live="polite">
-      <div className="row">
-        <Pill view={view} />
-        <span className="meta">
-          {s.action.startedBy}: {a.actor.name}
-        </span>
-        {live !== "open" && running && <span className="meta">{s.action.trackerFallback}</span>}
-      </div>
-      {a.error && <ErrorBox error={new Error(a.error)} />}
-      {a.result && (
-        <dl className="kv">
-          <dt>{s.action.planFrom}</dt>
-          <dd>
-            {s.state[a.result.from]} → {s.state[a.result.to]}
-          </dd>
-          {a.result.version && (
-            <>
-              <dt>{s.common.version}</dt>
-              <dd>
-                <code>{shortVersion(a.result.version)}</code>
-                {a.result.previousVersion && (
-                  <span className="meta">
-                    {" "}
-                    ({s.deployments.previous} <code>{shortVersion(a.result.previousVersion)}</code>)
-                  </span>
-                )}
-              </dd>
-            </>
-          )}
-          <dt>{s.common.duration}</dt>
-          <dd>{formatDuration(a.result.durationMs)}</dd>
-        </dl>
-      )}
-      {a.result?.output && (
-        <div>
-          <div className="meta">{s.action.output}</div>
-          <pre className="block">{a.result.output}</pre>
-        </div>
-      )}
-      <div className="row end">
-        <Link to={`/resources/${encodeURIComponent(a.resource)}/history`} onClick={onClose}>
-          {s.resource.tabs.history}
-        </Link>
-      </div>
-    </div>
-  );
+/** What the finished action did, in one line for the progress view. */
+function resultNote(a: Action): string {
+  const r = a.result;
+  if (!r) return "";
+  const parts: string[] = [];
+  if (r.from !== r.to) parts.push(`${s.state[r.from] ?? r.from} → ${s.state[r.to] ?? r.to}`);
+  if (r.version) parts.push(s.rd.dialog.version(shortVersion(r.version)));
+  parts.push(s.rd.dialog.tookSeconds(formatSpan(r.durationMs)));
+  return parts.join(s.rd.dot);
 }
 
 /**
- * Preview (dry-run), confirmation and live progress of one lifecycle
- * service action. The buttons of the resource page are not shortcuts around policy:
- * the server checks the same preconditions for the preview and the run.
+ * Plan, confirmation and live progress of one lifecycle action of a service,
+ * on the console's one confirmation dialog. The plan (a dry run) is asked for
+ * as soon as the dialog opens and again when the input changes; the server
+ * checks the same preconditions for the plan and the run. After confirming,
+ * the same dialog shows the progress and can be closed without interrupting
+ * it.
  */
-export function ActionDialog({ resource, action, version: presetVersion, backupId, jobs, instance, onClose }: Props) {
+export function ActionDialog({ resource, action, version: presetVersion, backupId, jobs, instance, actionId: resumed, onStarted, onClose }: Props) {
   const qc = useQueryClient();
+  const live = useLiveState();
   const [version, setVersion] = useState(presetVersion ?? "");
   const [job, setJob] = useState(jobs?.[0] ?? "");
   const [plan, setPlan] = useState<{ plan: ActionPlan; key: string } | null>(null);
-  const [actionId, setActionId] = useState<string | null>(null);
+  const [actionId, setActionId] = useState<string | null>(resumed ?? null);
   const [restoreUsers, setRestoreUsers] = useState(false);
   const [typedName, setTypedName] = useState("");
 
@@ -136,7 +98,7 @@ export function ActionDialog({ resource, action, version: presetVersion, backupI
   };
   const key = JSON.stringify(body);
   const current = plan?.key === key;
-  // The dry run carries the impact; confirming acknowledges the plan on screen only.
+  // The plan carries the impact; confirming acknowledges what the dialog shows.
   const ack = useAck(current ? plan.plan.impact : undefined);
 
   const preview = useMutation({
@@ -160,60 +122,74 @@ export function ActionDialog({ resource, action, version: presetVersion, backupI
       ),
     onSuccess: (r) => {
       setActionId(r.actionId);
+      onStarted?.(r.actionId);
       void qc.invalidateQueries({ queryKey: qk.resource(resource) });
     },
   });
 
   const { mutate: previewMutate } = preview;
+  const first = useRef(true);
   useEffect(() => {
-    // Show the steps as soon as the dialog opens; there is nothing to type for most actions.
-    previewMutate();
-  }, [previewMutate]);
+    if (actionId) return;
+    // The steps show as soon as the dialog opens; typing waits for a pause.
+    const wait = first.current ? 0 : REPLAN_MS;
+    first.current = false;
+    const id = setTimeout(() => previewMutate(), wait);
+    return () => clearTimeout(id);
+  }, [key, actionId, previewMutate]);
+
+  const tracked = useQuery({
+    ...actionQuery(actionId ?? ""),
+    enabled: !!actionId,
+    // The event stream patches this query; polling is only the fallback for when the stream is down.
+    refetchInterval: (query) => (query.state.data?.status === "running" && live !== "open" ? 2000 : false),
+  });
+  const a = tracked.data;
+  const running = !!actionId && (!a || a.status === "running");
+  const now = useNow(running);
 
   const verb = s.actionName[action] ?? action;
+  const planSteps = plan?.plan.stepMessages.map(translate) ?? [];
+  const title = instance ? s.instances.confirmTitle(verb, resource, instance) : s.action.confirmTitle(verb, resource);
 
+  let progress: ConfirmProgress | undefined;
+  if (actionId) {
+    const outcome = !a || a.status === "running" ? "running" : a.status;
+    const label = planSteps.length > 0 ? planSteps : [verb];
+    const steps: Step[] = label.map((l) => ({ label: l, ...(outcome === "succeeded" ? { state: "done" as const } : {}) }));
+    progress = {
+      status: <StatusBadge outcome={outcome} pill />,
+      note: a ? (a.status === "running" ? s.rd.dialog.startedAgo(formatSpan(now - Date.parse(a.startedAt))) : resultNote(a)) : s.action.running,
+      steps,
+      output: a?.result?.output ? <pre className="ui-log">{a.result.output}</pre> : undefined,
+      finished: !running,
+    };
+  }
+
+  const confirmReady = current && ack.ready && (action !== "run-job" || !!job) && (!withUsers || typedName === resource);
   return (
-    <Dialog
-      title={instance ? s.instances.confirmTitle(verb, resource, instance) : s.action.confirmTitle(verb, resource)}
+    <ConfirmDialog
+      title={title}
+      tier="preview"
+      confirmLabel={s.rd.dialog.confirmVerb(verb)}
+      danger={DANGEROUS.has(action) || withUsers}
+      busy={run.isPending}
+      disabled={!confirmReady}
+      error={actionId ? (a?.error ? new Error(a.error) : tracked.error) : (preview.error ?? run.error)}
+      steps={current ? planSteps : undefined}
+      impact={current ? impactProp(ack) : undefined}
+      progress={progress}
+      onConfirm={() => run.mutate()}
       onClose={onClose}
-      pending={run.isPending}
-      footer={
-        actionId ? (
-          <button type="button" className="btn" onClick={onClose}>
-            {s.common.close}
-          </button>
-        ) : (
-          <>
-            <button type="button" className="btn" onClick={onClose}>
-              {s.common.cancel}
-            </button>
-            <button type="button" className="btn" disabled={preview.isPending} onClick={() => preview.mutate()}>
-              {preview.isPending ? s.action.previewing : s.action.preview}
-            </button>
-            <button
-              type="button"
-              className={`btn ${DANGEROUS.has(action) ? "danger solid" : "primary"}`}
-              disabled={!current || !ack.ready || run.isPending || (action === "run-job" && !job) || (withUsers && typedName !== resource)}
-              title={current ? undefined : s.action.needPreview}
-              onClick={() => run.mutate()}
-            >
-              {confirmLabel(s.action.confirmRun, verb, ack)}
-            </button>
-          </>
-        )
-      }
-    >
-      {actionId ? (
-        <ActionProgress id={actionId} onClose={onClose} />
-      ) : (
+      body={
         <div className="stack">
           {action === "deploy" && (
             <Field label={s.action.versionLabel} htmlFor="act-version">
-              <input id="act-version" type="text" value={version} onChange={(e) => setVersion(e.target.value)} placeholder="a41c9e2" spellCheck={false} />
+              <input id="act-version" type="text" value={version} onChange={(e) => setVersion(e.target.value)} placeholder={s.rd.dialog.versionPlaceholder} spellCheck={false} />
             </Field>
           )}
           {action === "restore" && (
-            <p className="meta">
+            <p className="muted">
               {s.action.backupLabel}: {backupId ? <code>{backupId}</code> : s.action.backupNewest}
             </p>
           )}
@@ -230,7 +206,7 @@ export function ActionDialog({ resource, action, version: presetVersion, backupI
                 />{" "}
                 {s.action.restoreUsers}
               </label>
-              <p className="meta">{s.action.restoreUsersHint}</p>
+              <p className="muted small">{s.action.restoreUsersHint}</p>
               {restoreUsers && (
                 <Field label={s.action.restoreUsersConfirm(resource)} htmlFor="act-confirm-name">
                   <input id="act-confirm-name" type="text" value={typedName} onChange={(e) => setTypedName(e.target.value)} spellCheck={false} autoComplete="off" />
@@ -249,27 +225,10 @@ export function ActionDialog({ resource, action, version: presetVersion, backupI
               </select>
             </Field>
           )}
-          {preview.isPending && <Spinner label={s.action.previewing} />}
-          {plan && (
-            <div className={current ? undefined : "meta"}>
-              <h3 className="flat-top">{s.action.planTitle}</h3>
-              <p className="meta">
-                {s.action.planFrom}: {s.state[plan.plan.from]} → {s.state[plan.plan.to]}
-              </p>
-              <ol>
-                {plan.plan.stepMessages.map((st, i) => (
-                  <li key={i} title={st.message}>
-                    {translate(st)}
-                  </li>
-                ))}
-              </ol>
-            </div>
-          )}
-          {current && <ImpactAcknowledgement state={ack} />}
-          {!current && plan && <p className="meta">{s.action.needPreview}</p>}
-          <ErrorBox error={preview.error ?? run.error} />
+          {!current && !preview.error && <Spinner label={s.rd.dialog.previewing} />}
+          <ImpactStatus ack={ack} />
         </div>
-      )}
-    </Dialog>
+      }
+    />
   );
 }

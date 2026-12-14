@@ -12,7 +12,6 @@ import (
 	"github.com/ACaccel/lcm/internal/auth"
 	"github.com/ACaccel/lcm/internal/clock"
 	"github.com/ACaccel/lcm/internal/machine"
-	"github.com/ACaccel/lcm/internal/monitor"
 	"github.com/ACaccel/lcm/internal/store/storetest"
 )
 
@@ -234,7 +233,6 @@ func TestActiveCapacityRejectsWithoutSilentlyDropping(t *testing.T) {
 
 type observations struct {
 	record   machine.Record
-	services []monitor.ResourceStatus
 	selector string
 }
 
@@ -242,11 +240,11 @@ func (o *observations) Get(_ context.Context, selector string) (machine.Record, 
 	o.selector = selector
 	return o.record, nil
 }
-func (o *observations) Resources() []monitor.ResourceStatus { return o.services }
+
 func TestNativeReconciliationStalenessAndCheckpointRestart(t *testing.T) {
 	f := setup(t)
 	o := &observations{record: machine.Record{ID: "machine-a", Status: machine.Status{Fresh: true, Health: "degraded", Reasons: []string{"memory"}, Snapshot: &machine.Snapshot{ID: 1, ObservedAt: f.clk.Now()}}}}
-	if err := f.m.Poll(f.ctx, o, o); err != nil {
+	if err := f.m.Poll(f.ctx, o); err != nil {
 		t.Fatal(err)
 	}
 	if o.selector != "@machine-a" {
@@ -257,7 +255,7 @@ func TestNativeReconciliationStalenessAndCheckpointRestart(t *testing.T) {
 		t.Fatalf("native Machine attribution: %+v", first)
 	}
 	f.m, _ = New(f.cfg)
-	if err := f.m.Poll(f.ctx, o, o); err != nil {
+	if err := f.m.Poll(f.ctx, o); err != nil {
 		t.Fatal(err)
 	}
 	if items := f.incidents(t); items[0].Occurrences != 1 {
@@ -265,14 +263,14 @@ func TestNativeReconciliationStalenessAndCheckpointRestart(t *testing.T) {
 	}
 	o.record.Status.Fresh = false
 	f.clk.Advance(time.Minute)
-	if err := f.m.Poll(f.ctx, o, o); err != nil {
+	if err := f.m.Poll(f.ctx, o); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.incidents(t)) != 1 {
 		t.Fatal("single gap sample notified")
 	}
 	f.clk.Advance(time.Minute)
-	if err := f.m.Poll(f.ctx, o, o); err != nil {
+	if err := f.m.Poll(f.ctx, o); err != nil {
 		t.Fatal(err)
 	}
 	items := f.incidents(t)
@@ -283,7 +281,7 @@ func TestNativeReconciliationStalenessAndCheckpointRestart(t *testing.T) {
 	o.record.Status.Health = "healthy"
 	o.record.Status.Snapshot = &machine.Snapshot{ID: 2, ObservedAt: f.clk.Now().Add(time.Minute)}
 	f.clk.Advance(time.Minute)
-	if err := f.m.Poll(f.ctx, o, o); err != nil {
+	if err := f.m.Poll(f.ctx, o); err != nil {
 		t.Fatal(err)
 	}
 	for _, i := range f.incidents(t) {
@@ -337,7 +335,7 @@ func TestTypedTrafficIsQueryableAndNeverChangesIncidentLifecycle(t *testing.T) {
 	}
 }
 
-func TestServiceFailureAndGapRetainSeparateIdentities(t *testing.T) {
+func TestServiceHealthIsNotRecordedAndOldEpisodesAreRetired(t *testing.T) {
 	f := setup(t)
 	if err := f.cfg.DB.Write(f.ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(f.ctx, `INSERT INTO resources(id,name,type,adapter,phase,version,created_at,updated_at) VALUES('service-website','website','service','external','managed',1,0,0)`); err != nil {
@@ -348,43 +346,24 @@ func TestServiceFailureAndGapRetainSeparateIdentities(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	o := &observations{record: machine.Record{ID: "machine-a", Status: machine.Status{Fresh: true, Health: "healthy", Snapshot: &machine.Snapshot{ID: 1, ObservedAt: f.clk.Now()}}}, services: []monitor.ResourceStatus{{Resource: "website", Type: "service", Health: monitor.HealthDown, Checks: []monitor.CheckStatus{{LastResult: f.clk.Now(), Interval: time.Minute, Status: monitor.StatusDown}}}}}
-	if err := f.m.Poll(f.ctx, o, o); err != nil {
+	o := &observations{record: machine.Record{ID: "machine-a", Status: machine.Status{Fresh: true, Health: "healthy", Snapshot: &machine.Snapshot{ID: 1, ObservedAt: f.clk.Now()}}}}
+	// An episode an earlier version opened for a service that still exists.
+	old := Event{EventID: "legacy", MachineID: "machine-a", Service: "website", Source: "service", Fingerprint: "health", Status: "firing", Severity: "warning", Summary: "Service health is down", ObservedAt: f.clk.Now()}
+	if _, err := f.m.ingest(f.ctx, old, true); err != nil {
 		t.Fatal(err)
 	}
-	rows := f.incidents(t)
-	if len(rows) != 1 || rows[0].Source != "service" || rows[0].Service != "website" || rows[0].MachineID != "machine-a" {
-		t.Fatalf("service attribution lost: %+v", rows)
+	if rows := f.incidents(t); len(rows) != 1 || rows[0].State != "firing" {
+		t.Fatalf("legacy episode not open: %+v", rows)
 	}
-	// Missing checks need two distinct minute polls, not two immediate calls.
-	o.services[0].Checks[0].Stale = true
-	for range 2 {
-		if err := f.m.Poll(f.ctx, o, o); err != nil {
+	for range 3 {
+		if err := f.m.Poll(f.ctx, o); err != nil {
 			t.Fatal(err)
 		}
+		f.clk.Advance(time.Minute)
 	}
-	if len(f.incidents(t)) != 1 {
-		t.Fatal("transient service gap notified")
-	}
-	f.clk.Advance(time.Minute)
-	if err := f.m.Poll(f.ctx, o, o); err != nil {
-		t.Fatal(err)
-	}
-	if len(f.incidents(t)) != 2 {
-		t.Fatal("persistent service gap missing")
-	}
-	f.clk.Advance(time.Minute)
-	o.services[0].Health = monitor.HealthHealthy
-	o.services[0].Checks[0].Stale = false
-	o.services[0].Checks[0].LastResult = f.clk.Now()
-	o.record.Status.Snapshot = &machine.Snapshot{ID: 2, ObservedAt: f.clk.Now()}
-	if err := f.m.Poll(f.ctx, o, o); err != nil {
-		t.Fatal(err)
-	}
-	for _, i := range f.incidents(t) {
-		if i.State != "resolved" {
-			t.Fatalf("service recovery missing: %+v", i)
-		}
+	rows := f.incidents(t)
+	if len(rows) != 1 || rows[0].State != "retired" {
+		t.Fatalf("a service's health must not open or keep incidents: %+v", rows)
 	}
 }
 
@@ -467,7 +446,7 @@ func TestRemovedServiceRetiresOnlyExistingMachineEpisodes(t *testing.T) {
 		t.Fatal("external ingest bypassed Service existence validation")
 	}
 	o := &observations{record: machine.Record{ID: "machine-a", Status: machine.Status{Fresh: true, Health: "healthy", Snapshot: &machine.Snapshot{ID: 1, ObservedAt: f.clk.Now()}}}}
-	if err := f.m.Poll(f.ctx, o, o); err != nil {
+	if err := f.m.Poll(f.ctx, o); err != nil {
 		t.Fatal(err)
 	}
 	items := f.incidents(t)
@@ -500,7 +479,7 @@ func TestBlockedDeliveryDoesNotLockObservationReconciliation(t *testing.T) {
 	<-started
 	o := &observations{record: machine.Record{ID: "machine-a", Status: machine.Status{Fresh: true, Health: "healthy", Snapshot: &machine.Snapshot{ID: 1, ObservedAt: f.clk.Now()}}}}
 	pollDone := make(chan error, 1)
-	go func() { pollDone <- f.m.Poll(f.ctx, o, o) }()
+	go func() { pollDone <- f.m.Poll(f.ctx, o) }()
 	select {
 	case err := <-pollDone:
 		if err != nil {
@@ -559,7 +538,7 @@ func TestLateDeliveryCompletionCannotUndoScopeRetirement(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := &observations{record: machine.Record{ID: "machine-a", Status: machine.Status{Fresh: true, Health: "healthy", Snapshot: &machine.Snapshot{ID: 1, ObservedAt: f.clk.Now()}}}}
-	err := f.m.Poll(f.ctx, o, o)
+	err := f.m.Poll(f.ctx, o)
 	close(release)
 	if deliverErr := <-done; deliverErr != nil {
 		t.Fatal(deliverErr)

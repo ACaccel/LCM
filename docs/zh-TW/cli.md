@@ -27,7 +27,7 @@ Token 不能當作旗標值，因此不會出現在程序列表與 shell 歷史�
 
 Token 檔案的第一個非空行是 token。它必須是一般檔案，且其他使用者不得存取：只要「其他人」有任何權限位元，就會被拒絕，並提示執行 `chmod 600`。
 
-在主控台（*設定 > API token*）或本機建立 token：
+在主控台（*設定 > API 與整合*）或本機建立 token：
 
 ```sh
 bin/lcm token create --name cli > token && chmod 600 token
@@ -187,7 +187,7 @@ lcm add router gateway --connection home --address http://192.168.31.1 --with re
 
 | 指令 | 用途 |
 |---|---|
-| `lcm apply -f <file\|dir> [-f ...] [--dry-run] [--force]` | 套用 Resource、Policy 與 Module 文件。印出結果與每份文件的 diff，最後是摘要。`--dry-run` 驗證並顯示變更，但不套用。`--force` 也會套用由設定來源擁有的資源；它們仍歸該來源所有，並顯示為 drifted（[policies.md](policies.md#policy-as-code)）。 |
+| `lcm apply -f <file\|dir> [-f ...] [--dry-run]` | 套用 Resource、Policy 與 Module 文件。印出結果與每份文件的 diff，最後是摘要。`--dry-run` 驗證並顯示變更，但不套用。詳見 [policies.md](policies.md#policy-as-code)。 |
 | `lcm validate -f <file\|dir> [-f ...]` | 在伺服器上檢查文件，但不套用。 |
 | `lcm export [kind[/name]]` | 以 YAML 印出文件。`kind` 是 `resource`、`policy` 或 `module`；不給參數則印出全部。 |
 | `lcm convert -f <file\|dir> [-f ...]` | 印出已轉換成 `lcm/v2` 的 `lcm/v1` 文件。離線執行，不需要伺服器或 token。警告輸出到標準錯誤。見 [policies.md](policies.md#轉換-lcmv1-文件)。 |
@@ -201,10 +201,9 @@ lcm add router gateway --connection home --address http://192.168.31.1 --with re
 | Kind | 欄位 | 備註 |
 |---|---|---|
 | `resources` | name, type, adapter, phase, state, health, version | `--type service\|machine\|router` 可篩選。`@<id>` 可選取任何 incarnation，包含已封存的。 |
-| `policies` | name, version, deployed, paused, triggers, last run, managed by | |
+| `policies` | name, version, deployed, paused, triggers, last run | |
 | `runs` | id, policy, version, status, mode, created, error | |
 | `locks` | name, owner, acquired, expires | 只能列出。 |
-| `sources` | name, repo, branch, path, interval, enabled, last sync, commit, error | 設定來源。 |
 | `connections` | name, type, allowed actions, allowed resources, used by | 唯讀；見 [resources.md](resources.md#連線)。 |
 | `backups <resource>` | backup ID, kind, started, outcome, restorable, size | 服務的備份組。ID 就是 `restore` 的 `--backup-id`。 |
 
@@ -293,17 +292,6 @@ lcm add router gateway --connection home --address http://192.168.31.1 --with re
 | `lcm policy pause <name>` | 讓 policy 的 trigger 不再啟動 run。進行中的 run 會繼續。 |
 | `lcm policy resume <name>` | 讓 trigger 再次啟動 run。 |
 
-## 設定來源指令
-
-`lcm source <command>` 管理設定來源，也就是 LCM 同步的 Git 儲存庫（[policies.md](policies.md#policy-as-code)）。
-
-| 指令 | 用途 |
-|---|---|
-| `source add --name <n> --repo <url> [--branch b] [--path p] [--interval d] [--enabled=false]` | 註冊來源。`--interval` 是 `10s` 到 `24h` 的時間長度。省略的旗標採用伺服器預設。 |
-| `source delete <name>` | 移除來源與它的 clone。它擁有的文件會保留內容並被釋放。 |
-| `source sync <name> [--wait]` | 要求立即同步。`--wait` 會跟隨同步，失敗時以 1 結束。 |
-| `source release <resource\|policy\|module> <name>` | 結束單一文件的 Git 擁有權。它保留內容，之後的同步不再碰它。 |
-
 ## 本機指令
 
 這些指令不使用 API：
@@ -343,8 +331,8 @@ sudo -u lcm /usr/local/bin/lcm admin set-password --data-dir /var/lib/lcm
 | 狀態 | 意義 |
 |---|---|
 | `0` | 成功。 |
-| `1` | 伺服器或 runtime 錯誤，包含搭配 `--wait` 時失敗的 run、動作或同步，以及 `host apply` 發現需要手動處理的差異。 |
+| `1` | 伺服器或 runtime 錯誤，包含搭配 `--wait` 時失敗的 run 或動作，以及 `host apply` 發現需要手動處理的差異。 |
 | `2` | 用法錯誤。訊息後面接著用法說明。 |
-| `3` | 指令已執行，但文件無效或未套用（`apply`、`validate`、`convert`），或 `--check` 指令發現仍有變更待處理（`host apply`、`host upgrade`、`host allow`、`host ingress revert`、`host security`）。 |
+| `3` | 指令已執行，但文件無效或套用失敗（`apply`、`validate`、`convert`），或 `--check` 指令發現仍有變更待處理（`host apply`、`host upgrade`、`host allow`、`host ingress revert`、`host security`）。 |
 
 表格是沒有顏色的純對齊欄位，時間以本地時間顯示。錯誤以 `lcm: <message>` 輸出到標準錯誤。

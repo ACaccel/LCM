@@ -64,6 +64,7 @@ Resource, Policy and Module documents (`lcm/v2`) are sent as YAML (`application/
 
 - `PUT` needs `If-Match: <version>`, quoted or not. A stale version answers 409 `version_conflict` with `details.currentVersion`.
 - Policies and modules are created by `PUT` without `If-Match` (or with `*`). Resources are created by `POST /resources`.
+- Policies and modules keep earlier versions: `GET /policies/{p}/versions` and `GET /modules/{m}/versions` list them, `/versions/{v}` reads one.
 - `GET /resource-types` describes the types, their adapters and actions; the console builds its forms from it.
 - `POST /validate` checks a document without storing it. `POST /apply` and `GET /export` are the policy-as-code endpoints behind `lcm apply` and `lcm export` ([policies.md](policies.md#policy-as-code)).
 
@@ -87,14 +88,14 @@ Resources of every type live under `/resources`. `{resource}` in a path is the r
 
 | Path | Contents |
 |---|---|
-| `/resources`, `/resources/{resource}` | List, create, read and replace documents; `/versions` lists and reads earlier versions and `/restore` restores one. |
+| `/resources`, `/resources/{resource}` | List, create, read and replace documents (a list row carries `firingAlerts`, the external alerts firing for the resource); `/versions` lists and reads earlier versions and `/restore` restores one. |
 | `/resource-archives` | Archived incarnations. |
 | `/resources/{resource}/phase` | Retire, resume or unmanage ([resources.md](resources.md#identity-and-phases)). |
 | `/resources/{resource}/impact` | Dependents and control dependents of an action ([resources.md](resources.md#relations-and-impact)). |
 | `/resources/{resource}/checks`, `/summary`, `/timeline`, `/deployments`, `/backups` | Health checks, usage summary, timeline, deployments and backup sets of a service. |
-| `/timeline` | The timeline across resources. |
+| `/timeline` | The timeline across resources. Both timelines take `kinds` and `excludeKinds` (repeated or comma separated), `from` and `to`. |
 | `/connections` | Host connections, read only; they never return an address or user name ([resources.md](resources.md#connections)). |
-| `/overview` | One response with what the console home shows: counts per type and health, resources needing attention (most urgent first), a day of hourly availability per resource, active runs, deployments since `since` (default 24 hours) and firing alerts. |
+| `/overview` | One response with what the console home shows: counts per type and health, resources needing attention (most urgent first), a day of hourly availability and the newest timeline entry per resource, active runs, deployments since `since` (default 24 hours) and firing alerts. |
 | `/attention` | One list of what needs an operator across components ([console.md](console.md#home)). |
 | `/host/components` | Host component files compared with the running binary; read only ([operations.md](operations.md#component-status)). |
 | `/onboarding/plan` | `POST` a draft to get the document, its validation, the state of each management item and the root command that grants the rest; stores nothing ([resources.md](resources.md#adding-a-resource)). |
@@ -146,6 +147,7 @@ Filter with the query parameters `resource`, `resourceId`, `policy`, `run` and `
 | `action` | The exact action, or a dotted prefix such as `service`. |
 | `target` | The exact target, such as a resource name. |
 | `routine` | `false` leaves out the security component's routine entries (`security.ingest`, `security.observe`, `security.traffic`, `security.prune`); default `true`. |
+| `excludeAction` | Leaves out entries of these exact actions, repeated or comma separated; `action:outcome` (such as `auth.login:ok`) leaves out only that outcome. |
 
 `GET /alerts` lists external alerts with `state=firing` (the default), `resolved` or `all`.
 

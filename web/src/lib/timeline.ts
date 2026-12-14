@@ -1,4 +1,6 @@
-import type { ResourceEvent, TimelineEntry, TimelineList } from "../api/types";
+import type { ResourceEvent, ResourceOperation, TimelineEntry, TimelineList } from "../api/types";
+import { actionLabel } from "./actions";
+import { formatDay } from "./format";
 import { s } from "../strings";
 import { translate } from "./messages";
 
@@ -35,6 +37,14 @@ export function matchesFilter(e: TimelineEntry, resource: string, kinds: readonl
 export function localDay(iso: string): string {
   const d = new Date(iso);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** The heading of a day group: today and yesterday by name, other days by date. */
+export function dayLabel(day: string, sample: string, now: Date): string {
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (day === localDay(now.toISOString())) return `${s.timeline.today} · ${formatDay(sample)}`;
+  if (day === localDay(yesterday.toISOString())) return `${s.timeline.yesterday} · ${formatDay(sample)}`;
+  return formatDay(sample);
 }
 
 /** Splits a newest-first list into runs of entries of the same local day, keeping the order. */
@@ -100,6 +110,24 @@ export function observationEntry(ev: ResourceEvent, resource: string): TimelineE
     summary,
     summaryMessage: { code: "", params: {}, message: summary },
     data: { severity: ev.severity, source: ev.source, unit: ev.unit ?? "", historical: ev.historical, gap: ev.kind.includes("gap") },
+  };
+}
+
+/** The kind of a durable machine or router operation (reboot, shutdown) shown among timeline entries. */
+export const OPERATION_KIND = "operation";
+
+/** A durable operation as a timeline entry, placed at the time it was last updated. */
+export function operationEntry(op: ResourceOperation, resource: string): TimelineEntry {
+  const summary = actionLabel(op.action);
+  return {
+    id: 0,
+    resource,
+    time: op.updatedAt,
+    kind: OPERATION_KIND,
+    ref: op.id,
+    summary,
+    summaryMessage: { code: "", params: {}, message: summary },
+    data: { operationId: op.id, action: op.action, state: op.state, unresolved: op.unresolved, actor: op.actor.name },
   };
 }
 

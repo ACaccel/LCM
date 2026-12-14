@@ -146,3 +146,16 @@ func (s *Server) handleModuleVersions(w http.ResponseWriter, r *http.Request) {
 	}
 	writeList(w, items, next)
 }
+
+func (s *Server) handleGetModuleVersion(w http.ResponseWriter, r *http.Request) {
+	v, ok := pathVersion(w, r, "v")
+	if !ok {
+		return
+	}
+	rec, err := s.modules.GetVersion(r.Context(), r.PathValue("m"), v)
+	if err != nil {
+		s.fail(w, r, err, nil)
+		return
+	}
+	writeJSON(w, http.StatusOK, toModuleDoc(rec))
+}

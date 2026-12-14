@@ -9,6 +9,7 @@ import { jsonResponse, resourceFixture } from "./resource/test-fixtures";
 import { TemplateDialog } from "./template-dialog";
 
 const summaryFixture = (name: string): ResourceSummary => ({
+  firingAlerts: 0,
   id: `id-${name}`,
   name,
   type: "service",
@@ -21,7 +22,6 @@ const summaryFixture = (name: string): ResourceSummary => ({
   version: 1,
   updatedAt: "2026-11-01T00:00:00Z",
   deployedVersion: "",
-  managedBy: null,
   relations: [],
 });
 
@@ -84,12 +84,14 @@ describe("TemplateDialog", () => {
     const sent = setup();
     const user = userEvent.setup();
 
-    // Titles and enumerated values are translated; the submit button says what it does.
-    expect(await screen.findByRole("option", { name: "自動部署" })).toBeTruthy();
+    // The first step lists the templates by their translated titles.
+    expect(await screen.findByRole("radio", { name: /自動部署/ })).toBeTruthy();
+    expect(screen.getByRole("list", { name: strings.templates.stepsLabel }).querySelector("[aria-current=step]")!.textContent).toContain(strings.templates.steps.pick);
+    await user.click(screen.getByRole("button", { name: strings.templates.next }));
+    expect(screen.getByRole("list", { name: strings.templates.stepsLabel }).querySelector("[aria-current=step]")!.textContent).toContain(strings.templates.steps.fill);
     const target = screen.getByLabelText(/通知管道/) as HTMLSelectElement;
     expect(target.value).toBe("discord");
     expect(within(target).getByRole("option", { name: "konata 通知轉送" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "建立並啟用" })).toBeTruthy();
 
     // The default window shows as a row; 24:00 shows as 00:00.
     const first = screen.getByRole("group", { name: "時段 1" });
@@ -132,7 +134,8 @@ describe("TemplateDialog", () => {
     await user.clear(repo);
     await user.type(repo, "https://example.com/web.git");
 
-    await user.click(screen.getByRole("button", { name: "預覽 YAML" }));
+    // Going on to the last step runs the dry run.
+    await user.click(screen.getByRole("button", { name: strings.templates.next }));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect((sent[0] as { params: Record<string, unknown> }).params).not.toHaveProperty("notifySecret");
     expect(sent[0]).toMatchObject({
@@ -203,40 +206,64 @@ describe("TemplateDialog preview and deployment", () => {
   }
 
   const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+  const next = (user: ReturnType<typeof userEvent.setup>) => user.click(button(strings.templates.next));
+  /** Chooses the template and goes to the form. */
+  async function toForm(user: ReturnType<typeof userEvent.setup>) {
+    await screen.findByRole("radio", { name: /自動部署/ });
+    await next(user);
+  }
   async function fillAndPreview(user: ReturnType<typeof userEvent.setup>) {
+    await toForm(user);
     await user.selectOptions(await screen.findByLabelText(/服務/), "web");
     await waitFor(() => expect((screen.getByLabelText(/Git repo/) as HTMLInputElement).value).toBe("https://github.com/acme/web.git"));
-    await user.click(button(strings.templates.preview));
-    await screen.findByText(strings.templates.previewTitle);
+    await next(user);
+    await screen.findByText(strings.templates.previewIntro);
+    await screen.findByText(/# preview/);
   }
 
-  it("keeps preview and deploy disabled until the required fields are filled", async () => {
+  it("shows the templates first and goes back and forth between the steps", async () => {
     mount();
-    expect(await screen.findByRole("option", { name: "自動部署" })).toBeTruthy();
-    expect(button(strings.templates.preview).disabled).toBe(true);
-    expect(button(strings.templates.deploy).disabled).toBe(true);
+    const user = userEvent.setup();
+    expect(await screen.findByRole("radio", { name: /自動部署/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: strings.templates.back })).toBeNull();
+    await next(user);
+    expect(screen.getByLabelText(/服務/)).toBeTruthy();
+    await user.click(button(strings.templates.back));
+    expect(screen.getByRole("radio", { name: /自動部署/ }).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("does not leave the form while a required field is empty", async () => {
+    const { sent } = mount();
+    const user = userEvent.setup();
+    await toForm(user);
+    await next(user);
+    // Still on the form: the missing fields are named and no dry run was sent.
+    expect(screen.getByLabelText(/服務/)).toBeTruthy();
+    expect(screen.queryByText(strings.templates.previewIntro)).toBeNull();
+    expect(sent).toHaveLength(0);
   });
 
   it("presets the target service when opened from a resource", async () => {
     mount({ resource: "web" });
+    const user = userEvent.setup();
+    await toForm(user);
     const service = (await screen.findByLabelText(/服務/)) as HTMLSelectElement;
     expect(service.value).toBe("web");
     expect((screen.getByRole("textbox", { name: new RegExp(strings.templates.policyName) }) as HTMLInputElement).value).toBe("web-auto-deploy");
   });
 
-  it("enables deploying only for the previewed parameters and asks for a new preview after a change", async () => {
+  it("previews the policy on the last step and deploys only after it", async () => {
     const { sent } = mount();
     const user = userEvent.setup();
     await fillAndPreview(user);
     expect(sent.map((x) => x.dryRun)).toEqual([true]);
-    expect(screen.getByText(/# preview/)).toBeTruthy();
     expect(button(strings.templates.deploy).disabled).toBe(false);
+    // Back to the form and on again previews the changed parameters afresh.
+    await user.click(button(strings.templates.back));
     await user.type(screen.getByLabelText(/分支/), "x");
-    expect(screen.getByText(strings.templates.previewStale)).toBeTruthy();
-    expect(button(strings.templates.deploy).disabled).toBe(true);
-    await user.click(button(strings.templates.preview));
-    await waitFor(() => expect(screen.queryByText(strings.templates.previewStale)).toBeNull());
-    expect(button(strings.templates.deploy).disabled).toBe(false);
+    await next(user);
+    await waitFor(() => expect(sent.map((x) => x.dryRun)).toEqual([true, true]));
+    expect(sent[1]?.params["branch"]).toBe("mainx");
   });
 
   it("deploys for real, closes the dialog and opens the new policy", async () => {
@@ -251,23 +278,27 @@ describe("TemplateDialog preview and deployment", () => {
     expect(screen.getByLabelText("location").textContent).toBe("/automation/policies/web-auto-deploy");
   });
 
-  it("warns about a policy name that is taken and blocks the preview", async () => {
+  it("warns about a policy name that is taken and does not go on", async () => {
     mount({ policies: ["web-auto-deploy"] });
     const user = userEvent.setup();
+    await toForm(user);
     await user.selectOptions(await screen.findByLabelText(/服務/), "web");
     await waitFor(() => expect(screen.getByText(strings.templates.exists)).toBeTruthy());
-    expect(button(strings.templates.preview).disabled).toBe(true);
+    await next(user);
+    expect(screen.queryByText(strings.templates.previewIntro)).toBeNull();
     const name = screen.getByRole("textbox", { name: new RegExp(strings.templates.policyName) });
     await user.clear(name);
     await user.type(name, "web-deploy-2");
-    await waitFor(() => expect(button(strings.templates.preview).disabled).toBe(false));
+    await waitFor(() => expect(screen.queryByText(strings.templates.exists)).toBeNull());
+    await next(user);
+    expect(await screen.findByText(strings.templates.previewIntro)).toBeTruthy();
   });
 
-  it("shows the server's findings and compiler warnings without enabling deployment", async () => {
+  it("shows the server's findings and compiler warnings, and a refusal on creating", async () => {
     mount({
       instantiate: (body) =>
         body.dryRun
-          ? jsonResponse({ template: "auto-deploy", name: "web-auto-deploy", yaml: "kind: Policy\n", version: null, deployed: false, warnings: [{ path: "spec", message: "node unreachable" }] })
+          ? jsonResponse({ template: "auto-deploy", name: "web-auto-deploy", yaml: "kind: Policy\n# preview\n", version: null, deployed: false, warnings: [{ path: "spec", message: "node unreachable" }] })
           : jsonResponse({ error: { code: "validation_failed", message: "Parameters are invalid", details: {} } }, 422),
     });
     const user = userEvent.setup();
@@ -277,14 +308,16 @@ describe("TemplateDialog preview and deployment", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("Parameters are invalid");
   });
 
-  it("reports a failed preview and keeps the form", async () => {
+  it("reports a failed preview and lets the user go back to the form", async () => {
     mount({ instantiate: () => jsonResponse({ error: { code: "validation_failed", message: "Unknown repository", details: {} } }, 422) });
     const user = userEvent.setup();
+    await toForm(user);
     await user.selectOptions(await screen.findByLabelText(/服務/), "web");
     await waitFor(() => expect((screen.getByLabelText(/Git repo/) as HTMLInputElement).value).not.toBe(""));
-    await user.click(button(strings.templates.preview));
+    await next(user);
     expect((await screen.findByRole("alert")).textContent).toContain("Unknown repository");
     expect(button(strings.templates.deploy).disabled).toBe(true);
+    await user.click(button(strings.templates.back));
     expect(screen.getByLabelText(/Git repo/)).toBeTruthy();
   });
 
@@ -294,12 +327,13 @@ describe("TemplateDialog preview and deployment", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("Templates unavailable");
     failing = false;
     await userEvent.click(screen.getByRole("button", { name: strings.common.retry }));
-    expect(await screen.findByRole("option", { name: "自動部署" })).toBeTruthy();
+    expect(await screen.findByRole("radio", { name: /自動部署/ })).toBeTruthy();
   });
 
   it("keeps the dialog open on a backdrop click once the form has been edited", async () => {
     const { closed } = mount();
     const user = userEvent.setup();
+    await toForm(user);
     await user.selectOptions(await screen.findByLabelText(/服務/), "web");
     const backdrop = screen.getByRole("dialog").parentElement!;
     await user.pointer({ target: backdrop, keys: "[MouseLeft]" });

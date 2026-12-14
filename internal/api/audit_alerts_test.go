@@ -89,6 +89,14 @@ func TestAuditFilters(t *testing.T) {
 	if got := list("?routine=false"); len(got) != len(all) {
 		t.Errorf("routine=false without routine entries returned %d of %d", len(got), len(all))
 	}
+	if got := list("?excludeAction=" + action); len(got) >= len(all) {
+		t.Errorf("excludeAction=%s returned %d of %d entries", action, len(got), len(all))
+	}
+	for _, e := range list("?excludeAction=" + action) {
+		if e["action"] == action {
+			t.Errorf("excludeAction kept %v", e)
+		}
+	}
 	x.call("GET", v1+"/audit?routine=maybe", nil).wantError(http.StatusBadRequest, "bad_request")
 	x.call("GET", v1+"/audit?from=yesterday", nil).wantError(http.StatusBadRequest, "bad_request")
 	x.call("GET", v1+"/audit?from=2026-03-02T00:00:00Z&to=2026-03-01T00:00:00Z", nil).wantError(http.StatusBadRequest, "bad_request")

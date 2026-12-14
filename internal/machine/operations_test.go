@@ -3,6 +3,8 @@ package machine
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -68,6 +70,40 @@ func enter(t *testing.T, e *testEnv) {
 // powerReq is a confirmed request for the test machine.
 func powerReq(action, key string, version int) resource.OperationRequest {
 	return resource.OperationRequest{Action: action, Key: key, Reason: "scheduled maintenance", Confirm: "workstation", Version: version}
+}
+
+// A failed preflight names its real cause, so the console can say what to fix
+// instead of one sentence covering four different situations.
+func TestCapabilitiesNameThePreflightCause(t *testing.T) {
+	e, p := readyPower(t)
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"switched off", ErrPowerSwitchedOff, resource.PowerSwitchedOff},
+		{"update pending", ErrPowerUpdatePending, resource.PowerUpdatePending},
+		{"wrapper", fmt.Errorf("%w: %w", ErrPowerWrapperUntrusted, os.ErrNotExist), resource.PowerWrapperUntrusted},
+		{"autostart", ErrPowerAutostart, resource.PowerAutostartUnverified},
+		{"other", errors.New("helper unavailable"), resource.PowerPreflightFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p.preflightErr = tc.err
+			caps, err := e.m.Capabilities(e.ctx, "workstation")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, c := range caps[:2] {
+				if c.Available || c.Reason != tc.want {
+					t.Fatalf("%s: available=%v reason=%q, want %q", c.Action, c.Available, c.Reason, tc.want)
+				}
+			}
+		})
+	}
+	p.preflightErr = nil
+	if caps, _ := e.m.Capabilities(e.ctx, "workstation"); !caps[0].Available {
+		t.Fatalf("control stays blocked: %+v", caps[0])
+	}
 }
 
 func TestOperationIntentIdempotencyAndRebootEvidence(t *testing.T) {

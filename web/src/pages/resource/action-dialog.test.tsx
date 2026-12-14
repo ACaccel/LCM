@@ -90,15 +90,13 @@ describe("ActionDialog", () => {
     expect(seen.map((s) => `${s.method} ${s.path}${s.query}`)).toEqual(["POST /api/v1/resources/web/actions/deploy?dryRun=true"]);
 
     await user.type(screen.getByLabelText(/版本/), "a41c9e2");
-    // Editing the input makes the shown plan stale: running is blocked until it is previewed again.
-    expect((screen.getByRole("button", { name: "確認執行" }) as HTMLButtonElement).disabled).toBe(true);
-    await user.click(screen.getByRole("button", { name: /預覽/ }));
-    await waitFor(() => expect((screen.getByRole("button", { name: "確認執行" }) as HTMLButtonElement).disabled).toBe(false));
+    // Editing the input makes the shown plan stale: running is blocked until the plan is fetched again.
+    expect((screen.getByRole("button", { name: "確認部署" }) as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((screen.getByRole("button", { name: "確認部署" }) as HTMLButtonElement).disabled).toBe(false));
     expect(seen.at(-1)).toMatchObject({ query: "?dryRun=true", body: { version: "a41c9e2" } });
 
-    await user.click(screen.getByRole("button", { name: "確認執行" }));
-    expect(await screen.findByText("已完成")).toBeTruthy();
-    expect(screen.getByText("a41c9e2f")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "確認部署" }));
+    expect(await screen.findByText(/版本 a41c9e2f/)).toBeTruthy();
     const run = seen.find((s) => s.method === "POST" && s.query === "");
     expect(run?.body).toEqual({ version: "a41c9e2" });
   });
@@ -109,22 +107,22 @@ describe("ActionDialog", () => {
     });
     renderDialog();
     expect((await screen.findByRole("alert")).textContent).toContain("service is busy");
-    expect((screen.getByRole("button", { name: "確認執行" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "確認部署" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("lists the impact without a checkbox and acknowledges it when the run is confirmed", async () => {
     const seen = server({ preview: () => new Response(JSON.stringify(impactedPlan), { status: 200, headers: { "Content-Type": "application/json" } }) });
     const user = userEvent.setup();
     renderDialog();
-    const group = await screen.findByRole("group", { name: "影響範圍" });
-    expect(group.textContent).toContain("api（依賴 web）");
-    expect(group.textContent).toContain("nas（經由 api 控制）");
+    const group = (await screen.findByText(/api（依賴 web）/)).closest(".ui-impact");
+    expect(group?.textContent).toContain("api（依賴 web）");
+    expect(group?.textContent).toContain("nas（經由 api 控制）");
     expect(screen.queryByRole("checkbox")).toBeNull();
     // The button names the verb and how many resources it reaches.
     const run = screen.getByRole("button", { name: "確認部署（影響 2 個資源）" }) as HTMLButtonElement;
     expect(run.disabled).toBe(false);
     await user.click(run);
-    expect(await screen.findByText("已完成")).toBeTruthy();
+    expect(await screen.findByText(/版本 a41c9e2f/)).toBeTruthy();
     expect(seen.find((s) => s.method === "POST" && s.query === "")?.body).toEqual({ acknowledgeImpact: true });
   });
 
@@ -156,7 +154,7 @@ describe("ActionDialog", () => {
     expect(await screen.findByText(/停止並停用 bots@alpha.service/)).toBeTruthy();
     expect(screen.getByText("停止 bots 的實例 alpha")).toBeTruthy();
     expect(seen[0]).toMatchObject({ path: "/api/v1/resources/bots/actions/stop", query: "?dryRun=true", body: { instance: "alpha" } });
-    await user.click(screen.getByRole("button", { name: "確認執行" }));
+    await user.click(screen.getByRole("button", { name: "確認停止" }));
     await waitFor(() => expect(seen.find((s) => s.method === "POST" && s.query === "")?.body).toEqual({ instance: "alpha" }));
   });
 });

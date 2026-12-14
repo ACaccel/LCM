@@ -17,16 +17,14 @@ flowchart LR
     API --> Res[resource store]
     API --> Cat[catalog + Manager]
     API --> Eng[engine]
-    API --> CS[configsync]
+    API --> CS[docapply]
     API --> Mach[machine manager]
     API --> Rtr[router manager]
     API --> Sec[security]
-    Git[(git repos)] --> CS
     CS --> Res
     CS --> Eng
     Res -->|type hooks| Cat & Mach & Rtr
     Res -.->|change subscriptions| Hub & Mach & Rtr & Mon
-    CS -.->|phase guard| Res
     Mach & Rtr -->|native health| Mon
     Mon[monitor] -->|check, health, alert signals| Bus((signal bus))
     Cat -->|lifecycle signals| Bus
@@ -59,7 +57,7 @@ Package names below are directories of `internal/`. All code lives there except 
 
 | Component | Responsibility |
 |---|---|
-| `app` | Builds all components in dependency order, registers the resource types, loads connections, recovers machine and router operations and gates, runs observation, triggers, monitor and config sync, retention and reconciliation, and shuts down in reverse. The only place that connects components. |
+| `app` | Builds all components in dependency order, registers the resource types, loads connections, recovers machine and router operations and gates, runs observation, triggers, monitor sync, retention and reconciliation, and shuts down in reverse. The only place that connects components. |
 | `config` | Environment and flag configuration, validation, slog setup. |
 | `store` | SQLite with one writer connection and a reader pool. Numbered migrations in `migrations/` are applied at startup, and a newer schema is rejected. `storetest` opens a temp-dir database for tests. |
 | `selfbackup` | Backups of LCM's own database and secret files, written by the server itself without privileges ([operations.md](operations.md#backup-and-restore)). |
@@ -89,7 +87,7 @@ Package names below are directories of `internal/`. All code lives there except 
 | `machine` | The machine type: identity, snapshots and minute points, health transitions, journal checkpoints, maintenance and durable power operations, and the reports of remote machines. `observe` has bounded read-only probes; `local` the observer of the machine it runs on, shared by the server and the agent; `power` the restricted privileged protocol and independent receipt store. |
 | `router` | The router type: per-router observation loops, native health and durable reboot operations. `xiaomi` is the allowlisted client of the router's web API; `xiaomitest` its simulator ([routers.md](routers.md)). |
 | `connection` | Loads and validates the host connections file; documents name connections but cannot widen them. |
-| `maintenance` | The local write gate held across resource, service and config-sync writes, persisted across machine maintenance and shared by all components. |
+| `maintenance` | The local write gate held across resource, service and document writes, persisted across machine maintenance and shared by all components. |
 | `lock` | Durable named locks with expiry. |
 
 **Automation**
@@ -104,7 +102,7 @@ Package names below are directories of `internal/`. All code lives there except 
 | `state` | Per-policy key-value state and the `state` expression variable. |
 | `modules` | Versioned module store, also the engine's module resolver. |
 | `templates` | Built-in policy templates: descriptors and the renderer over `examples/templates/*.yaml`. |
-| `configsync` | Policy-as-code: applies Resource, Policy and Module documents from files or git, tracks ownership, drift and conflicts, and runs the sync loop. |
+| `docapply` | Applies Resource, Policy and Module documents from files and exports them (`lcm apply`, `lcm export`). |
 
 **Observation and events**
 
@@ -152,12 +150,11 @@ The console is a Vite project in `web/`. Its output goes to `internal/webui/dist
 
 Every resource type shares one registry and one write path. Type-specific work runs in the type's hooks inside the store's write transaction, so there is never a second copy of a resource that could overwrite the first. `internal/app` connects the store's other collaborators after construction.
 
-### Change subscriptions and the phase guard
+### Change subscriptions
 
 - **Change subscriptions** (`Store.Subscribe`). After a commit, each subscriber receives the change on its own goroutine, in commit order, never coalesced or dropped. A subscriber that falls behind a bounded queue makes writers wait. Subscribers may read the store but not write to it, and `Close` drains the queues.
 - **Subscribers.** The event hub (followed by the machine type's staged control events), the router loops and the monitor sync subscribe.
 - **Changes that must be visible before the call returns,** such as forgetting monitor state on a phase change, are done by the type's `ChangePhase`, not by a subscriber.
-- **Phase guard** (`resource.PhaseGuard`). Checked inside every phase change transaction. Config sync's guard refuses to unmanage an owned resource.
 
 ### Observation and single controller
 
@@ -197,7 +194,7 @@ LCM restarts services and runs commands, so it is a high-privilege system. The d
 
 LCM runs as an unprivileged user. Anything it executes (service `build`, `install`, `backup` and `jobs` commands, command runtimes, command health checks) runs as that user through `execx`, with a short environment allowlist: `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `TZ`, `TMPDIR`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `DOCKER_HOST` and `DOCKER_CONFIG`. LCM's own variables never reach children.
 
-Whoever can write a service Resource document (an admin session or token, or a config-sync repository) can make LCM run commands as that user. Treat write access to those documents like shell access to the LCM user.
+Whoever can write a service Resource document (an admin session or token) can make LCM run commands as that user. Treat write access to those documents like shell access to the LCM user.
 
 That includes every sudo rule the user holds: `self-install`, the systemctl rule and, where installed, the machine power and security host helpers. A document command can call a helper directly, without the maintenance confirmation and audit entry the API path records.
 
@@ -233,7 +230,7 @@ lcm ALL=(root) NOPASSWD: LCM_UNITS
 
 Network-reached resources (routers) use connections from the host's `LCM_CONNECTIONS_FILE`, which only the host administrator can change ([resources.md](resources.md#connections)).
 
-- The file and every directory above it must be owned by root and not writable by group or others. It is not a document, not synced from Git and not writable through the API.
+- The file and every directory above it must be owned by root and not writable by group or others. It is not a document and not writable through the API.
 - A document can only name a connection. The connection decides which resources may use it (`allowResources`) and which writes are allowed (`allowActions`). Both are allowlists, so an empty list allows nothing.
 - Connection passwords are secret names resolved at startup, never logged, audited or returned. `GET /connections` returns no address or user name.
 - The router client calls a fixed endpoint allowlist that excludes password-returning endpoints ([routers.md](routers.md#endpoints-and-limitations)).
@@ -264,10 +261,6 @@ Network-reached resources (routers) use connections from the host's `LCM_CONNECT
 - Documents and policies refer to a secret by name (`urlSecret`, `tokenSecret`, ...). The value is read when a node runs and is kept out of logs, audit details, run traces and API responses.
 - Every state-changing action writes an audit entry with the actor: user, token, system or policy run. CLI commands that open the database directly are recorded as `system` and `cli` ([cli.md](cli.md#local-commands)).
 
-### Config ownership
-
-Documents applied from a git config source belong to that source. Edits in the web console take effect at once and mark the resource drifted. A new commit never overwrites a drifted resource and never deletes anything; conflicts and orphans are reported ([policies.md](policies.md#policy-as-code)). Git runs only through `execx` with a fixed environment, in LCM's own clones under the data directory.
-
 ## Package contracts
 
 Some interfaces are specified next to their code. These files are the authority for their subsystem:
@@ -284,6 +277,11 @@ Some interfaces are specified next to their code. These files are the authority 
 
 Choices that are costly to reverse, or that a maintainer would likely undo without knowing the reason.
 
+**No Git-managed configuration.**
+- Decision: the console and API are the only way to change definitions at run time. `lcm apply` and `lcm export` move documents to and from files, but LCM never clones, watches or syncs a repository for them, and keeps no record of where a document came from.
+- Reason: a second writer forced ownership, drift and conflict states into every document view, the console and the action rules, for a feature a single-operator instance did not use. Rejected alternative: keep Git sync as opt-in, which keeps that surface for no user.
+- Consequence: Git is the backup of exported definitions, restored with `lcm apply`; `trigger.git` and a service's `source` still read repositories for deploys.
+
 **Security notification tiers.**
 - Decision: each incident is classified when stored, by source and fingerprint, as `immediate`, `sustained` or `record`. The default preset `important` notifies `immediate` at once, `sustained` only after a grace period, and `record` never ([security.md](security.md#notification-tiers)).
 - Reason: severity alone sent a notification for every routine collector delay. Rejected alternative: per-rule severity overrides, which leave the tuning to the operator.
@@ -292,7 +290,7 @@ Choices that are costly to reverse, or that a maintainer would likely undo witho
 **Security notification channels.**
 - Decision: delivery sends every due notification to all configured channels behind one `security.Channel` interface (Konata, webhook), at least once per channel: if any channel fails, all are retried. Destinations and credentials come from host environment variables and secrets, never from the console or documents ([security.md](security.md#notification-channels)).
 - Reason: a new destination then needs only a channel implementation, its configuration keys and docs, with no change to the outbox, status or console. Rejected alternative: console-editable destinations, because documents and the console carry no privileges and a destination holds credentials that would let anyone who can sign in redirect security alerts.
-- Consequence: receivers must tolerate repeats and deduplicate on the incident id and revision.
+- Consequence: receivers must tolerate repeats and deduplicate on the incident id and revision. The console can still turn notifications off or narrow them, so such a change is announced to the channels first ([security.md](security.md#notification-settings)): a stolen sign-in can silence alerts, but not unnoticed and not by redirecting them.
 
 **Remote machines push through an agent.**
 - Decision: a remote Linux machine runs `lcm agent` (the same binary), installed by one root command, and pushes observations and relayed security events to LCM over HTTPS with its own revocable credential. LCM holds no credential that reaches the machine ([machines.md](machines.md#remote-machines)).

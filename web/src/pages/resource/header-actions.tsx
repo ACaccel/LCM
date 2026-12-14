@@ -1,14 +1,12 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router";
 import { client, unwrap } from "../../api/client";
 import { qk } from "../../api/queries";
 import type { ActionName, ResourceAction, ResourceDetail } from "../../api/types";
-import { ActionMenu } from "../../components/action-menu";
-import type { MenuItem } from "../../components/action-menu";
+import { MoreMenu } from "../../components/more-menu";
+import type { MenuItem } from "../../components/more-menu";
 import { useToast } from "../../components/toast";
 import { actionLabel, reasonText } from "../../lib/actions";
 import { isRemote } from "../../lib/machine";
-import { dashboardUrl } from "../../lib/yamldoc";
 import { s } from "../../strings";
 import { phaseActions } from "./phase";
 import type { PhaseAction } from "./phase";
@@ -18,12 +16,13 @@ import type { PowerControl } from "./power";
 const SERVICE_ACTIONS: readonly ActionName[] = ["deploy", "restart", "stop", "backup", "restore", "rollback", "run-job", "apply-route", "start"];
 const PRIMARY: ReadonlySet<string> = new Set(["deploy", "restart"]);
 /** Actions that ask for more input or a confirmation, marked with an ellipsis as menus do. */
-const ASKS_MORE: ReadonlySet<string> = new Set(["restore", "rollback", "run-job", "retire", "unmanage", "reboot", "graceful-shutdown"]);
+const ASKS_MORE: ReadonlySet<string> = new Set(["restore", "rollback", "run-job", "retire", "unmanage", "reboot", "graceful-shutdown", "maintenance-enter", "maintenance-exit", "rebind-identity"]);
 
-const label = (name: string) => (ASKS_MORE.has(name) ? `${actionLabel(name)}…` : actionLabel(name));
+/** The name of an action in a button or menu: with an ellipsis when a dialog follows. */
+export const actionText = (name: string) => (ASKS_MORE.has(name) ? `${actionLabel(name)}…` : actionLabel(name));
 
 /** Why a service action is unavailable, in the plain words the menu shows next to it. */
-function unavailableText(a: ResourceAction, state: string): string {
+export function unavailableText(a: ResourceAction, state: string): string {
   if (a.reason === "invalidState" && a.name === "start" && state === "running") return s.resource.alreadyRunning;
   if (a.reason === "invalidState" && a.name === "stop" && state === "stopped") return s.resource.alreadyStopped;
   return reasonText(a, state) || s.action.unavailable.notOffered;
@@ -34,7 +33,7 @@ function unavailableText(a: ResourceAction, state: string): string {
  * lacks or its runtime cannot do (stop of an external service) are hidden;
  * only the ones unavailable right now stay listed, disabled with a reason.
  */
-function serviceActions(detail: ResourceDetail): ResourceAction[] {
+export function serviceActions(detail: ResourceDetail): ResourceAction[] {
   return SERVICE_ACTIONS.flatMap((name) => {
     const a = detail.actions.find((x) => x.kind === "action" && x.name === name);
     return a && a.reason !== "notConfigured" && a.reason !== "unsupported" ? [a] : [];
@@ -61,27 +60,30 @@ export function resolveDeepLink(detail: ResourceDetail, power: PowerControl | nu
 }
 
 /**
- * The page's actions: the type's common ones as buttons and the rest in
- * "More", destructive ones last. Service actions open the preview dialog;
- * observation runs at once; power requests open their confirmation here and
- * phase changes have their own.
+ * The page's actions: the type's frequent ones as buttons and the rest in
+ * "More", in the order operations, power, management state; destructive
+ * ones are red and last of their group. An action that is unavailable now
+ * stays listed with its reason; one the resource can never perform is not
+ * listed. The external dashboard is a link, not an action, so it is on the
+ * overview. Service actions open the confirmation dialog;
+ * observation runs at once.
  */
 export function HeaderActions({
   detail,
-  base,
   power,
   onAction,
   onPhase,
+  onMaintenance,
 }: {
   detail: ResourceDetail;
-  base: string;
   power: PowerControl | null;
   onAction: (a: ActionName) => void;
   onPhase: (a: PhaseAction) => void;
+  /** Opens the maintenance dialog of the local machine. */
+  onMaintenance: (exit: boolean) => void;
 }) {
   const qc = useQueryClient();
   const toast = useToast();
-  const navigate = useNavigate();
   const observe = useMutation({
     mutationFn: () => unwrap(client.POST("/resources/{resource}/observe", { params: { path: { resource: detail.name } } })),
     onSuccess: (d) => {
@@ -92,46 +94,56 @@ export function HeaderActions({
     onError: (e) => toast.error(e.message),
   });
 
+  const ops = s.rd.menu.operations;
   const service = serviceActions(detail);
   const primary = service.filter((a) => PRIMARY.has(a.name));
   const observeAction = detail.actions.find((x) => x.kind === "action" && x.name === "observe");
+  const remote = isRemote(detail);
   const items: MenuItem[] = [];
 
   for (const a of service.filter((x) => !PRIMARY.has(x.name))) {
-    items.push({ key: a.name, label: label(a.name), onSelect: () => onAction(a.name as ActionName), disabledReason: a.available ? undefined : unavailableText(a, detail.state) });
+    items.push({
+      key: a.name,
+      label: actionText(a.name),
+      group: ops,
+      onSelect: () => onAction(a.name as ActionName),
+      disabledReason: a.available ? undefined : unavailableText(a, detail.state),
+    });
   }
   // Machines and routers lead with observation; a service keeps it in the menu.
   if (observeAction && detail.type === "service") {
     items.push({
       key: "observe",
       label: actionLabel("observe"),
+      group: ops,
       onSelect: () => observe.mutate(),
       disabledReason: observeAction.available ? (observe.isPending ? "" : undefined) : unavailableText(observeAction, detail.state),
     });
   }
-  const dash = dashboardUrl(detail.document);
-  if (dash) {
-    items.push({ key: "dashboard", label: `${s.resource.dashboard} ↗`, onSelect: () => void window.open(dash, "_blank", "noopener,noreferrer") });
-  }
-  for (const a of detail.actions.filter((x) => x.kind === "operation" && x.available)) {
-    const direct = power?.offered.includes(a.name);
-    items.push({
-      key: a.name,
-      label: label(a.name),
-      onSelect: () => (direct && power ? power.request(a.name) : void navigate(`${base}/manage`)),
-      disabledReason: direct && power?.disabled(a.name) ? power.reason(a.name) : undefined,
-      danger: true,
-    });
+  if (power) {
+    for (const name of power.offered) {
+      const a = detail.actions.find((x) => x.kind === "operation" && x.name === name);
+      if (!a) continue;
+      const why = a.available ? power.refusal(name) : unavailableText(a, detail.state);
+      items.push({ key: name, label: actionText(name), group: s.rd.menu.power, danger: true, onSelect: () => power.request(name), disabledReason: why || undefined });
+    }
   }
   for (const a of phaseActions(detail)) {
     items.push({
       key: a.name,
-      label: label(a.name),
+      label: actionText(a.name),
+      group: s.rd.menu.lifecycle,
       onSelect: () => onPhase(a.name),
       disabledReason: a.available ? undefined : reasonText(a, detail.state) || s.action.unavailable.notOffered,
       danger: a.name !== "resume",
     });
   }
+
+  const enter = detail.actions.find((x) => x.name === "maintenance-enter");
+  const exit = detail.actions.find((x) => x.name === "maintenance-exit");
+  // One button for both directions: leaving is offered while maintenance is active.
+  const maintenance = exit?.available ? exit : enter;
+  const showObserve = !!observeAction && detail.type !== "service" && (!remote || observeAction.available);
 
   return (
     <div className="row" role="group" aria-label={s.resource.actionsGroup}>
@@ -147,7 +159,7 @@ export function HeaderActions({
           {actionLabel(a.name)}
         </button>
       ))}
-      {observeAction && detail.type !== "service" && !isRemote(detail) && (
+      {showObserve && observeAction && (
         <button
           type="button"
           className="btn"
@@ -158,7 +170,18 @@ export function HeaderActions({
           {actionLabel("observe")}
         </button>
       )}
-      <ActionMenu items={items} />
+      {maintenance && !remote && (
+        <button
+          type="button"
+          className="btn"
+          disabled={!maintenance.available}
+          title={maintenance.available ? undefined : unavailableText(maintenance, detail.state)}
+          onClick={() => onMaintenance(maintenance.name === "maintenance-exit")}
+        >
+          {actionText(maintenance.name)}
+        </button>
+      )}
+      <MoreMenu items={items} />
     </div>
   );
 }

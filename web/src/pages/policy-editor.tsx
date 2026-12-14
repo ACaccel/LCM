@@ -1,33 +1,41 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { ApiError, client, isApiError, unwrap, yamlBody } from "../api/client";
-import { modulesQuery, nodeTypesQuery, policyQuery, qk } from "../api/queries";
+import { modulesQuery, nodeTypesQuery, policyQuery, policyVersionQuery, qk, runQuery } from "../api/queries";
 import type { Issue, PolicyDetail, ValidationResult } from "../api/types";
-import { ActionMenu } from "../components/action-menu";
-import type { MenuItem } from "../components/action-menu";
-import { ManagedBadges } from "../components/badges";
+import { Banner } from "../components/banner";
+import { ConfirmDialog } from "../components/confirm-dialog";
 import { ConflictDialog } from "../components/conflict-dialog";
-import { ConfirmDialog } from "../components/dialog";
+import { DiffView } from "../components/diff-view";
+import { useDrawerParam } from "../components/drawer";
+import { Segmented } from "../components/filter-chips";
 import { PolicyGraph } from "../components/graph";
-import { StatusLine } from "../components/status-line";
-import { useToast } from "../components/toast";
-import { ErrorBox, PageHead, Spinner } from "../components/ui";
 import { LeaveGuard } from "../components/leave-guard";
+import { MoreMenu } from "../components/more-menu";
+import type { MenuItem } from "../components/more-menu";
+import { PageHeader } from "../components/page-header";
+import { StatusBadge } from "../components/status-badge";
+import { useToast } from "../components/toast";
+import { ErrorBox, Spinner } from "../components/ui";
 import { IssueList } from "../components/validation";
 import { YamlEditor } from "../components/yaml-editor-lazy";
-import { docToYaml } from "../lib/yamldoc";
+import { notificationText, policyStanding, runOutcome, STANDING_STATE, triggersText } from "../lib/automation";
+import { formatWhen } from "../lib/time";
 import { policyTemplate } from "../lib/templates";
+import { docToYaml } from "../lib/yamldoc";
 import { addNode, connect, disconnect, removeNode, setLayout, uniqueNodeId } from "../policy/edit";
 import { autoLayout, mapIssues, nextPosition } from "../policy/issues";
 import type { ModelEdge, Position } from "../policy/model";
 import { s } from "../strings";
 import { useEditorText } from "./policy/editor-state";
-import { DeployReview } from "./policy/deploy-review";
 import { HistoryDialog } from "./policy/history-dialog";
 import { NodePanel, PolicySettings } from "./policy/node-panel";
 import { NodePicker } from "./policy/node-picker";
 import { ManualRunDialog } from "./policy/run-dialog";
+import { StatePanel } from "./policy/state-panel";
+import { usePolicyPause } from "./policy/use-pause";
 
 const NO_ISSUES: Issue[] = [];
 
@@ -41,6 +49,7 @@ async function fetchPolicyYaml(name: string): Promise<string> {
   return (await unwrap(client.GET("/export", { params: { query: { kind: "policy", name } }, parseAs: "text" }))) as string;
 }
 
+/** The editor of one policy: loads the stored text once, then hands it to the editor body. */
 export function PolicyEditorPage() {
   const { name = "" } = useParams();
   const [params] = useSearchParams();
@@ -81,29 +90,73 @@ export function PolicyEditorPage() {
       </div>
     );
   }
+  return <div className="page">{yamlQ.isError ? <ErrorBox error={yamlQ.error} onRetry={() => void yamlQ.refetch()} /> : <Spinner />}</div>;
+}
+
+/** The pill beside the title: where the policy stands in its life. */
+function standingPill(detail: PolicyDetail | undefined, version: number | null): ReactNode {
+  if (version === null) return <StatusBadge pill state="off" label={s.policies.status.unsaved} />;
+  if (!detail?.deployed) return <StatusBadge pill state="off" label={s.policies.status.draft} />;
+  const standing = policyStanding(detail);
+  if (standing === "paused") return <StatusBadge pill state="off" label={s.policies.paused} />;
+  return <StatusBadge pill state={STANDING_STATE[standing]} />;
+}
+
+/** One sentence on the policy: deployed version, what starts it, how it last went and where it notifies. */
+function Summary({ detail, version, dirty }: { detail: PolicyDetail | undefined; version: number | null; dirty: boolean }) {
+  const e = s.editor.summary;
+  const parts: ReactNode[] = [];
+  if (version === null) {
+    parts.push(e.new);
+  } else if (!detail?.deployed || detail.deployedVersion === null) {
+    parts.push(e.draft(version));
+  } else {
+    parts.push(detail.paused ? e.paused(detail.deployedVersion) : e.deployed(detail.deployedVersion));
+    parts.push(triggersText(detail.triggers));
+    parts.push(detail.lastRun ? e.lastRun(s.ui.status[runOutcome(detail.lastRun.status)], formatWhen(detail.lastRun.createdAt)) : e.neverRun);
+    if (detail.notifications.length > 0) parts.push(e.notifies(notificationText(detail.notifications)));
+  }
+  if (dirty) parts.push(<span key="dirty" className="au-unsaved">{s.editor.unsaved}</span>);
   return (
-    <div className="page">
-      {yamlQ.isError ? <ErrorBox error={yamlQ.error} onRetry={() => void yamlQ.refetch()} /> : <Spinner />}
-    </div>
+    <>
+      {parts.map((p, i) => (
+        <span key={i}>
+          {i > 0 && s.punct.clauses}
+          {p}
+        </span>
+      ))}
+    </>
   );
 }
 
-/** One sentence on where the policy stands: deployed, paused, a draft or not saved yet. */
-function EditorStatus({ detail, version }: { detail: PolicyDetail | undefined; version: number | null }) {
-  const e = s.editor;
-  if (version === null) return <StatusLine tone="neutral" headline={e.statusNew} />;
-  if (!detail?.deployed || detail.deployedVersion === null) return <StatusLine tone="neutral" headline={e.statusDraft(version)} />;
-  if (detail.paused) return <StatusLine tone="warn" headline={e.statusPaused(detail.deployedVersion)} />;
-  return <StatusLine tone="ok" headline={e.statusDeployed(detail.deployedVersion)} />;
+/** What the last run of the deployed version did at the selected node, with the way to its run. */
+function LastRunNote({ detail, node }: { detail: PolicyDetail | undefined; node: string }) {
+  const lastId = detail?.lastRun?.id;
+  const run = useQuery({ ...runQuery(lastId ?? ""), enabled: !!lastId });
+  // A run of an older version says nothing about the nodes of this one.
+  if (!run.data || run.data.version !== detail?.deployedVersion) return null;
+  const step = run.data.nodes.find((n) => n.id === node);
+  if (!step) return null;
+  return (
+    <p className="au-lastnode">
+      {s.editor.nodeLastRun}
+      {s.punct.colon}
+      <b>{s.run.stepResult[step.status] ?? step.status}</b>{" "}
+      <Link to={`/automation/runs?run=${encodeURIComponent(run.data.id)}`}>{s.editor.viewRun}</Link>
+    </p>
+  );
 }
 
 function EditorBody({ name, init }: { name: string; init: Init }) {
   const qc = useQueryClient();
   const toast = useToast();
+  const [params, setParams] = useSearchParams();
+  const panel = useDrawerParam("panel");
   const types = useQuery(nodeTypesQuery());
   // Warm the module list so module nodes validate without a later request.
   useQuery(modulesQuery());
   const detail = useQuery({ ...policyQuery(name), retry: false });
+  const pause = usePolicyPause();
 
   const { state, setText, apply, undo, canUndo } = useEditorText(init.text);
   const [baseline, setBaseline] = useState(init.text);
@@ -111,9 +164,17 @@ function EditorBody({ name, init }: { name: string; init: Init }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [tab, setTab] = useState<"props" | "yaml">("props");
   const [result, setResult] = useState<{ issues: Issue[]; warnings: Issue[]; valid?: boolean; sig: string } | null>(null);
-  const [dialog, setDialog] = useState<"run" | "history" | "undeploy" | "review" | null>(null);
+  const [dialog, setDialog] = useState<"run" | "history" | "undeploy" | "review" | null>(params.get("action") === "run" ? "run" : null);
   const [conflict, setConflict] = useState<{ current: number | undefined; stored: string } | null>(null);
   const [loadVersion, setLoadVersion] = useState<{ text: string; version: number } | null>(null);
+
+  // `?action=run` opens the manual run once; the address then goes back to the plain page.
+  useEffect(() => {
+    if (params.get("action") !== "run") return;
+    const next = new URLSearchParams(params);
+    next.delete("action");
+    setParams(next, { replace: true });
+  }, [params, setParams]);
 
   const dirty = state.text !== baseline;
   const model = useDeferredValue(state.model);
@@ -130,7 +191,10 @@ function EditorBody({ name, init }: { name: string; init: Init }) {
 
   const validate = useMutation({
     mutationFn: (): Promise<ValidationResult> => unwrap(client.POST("/validate", { body: state.text as never, ...yamlBody })),
-    onSuccess: (r) => setResult({ issues: r.issues, warnings: r.warnings, valid: r.valid, sig }),
+    onSuccess: (r) => {
+      setResult({ issues: r.issues, warnings: r.warnings, valid: r.valid, sig });
+      if (r.valid && r.warnings.length === 0) toast.success(s.editor.valid);
+    },
   });
 
   const save = useMutation({
@@ -167,13 +231,6 @@ function EditorBody({ name, init }: { name: string; init: Init }) {
     },
   });
 
-  const pause = useMutation({
-    mutationFn: (paused: boolean) => unwrap(client.POST(paused ? "/policies/{p}/resume" : "/policies/{p}/pause", { params: { path: { p: name } } })),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: qk.policy(name) });
-      void qc.invalidateQueries({ queryKey: qk.policies() });
-    },
-  });
   const undeploy = useMutation({
     mutationFn: () => unwrap(client.DELETE("/policies/{p}/deployment", { params: { path: { p: name } } })),
     onSuccess: () => {
@@ -236,76 +293,95 @@ function EditorBody({ name, init }: { name: string; init: Init }) {
   const current = state.parsed.ok ? docToYaml(state.parsed.doc.toJS()) : "";
 
   const saveError = save.error && !(isApiError(save.error) && (save.error.isConflict || save.error.issues.length > 0)) ? save.error : null;
-  // Saving deploys: over a running version, the change is reviewed first.
+  // Saving deploys: over a running version, the change is reviewed as a diff first.
   const deployedVersion = detail.data?.deployed ? detail.data.deployedVersion : null;
+  const deployed = !!detail.data?.deployed;
 
   const moreItems: MenuItem[] = [
-    { key: "run", label: s.editor.run, onSelect: () => setDialog("run") },
+    { key: "run", label: s.editor.run, onSelect: () => setDialog("run"), ...(deployed ? {} : { disabledReason: s.editor.runNotDeployed }) },
     { key: "history", label: s.editor.history, onSelect: () => setDialog("history") },
+    { key: "state", label: s.editor.state.menu, onSelect: () => panel.show("state") },
     ...(detail.data?.deployed
       ? [
-          { key: "pause", label: detail.data.paused ? s.editor.resume : s.editor.pause, onSelect: () => !pause.isPending && pause.mutate(detail.data.paused) },
+          { key: "pause", label: detail.data.paused ? s.editor.resume : s.editor.pause, onSelect: () => !pause.isPending && pause.mutate({ name, paused: detail.data.paused }) },
           { key: "undeploy", label: s.editor.undeploy, danger: true, onSelect: () => setDialog("undeploy") },
         ]
       : []),
   ];
 
+  const crumbs = [{ label: s.nav.automation, to: "/automation/policies" }, { label: s.policies.title, to: "/automation/policies" }];
+
   return (
     <div className="page">
-      <PageHead
+      <PageHeader
         title={name}
-        meta={
-          <div className="row">
-            <EditorStatus detail={detail.data} version={baseVersion} />
-            {detail.data && <ManagedBadges managedBy={detail.data.managedBy} />}
-          </div>
+        crumbs={crumbs}
+        status={standingPill(detail.data, baseVersion)}
+        summary={<Summary detail={detail.data} version={baseVersion} dirty={dirty} />}
+        actions={
+          <>
+            {canUndo && (
+              <button type="button" className="btn" title={s.editor.undoHint} onClick={undo}>
+                {s.editor.undoDelete}
+              </button>
+            )}
+            {types.isPending ? <Spinner label={s.editor.schemaLoading} /> : <NodePicker types={types.data ?? []} onAdd={(t) => addNodeOf(t)} />}
+            <button type="button" className="btn" disabled={validate.isPending || !state.parsed.ok} onClick={() => validate.mutate()}>
+              {validate.isPending ? s.editor.validating : s.editor.validate}
+            </button>
+            <button
+              type="button"
+              className="btn primary"
+              disabled={save.isPending || !state.parsed.ok || (!dirty && baseVersion !== null && deployed)}
+              onClick={() => {
+                save.reset();
+                setDialog("review");
+              }}
+            >
+              {save.isPending ? s.editor.saving : s.editor.save}
+            </button>
+            {baseVersion !== null && <MoreMenu items={moreItems} />}
+          </>
         }
-      >
-        {canUndo && (
-          <button type="button" className="btn" title={s.editor.undoHint} onClick={undo}>
-            {s.editor.undoDelete}
-          </button>
-        )}
-        <button type="button" className="btn" disabled={validate.isPending || !state.parsed.ok} onClick={() => validate.mutate()}>
-          {validate.isPending ? s.editor.validating : s.editor.validate}
-        </button>
-        <button
-          type="button"
-          className="btn primary"
-          disabled={save.isPending || !state.parsed.ok || (!dirty && baseVersion !== null && !!detail.data?.deployed)}
-          onClick={() => {
-            if (deployedVersion === null) {
-              save.mutate(baseVersion);
-              return;
-            }
-            save.reset();
-            setDialog("review");
-          }}
-        >
-          {save.isPending ? s.editor.saving : s.editor.save}
-        </button>
-        {baseVersion !== null && <ActionMenu items={moreItems} />}
-      </PageHead>
+      />
 
-      <div className="stack spaced">
-        {baseVersion === null && <div className="banner">{s.editor.newBanner}</div>}
-        {dirty && <div className="banner warn">{s.editor.unsaved}</div>}
-        {serverNewer !== null && <div className="banner warn">{s.editor.newerVersion(serverNewer)}</div>}
+      <div className="stack">
+        {baseVersion === null && <Banner tone="info">{s.editor.newBanner}</Banner>}
+        {serverNewer !== null && <Banner tone="warn">{s.editor.newerVersion(serverNewer)}</Banner>}
         {!state.parsed.ok && (
-          <div className="banner error" role="alert">
+          <Banner tone="bad">
             {s.editor.yamlError} <code>{state.parsed.error}</code>
-          </div>
+          </Banner>
+        )}
+        {shown && shown.valid === false && issueMap.all.length === 0 && <Banner tone="bad">{s.editor.invalid}</Banner>}
+        {issueMap.all.length > 0 && (
+          <Banner tone="bad" status={s.editor.issues}>
+            <ul>
+              {issueMap.all.map((m, i) => (
+                <li key={i}>
+                  {m.nodeId && (
+                    <button type="button" className="btn link" title={s.editor.clickToSelect} onClick={() => setSelected(m.nodeId ?? null)}>
+                      {m.nodeId}
+                    </button>
+                  )}{" "}
+                  {m.issue.path && <code>{m.issue.path}</code>}
+                  {m.issue.path ? ": " : ""}
+                  {m.issue.message}
+                </li>
+              ))}
+            </ul>
+          </Banner>
+        )}
+        {warningMap.all.length > 0 && (
+          <Banner tone="warn" status={s.editor.warnings}>
+            <IssueList issues={warningMap.all.map((m) => m.issue)} />
+          </Banner>
         )}
         <ErrorBox error={saveError ?? validate.error ?? pause.error ?? undeploy.error} />
       </div>
 
-      <div className="editor-toolbar">
-        {types.isPending ? <Spinner label={s.editor.schemaLoading} /> : <NodePicker types={types.data ?? []} onAdd={(t) => addNodeOf(t)} />}
-        <span className="meta">{s.editor.deleteHint}</span>
-      </div>
-
-      <div className="editor-grid">
-        <div>
+      <div className="au-editor">
+        <div className="au-canvas">
           {model ? (
             <PolicyGraph
               model={model}
@@ -322,68 +398,44 @@ function EditorBody({ name, init }: { name: string; init: Init }) {
           ) : (
             <ErrorBox error={new Error(state.parsed.ok ? s.editor.yamlError : state.parsed.error)} />
           )}
+          <p className="muted small">{s.editor.canvasHint}</p>
         </div>
-        <div className="panel side-pane">
-          <div className="tabs flush">
-            <button type="button" aria-selected={tab === "props"} onClick={() => setTab("props")}>
-              {s.editor.tabProps}
-            </button>
-            <button type="button" aria-selected={tab === "yaml"} onClick={() => setTab("yaml")}>
-              {s.editor.tabYaml}
-            </button>
+        <section className="au-side" aria-label={s.editor.props}>
+          <div className="au-side-h">
+            <Segmented<"props" | "yaml">
+              label={s.editor.props}
+              options={[
+                { value: "props", label: s.editor.tabProps },
+                { value: "yaml", label: s.editor.tabYaml },
+              ]}
+              value={tab}
+              onChange={setTab}
+            />
           </div>
-          <div className="body">
+          <div className="au-side-b">
             {tab === "yaml" ? (
               <YamlEditor value={state.text} onChange={setText} ariaLabel={s.common.policyYaml} minHeight={380} />
             ) : selectedNode ? (
-              <NodePanel
-                node={selectedNode}
-                schema={schemas.get(selectedNode.type)}
-                issues={issueMap.byNode.get(selectedNode.id) ?? []}
-                allIds={model?.nodes.map((n) => n.id) ?? []}
-                apply={apply}
-                onRename={(from, to) => setSelected((cur) => (cur === from ? to : cur))}
-                onDelete={() => deleteElements([selectedNode.id], [])}
-              />
+              <>
+                <LastRunNote detail={detail.data} node={selectedNode.id} />
+                <NodePanel
+                  node={selectedNode}
+                  schema={schemas.get(selectedNode.type)}
+                  issues={issueMap.byNode.get(selectedNode.id) ?? []}
+                  allIds={model?.nodes.map((n) => n.id) ?? []}
+                  apply={apply}
+                  onRename={(from, to) => setSelected((cur) => (cur === from ? to : cur))}
+                  onDelete={() => deleteElements([selectedNode.id], [])}
+                />
+              </>
             ) : model ? (
               <PolicySettings model={model} spec={spec} apply={apply} issues={issueMap.document} />
             ) : null}
           </div>
-        </div>
+        </section>
       </div>
 
-      <h3>{s.editor.results}</h3>
-      <div className="stack" aria-live="polite">
-        {shown && shown.valid !== undefined && <div className={`banner ${shown.valid ? "ok" : "error"}`}>{shown.valid ? s.editor.valid : s.editor.invalid}</div>}
-        {issueMap.all.length > 0 && (
-          <div className="banner error">
-            {s.editor.issues}
-            <ul>
-              {issueMap.all.map((m, i) => (
-                <li key={i}>
-                  {m.nodeId && (
-                    <button type="button" className="btn link" title={s.editor.clickToSelect} onClick={() => setSelected(m.nodeId ?? null)}>
-                      {m.nodeId}
-                    </button>
-                  )}{" "}
-                  {m.issue.path && <code>{m.issue.path}</code>}
-                  {m.issue.path ? ": " : ""}
-                  {m.issue.message}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-        {warningMap.all.length > 0 && (
-          <div className="banner warn">
-            {s.editor.warnings}
-            <IssueList issues={warningMap.all.map((m) => m.issue)} />
-          </div>
-        )}
-        {!shown && compileWarnings.length === 0 && <p className="meta">{s.editor.noIssues}</p>}
-      </div>
-
-      {dialog === "run" && <ManualRunDialog policy={name} triggers={triggers} deployed={!!detail.data?.deployed} onClose={() => setDialog(null)} />}
+      {dialog === "run" && <ManualRunDialog policy={name} triggers={triggers} deployed={deployed} onClose={() => setDialog(null)} />}
       {dialog === "history" && (
         <HistoryDialog
           name={name}
@@ -396,8 +448,8 @@ function EditorBody({ name, init }: { name: string; init: Init }) {
           }}
         />
       )}
-      {dialog === "review" && deployedVersion !== null && (
-        <DeployReview
+      {dialog === "review" && (
+        <DeployDialog
           name={name}
           deployedVersion={deployedVersion}
           current={current}
@@ -408,7 +460,17 @@ function EditorBody({ name, init }: { name: string; init: Init }) {
         />
       )}
       {dialog === "undeploy" && (
-        <ConfirmDialog title={s.editor.undeploy} confirmLabel={s.editor.undeploy} body={s.editor.confirmUndeploy} danger busy={undeploy.isPending} error={undeploy.error} onClose={() => setDialog(null)} onConfirm={() => undeploy.mutate()} />
+        <ConfirmDialog
+          title={s.editor.undeployTitle(name)}
+          tier="preview"
+          confirmLabel={s.editor.undeployConfirm}
+          body={s.editor.confirmUndeploy}
+          danger
+          busy={undeploy.isPending}
+          error={undeploy.error}
+          onClose={() => setDialog(null)}
+          onConfirm={() => undeploy.mutate()}
+        />
       )}
       {loadVersion && (
         <ConfirmDialog
@@ -437,7 +499,61 @@ function EditorBody({ name, init }: { name: string; init: Init }) {
           onClose={() => setConflict(null)}
         />
       )}
+      {panel.value === "state" && <StatePanel policy={name} onClose={panel.close} />}
       <LeaveGuard when={dirty} />
     </div>
+  );
+}
+
+/**
+ * The confirmation of "Save and deploy": over a running version it shows
+ * what changes against that version; a first deployment says what happens.
+ * `current` is in docToYaml form, so the diff shows content and not YAML style.
+ */
+function DeployDialog({
+  name,
+  deployedVersion,
+  current,
+  busy,
+  error,
+  onConfirm,
+  onClose,
+}: {
+  name: string;
+  deployedVersion: number | null;
+  current: string;
+  busy: boolean;
+  error: unknown;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const q = useQuery({ ...policyVersionQuery(name, deployedVersion ?? 0), enabled: deployedVersion !== null });
+  if (deployedVersion === null) {
+    return (
+      <ConfirmDialog
+        title={s.editor.deployTitle(name)}
+        tier="preview"
+        confirmLabel={s.editor.deployConfirm}
+        body={s.editor.deployFirstNote}
+        busy={busy}
+        error={error}
+        onClose={onClose}
+        onConfirm={onConfirm}
+      />
+    );
+  }
+  return (
+    <ConfirmDialog
+      title={s.editor.reviewDeploy(deployedVersion)}
+      tier="diff"
+      confirmLabel={s.editor.deployConfirm}
+      body={s.editor.reviewDeployNote}
+      diff={q.isPending ? <Spinner /> : q.isError ? <ErrorBox error={q.error} onRetry={() => void q.refetch()} /> : <DiffView before={docToYaml(q.data.document)} after={current} />}
+      disabled={q.isPending || q.isError}
+      busy={busy}
+      error={error}
+      onClose={onClose}
+      onConfirm={onConfirm}
+    />
   );
 }

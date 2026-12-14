@@ -1,19 +1,36 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import type { ReactNode } from "react";
+import { Link } from "react-router";
 import { isApiError } from "../../api/client";
 import { applyHostAction, hostOperationQuery, hostOperationsQuery, previewHostAction, sk } from "../../api/security";
-import type { HostAction, HostPreview, HostSettings, HostStatus } from "../../api/security";
-import { Dialog } from "../../components/dialog";
-import { ErrorBox, Field, Spinner } from "../../components/ui";
+import type { HostAction, HostOperation, HostPreview, HostSettings, HostStatus } from "../../api/security";
+import { Banner } from "../../components/banner";
+import { Card } from "../../components/card";
+import { ConfirmDialog } from "../../components/confirm-dialog";
+import { EmptyState } from "../../components/empty-state";
+import { Fold } from "../../components/fold";
+import { StatusBadge } from "../../components/status-badge";
+import type { StatusTone } from "../../components/status-badge";
+import { Time } from "../../components/time";
+import { ErrorBox, Spinner } from "../../components/ui";
 import { useNow } from "../../hooks";
+import { newRequestId } from "../../lib/request-id";
 import { s, sec } from "../../strings";
 import { clearAttempt, readAttempt, saveAttempt } from "./attempts";
 import type { Attempt } from "./attempts";
-import { MutationError, UnknownReport, showTime } from "./shared";
+import { MutationError, UnknownReport } from "./shared";
 
 /** Starts a preview; resolves to the error that stopped it, or null once the preview dialog is open. */
 export type BeginHostAction = (action: HostAction, settings: HostSettings, reason: string) => Promise<unknown>;
+
+export interface HostControls {
+  /** Preview with a written reason, then the review dialog. */
+  begin: BeginHostAction;
+  /** A harmless action with a fixed reason: preview and apply in one step, no dialog. */
+  direct: (action: HostAction) => Promise<void>;
+  busy: boolean;
+}
 
 interface Prepared {
   preview: HostPreview;
@@ -24,13 +41,28 @@ interface Prepared {
 /** Operation states after which the browser record of an attempt can be dropped. */
 const SETTLED_STATES = ["succeeded", "failed", "awaiting-local-approval"];
 
+const OPERATION_TONE: Record<HostOperation["state"], StatusTone> = {
+  prepared: "info",
+  running: "info",
+  succeeded: "ok",
+  failed: "bad",
+  indeterminate: "warn",
+  "awaiting-local-approval": "warn",
+};
+
+/** The state of a host operation as a badge. */
+export function OperationBadge({ state }: { state: HostOperation["state"] }) {
+  return <StatusBadge tone={OPERATION_TONE[state]} label={sec.machine.editor.operationStates[state]} />;
+}
+
 /**
  * Runs host actions as preview, review and apply. The attempt is stored
  * before the apply request leaves, so a lost response can be queried after a
  * reload instead of being sent again.
  */
-export function HostActions({ host, children }: { host: HostStatus; children: (begin: BeginHostAction, busy: boolean) => ReactNode }) {
+export function HostActions({ host, children }: { host: HostStatus; children: (controls: HostControls) => ReactNode }) {
   const key = `lcm:security:host-attempt:${host.machineId}`;
+  const t = sec.machine;
   const [attempt, setAttempt] = useState<Attempt | null>(() => readAttempt(key));
   const [prepared, setPrepared] = useState<Prepared | null>(null);
   const [storageError, setStorageError] = useState("");
@@ -38,8 +70,7 @@ export function HostActions({ host, children }: { host: HostStatus; children: (b
   const qc = useQueryClient();
   const preview = useMutation({
     mutationFn: (input: { action: HostAction; settings: HostSettings; reason: string; expectedDigest: string }) =>
-      previewHostAction({ requestId: crypto.randomUUID(), ...input }),
-    onSuccess: (value, variables) => setPrepared({ preview: value, reason: variables.reason, digest: variables.expectedDigest }),
+      previewHostAction({ requestId: newRequestId(), ...input }),
   });
   const apply = useMutation({
     mutationFn: (value: Attempt) => applyHostAction({ requestId: value.requestId, previewHash: value.previewHash ?? "", reason: value.reason }),
@@ -49,32 +80,49 @@ export function HostActions({ host, children }: { host: HostStatus; children: (b
     },
   });
 
+  /** Stores the attempt before the request leaves; false when the browser refuses to keep it. */
+  function start(value: Attempt): boolean {
+    try {
+      saveAttempt(key, value);
+    } catch {
+      setStorageError(sec.storageError);
+      return false;
+    }
+    setAttempt(value);
+    apply.mutate(value);
+    return true;
+  }
+
   async function begin(action: HostAction, settings: HostSettings, reason: string): Promise<unknown> {
     if (reason.trim() === "" || attempt) return null;
     try {
-      await preview.mutateAsync({ action, settings, reason: reason.trim(), expectedDigest: host.effectiveDigest });
+      const value = await preview.mutateAsync({ action, settings, reason: reason.trim(), expectedDigest: host.effectiveDigest });
+      setPrepared({ preview: value, reason: reason.trim(), digest: host.effectiveDigest });
       return null;
     } catch (error) {
       return error;
     }
   }
+  async function direct(action: HostAction) {
+    if (attempt) return;
+    setStorageError("");
+    try {
+      const value = await preview.mutateAsync({ action, settings: {}, reason: t.editor.checkReason, expectedDigest: host.effectiveDigest });
+      start({ requestId: value.requestId, previewHash: value.previewHash, reason: t.editor.checkReason });
+    } catch {
+      // The failed preview shows below.
+    }
+  }
   function confirm() {
     if (!prepared || Date.parse(prepared.preview.expiresAt) <= Date.now() || prepared.digest !== host.effectiveDigest) return;
-    const value = { requestId: prepared.preview.requestId, previewHash: prepared.preview.previewHash, reason: prepared.reason };
-    try {
-      saveAttempt(key, value);
-    } catch {
-      setStorageError(sec.storageError);
-      return;
-    }
-    setAttempt(value);
-    apply.mutate(value);
+    start({ requestId: prepared.preview.requestId, previewHash: prepared.preview.previewHash, reason: prepared.reason });
   }
   function closeAttempt() {
     try {
       clearAttempt(key);
       setAttempt(null);
       apply.reset();
+      preview.reset();
     } catch {
       setStorageError(sec.storageError);
     }
@@ -82,53 +130,54 @@ export function HostActions({ host, children }: { host: HostStatus; children: (b
 
   const settled = operation.data !== undefined && SETTLED_STATES.includes(operation.data.state);
   const missing = isApiError(operation.error) && operation.error.status === 404;
+  const op = operation.data;
   return (
     <div className="stack">
-      {children(begin, Boolean(attempt) || preview.isPending || apply.isPending)}
-      {storageError && (
-        <p className="banner error" role="alert">
-          {storageError}
-        </p>
-      )}
+      {storageError && <Banner tone="bad">{storageError}</Banner>}
+      {!attempt && preview.error && !prepared && <MutationError error={preview.error} />}
       {attempt && (
-        <section className="panel stack">
-          <h3>{sec.operation}</h3>
-          <p>
-            {sec.operationId}{s.punct.colon}<code>{attempt.requestId}</code>
-          </p>
-          <p className="meta">{sec.retainAttempt}</p>
-          {operation.data ? (
+        <Banner
+          tone={op ? (op.state === "failed" ? "bad" : op.state === "succeeded" ? "info" : "warn") : "warn"}
+          status={op ? t.editor.operationStates[op.state] : sec.notReported}
+          actions={
             <>
-              <p role="status">{sec.operationStates[operation.data.state]}</p>
-              <p>{operation.data.reason}</p>
-              <p className="meta">
-                {operation.data.actor} · {showTime(operation.data.updatedAt)}
-              </p>
-              {operation.data.error && <p className="banner error">{operation.data.error}</p>}
-              <UnknownReport value={operation.data.result} />
+              <button type="button" className="btn small" disabled={operation.isFetching} onClick={() => void operation.refetch()}>
+                {t.operation.query}
+              </button>
+              {missing && (
+                <button type="button" className="btn small" disabled={apply.isPending || !host.available} onClick={() => apply.mutate(attempt)}>
+                  {t.operation.apply}
+                </button>
+              )}
+              {settled && (
+                <button type="button" className="btn small" onClick={closeAttempt}>
+                  {t.operation.close}
+                </button>
+              )}
+            </>
+          }
+        >
+          <b>{t.operation.title}</b>
+          {op ? (
+            <>
+              <span className="muted">{sec.area.sep}{op.actorName ?? op.actor}</span>
+              {op.error && <div className="muted small">{op.error}</div>}
             </>
           ) : (
-            <p className="banner warn">{sec.uncertain}</p>
+            <div className="muted small">{sec.uncertain}</div>
           )}
+          <div className="muted small">{t.operation.keep}</div>
           <ErrorBox error={operation.error} />
           <MutationError error={apply.error} />
-          <div className="row">
-            <button type="button" className="btn" disabled={operation.isFetching} onClick={() => void operation.refetch()}>
-              {sec.queryOperation}
-            </button>
-            {missing && (
-              <button type="button" className="btn" disabled={apply.isPending || !host.available} onClick={() => apply.mutate(attempt)}>
-                {sec.applyHost}
-              </button>
-            )}
-            {settled && (
-              <button type="button" className="btn" onClick={closeAttempt}>
-                {sec.close}
-              </button>
-            )}
-          </div>
-        </section>
+          <Fold summary={t.operation.details}>
+            <p className="small">
+              {t.operation.id}{s.punct.colon}<code>{attempt.requestId}</code>
+            </p>
+            {op && <UnknownReport value={op.result} />}
+          </Fold>
+        </Banner>
       )}
+      {children({ begin, direct, busy: Boolean(attempt) || preview.isPending || apply.isPending })}
       {prepared && (
         <PreviewDialog
           prepared={prepared}
@@ -137,11 +186,13 @@ export function HostActions({ host, children }: { host: HostStatus; children: (b
           error={apply.error}
           onConfirm={confirm}
           onClose={() => {
-            if (!apply.isPending) setPrepared(null);
+            if (!apply.isPending) {
+              setPrepared(null);
+              apply.reset();
+            }
           }}
         />
       )}
-      <HostOperations />
     </div>
   );
 }
@@ -161,106 +212,79 @@ function PreviewDialog({
   onConfirm: () => void;
   onClose: () => void;
 }) {
+  const t = sec.machine;
   const now = useNow(true);
-  const [confirmed, setConfirmed] = useState(false);
   const expired = Date.parse(prepared.preview.expiresAt) <= now || prepared.digest !== host.effectiveDigest;
   const capable = host.available && host.capabilities.some((item) => item.action === prepared.preview.action && item.enabled);
   return (
-    <Dialog
-      title={sec.previewTitle}
+    <ConfirmDialog
+      title={t.editor.applyTitle}
+      tier="preview"
+      confirmLabel={t.editor.apply}
+      busy={busy}
+      disabled={expired || !capable}
+      onConfirm={onConfirm}
       onClose={onClose}
-      pending={busy}
-      footer={
-        <>
-          <button className="btn" type="button" disabled={busy} onClick={onClose}>
-            {sec.cancel}
-          </button>
-          <button className="btn primary" type="button" disabled={busy || !confirmed || expired || !capable} onClick={onConfirm}>
-            {sec.applyHost}
-          </button>
-        </>
+      body={
+        <div className="stack">
+          <p>
+            <b>{t.editor.titles[prepared.preview.action]}</b>
+          </p>
+          <p className="muted small">
+            {sec.drawer.reason}{s.punct.colon}{prepared.reason}
+          </p>
+          <UnknownReport value={prepared.preview.changes} />
+          <p className="muted small">
+            {t.editor.expires("")}
+            <Time at={prepared.preview.expiresAt} />
+          </p>
+          {prepared.preview.requiresLocalApproval && <Banner tone="warn">{t.editor.localApproval}</Banner>}
+          {expired && <Banner tone="warn">{t.editor.stale}</Banner>}
+          <MutationError error={error} />
+        </div>
       }
-    >
-      <div className="stack">
-        <p>
-          <code>{prepared.preview.action}</code> · <code>{host.machineId}</code>
-        </p>
-        <p>{prepared.reason}</p>
-        <UnknownReport value={prepared.preview.changes} />
-        <p className="meta">
-          {sec.previewExpires}{s.punct.colon}{showTime(prepared.preview.expiresAt)}
-        </p>
-        {prepared.preview.requiresLocalApproval && <p className="banner warn">{sec.localApproval}</p>}
-        {expired && <p className="banner warn">{sec.previewStale}</p>}
-        <label className="check">
-          <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
-          {sec.confirmHost}
-        </label>
-        <MutationError error={error} />
-      </div>
-    </Dialog>
+    />
   );
 }
 
-/** The operation history as one line about the latest one; the full list opens from it. */
-export function HostOperations() {
+const action = (value: HostAction) => sec.machine.editor.actions[value] ?? value;
+const AUDIT_ACTION = "/history/audit?action=security.host.apply";
+
+/**
+ * The host changes made through the console, newest first, as one card. The
+ * helper manages one host, so the list is that host's.
+ */
+export function HostChanges({ machineName, limit }: { machineName?: string; limit?: number }) {
   const q = useInfiniteQuery(hostOperationsQuery());
-  const rows = q.data?.pages.flatMap((page) => page.items) ?? [];
-  const latest = rows[0];
-  const t = sec.ui.host;
+  const t = sec.hosts;
+  const rows = (q.data?.pages.flatMap((page) => page.items) ?? []).slice(0, limit);
   return (
-    <section className="stack">
+    <Card title={t.changeLog} note={machineName ? t.changeLogNote : undefined} right={<Link to={AUDIT_ACTION}>{t.auditAll}</Link>} flush>
       {q.isPending && <Spinner />}
       <ErrorBox error={q.error} onRetry={() => void q.refetch()} />
-      {q.data && !latest && (
-        <p className="meta">
-          {sec.operations}
-          {s.punct.colon}
-          {sec.operationEmpty}
-        </p>
-      )}
-      {latest && (
-        <details className="operations">
-          <summary>
-            <b>{sec.operations}</b>
-            <span className="meta">{t.latestOperation(showTime(latest.updatedAt), t.actions[latest.action] ?? latest.action, sec.operationStates[latest.state])}</span>
-          </summary>
+      {q.data && rows.length === 0 && <EmptyState title={t.changeLogEmpty} />}
+      {rows.length > 0 && (
+        <ul className="sec-list">
           {rows.map((item) => (
-            <details key={item.id}>
-              <summary>
-                {sec.operationStates[item.state]} · {t.actions[item.action] ?? item.action} · {showTime(item.updatedAt)}
-              </summary>
-              <dl className="kv">
-                <dt>{sec.operationId}</dt>
-                <dd>
-                  <code>{item.id}</code>
-                </dd>
-                <dt>{sec.reason}</dt>
-                <dd>{item.reason}</dd>
-                <dt>{sec.updated}</dt>
-                <dd>
-                  {item.actor} · {showTime(item.updatedAt)}
-                </dd>
-              </dl>
-              {item.error && <p className="banner error">{item.error}</p>}
-              <UnknownReport value={item.result} />
-            </details>
+            <li key={item.id}>
+              <OperationBadge state={item.state} />
+              <div className="grow">
+                <div className="name">{machineName ? t.changeLine(machineName, action(item.action)) : action(item.action)}</div>
+                <div className="muted small">{t.changeBy(item.actorName ?? item.actor, item.reason)}</div>
+                {item.error && <div className="muted small">{item.error}</div>}
+              </div>
+              <Time at={item.updatedAt} />
+            </li>
           ))}
-          {q.hasNextPage && (
-            <button type="button" className="btn" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>
-              {sec.more}
-            </button>
-          )}
-        </details>
+        </ul>
       )}
-    </section>
-  );
-}
-
-export function Reason({ id, value, onChange }: { id: string; value: string; onChange: (value: string) => void }) {
-  return (
-    <Field label={sec.reason} htmlFor={id}>
-      <input id={id} required value={value} onChange={(e) => onChange(e.target.value)} />
-    </Field>
+      {q.hasNextPage && limit === undefined && (
+        <div className="sec-more">
+          <button type="button" className="btn small" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>
+            {sec.more}
+          </button>
+        </div>
+      )}
+    </Card>
   );
 }

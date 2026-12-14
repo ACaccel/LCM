@@ -35,7 +35,7 @@ const PAGES: { to: string; label: () => string }[] = [
   { to: "/automation", label: () => s.nav.automation },
   { to: "/security", label: () => s.nav.security },
   { to: "/history", label: () => s.nav.history },
-  ...(["tokens", "sources", "ownership", "locks", "connections", "account"] as const).map((tab) => ({
+  ...(["account", "api", "notifications"] as const).map((tab) => ({
     to: `/settings/${tab}`,
     label: () => s.palette.settingsPage(s.settings.tabs[tab]),
   })),

@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/ACaccel/lcm/internal/client"
-	"github.com/ACaccel/lcm/internal/configsync"
+	"github.com/ACaccel/lcm/internal/docapply"
 )
 
 // applyResult is a document result of POST /apply.
@@ -22,8 +22,6 @@ type applyResult struct {
 	Reason   string         `json:"reason"`
 	Issues   []issueMessage `json:"issues"`
 	Warnings []issueMessage `json:"warnings"`
-	Conflict bool           `json:"conflict"`
-	Drifted  bool           `json:"drifted"`
 	Path     string         `json:"path"`
 }
 
@@ -44,7 +42,6 @@ func (a *app) apply(ctx context.Context, args []string) error {
 	var files multiFlag
 	fs.Var(&files, "f", "file or directory of documents to apply; repeatable, \"-\" reads standard input")
 	dry := fs.Bool("dry-run", false, "validate and show the changes without applying them")
-	force := fs.Bool("force", false, "also apply resources that a config source owns (they stay owned and show as drifted)")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return err
@@ -67,9 +64,6 @@ func (a *app) apply(ctx context.Context, args []string) error {
 	if *dry {
 		q.Set("dryRun", "true")
 	}
-	if *force {
-		q.Set("force", "true")
-	}
 	var out struct {
 		Items []applyResult `json:"items"`
 	}
@@ -89,7 +83,7 @@ func (a *app) apply(ctx context.Context, args []string) error {
 		}
 		a.printResult(r)
 		counts[r.Action]++
-		if r.Action == "failed" || r.Action == "skipped" {
+		if r.Action == "failed" {
 			problems++
 		}
 	}
@@ -98,7 +92,7 @@ func (a *app) apply(ctx context.Context, args []string) error {
 		mode = " (dry run)"
 	}
 	var parts []string
-	for _, act := range []string{"create", "update", "unchanged", "skipped", "failed"} {
+	for _, act := range []string{"create", "update", "unchanged", "failed"} {
 		if counts[act] > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", counts[act], act))
 		}
@@ -143,7 +137,7 @@ func (a *app) export(ctx context.Context, args []string) error {
 	q := url.Values{}
 	if len(pos) == 1 {
 		kind, name, _ := strings.Cut(pos[0], "/")
-		if _, err := configsync.ParseKind(kind); err != nil {
+		if _, err := docapply.ParseKind(kind); err != nil {
 			return usagef("export: %v (got %q)", err, kind)
 		}
 		q.Set("kind", kind)

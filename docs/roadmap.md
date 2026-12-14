@@ -84,12 +84,6 @@ Support availability and latency targets, rolling-window error budgets, console 
 
 Reuse existing checks and external metric sources; do not grow into a full metrics database or dashboard platform. Acceptance covers window computation and policy behavior when data is insufficient.
 
-### Git PRs from the console
-
-Turn console edits to Git-managed documents into a pull request, keeping ownership, drift, conflict handling and optimistic locking. Use a separate checkout and a new branch; never write to the source branch or touch the operator's working directory.
-
-This can be developed independently of SLOs and replay once the document and ownership contracts are stable. Verify concurrent Git changes, stale versions, insufficient permission, secret masking, and that a failed PR creation loses no edits. Until it is delivered, `lcm export` is the way back to Git.
-
 ## Optional: MCP and AI management
 
 Off by default. MCP and AI management must never become a dependency of ordinary machine management or deterministic policy execution.
@@ -120,7 +114,6 @@ Behavior-neutral; handle as needed:
 
 - The resource detail DTO still carries `machine`, `router` and `service` fields per type.
 - The resource list still reads each service's deployed version one by one, and the overview still reads state one by one.
-- Machine and router action availability still queries Git ownership directly.
 
 ## Evaluated, not planned
 

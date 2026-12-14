@@ -1,0 +1,403 @@
+/* Resource list, batch bar, relation graph and the add-resource wizard. */
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.push-left {
+  margin-right: auto;
+}
+
+.rl .grow {
+  flex: 1;
+}
+
+.rl-bad {
+  color: var(--bad);
+}
+
+.rl-warn {
+  color: var(--warn);
+}
+
+.rl-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.rl-toolbar .ui-chips {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.rl-toolbar .rl-search {
+  width: 240px;
+  height: 32px;
+  flex: none;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+}
+
+.rl-search::placeholder {
+  color: var(--subtle);
+}
+
+.rl-toolbar .btn[aria-pressed="true"] {
+  background: var(--accent-weak);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+/* Table */
+.rl-table .name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rl-table .name a {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.rl-table .name a:hover {
+  color: var(--accent);
+}
+
+.rl-table .name .rl-sec {
+  padding: 0 7px;
+  border-radius: 10px;
+  background: var(--bad-bg);
+  color: var(--bad);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.rl-table .rl-metric {
+  font-size: 13.5px;
+}
+
+.rl-table .rl-act {
+  display: inline-block;
+  max-width: 22ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+
+.rl-table .rl-check {
+  width: 32px;
+  text-align: center;
+}
+
+.rl-table .rl-n {
+  margin-left: 6px;
+  font-weight: 400;
+}
+
+.rl-table td.st-col {
+  width: 92px;
+}
+
+.rl-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 8px var(--space-3);
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.rl-fold {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.rl-fold::before {
+  content: "▸ ";
+}
+
+.rl-fold:hover {
+  color: var(--text);
+}
+
+/* Batch bar */
+.rl-bulk {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rl-bulk-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 8px var(--space-3);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent-weak);
+}
+
+.rl-bulk-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rl-bulk-label input {
+  width: 150px;
+}
+
+.rl-bulk-note {
+  margin: 0;
+}
+
+.rl-bulk-error {
+  color: var(--bad);
+}
+
+/* Relation graph */
+.topo-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.topo-help {
+  margin: 0;
+  padding: 8px var(--space-4);
+}
+
+.topo-edges {
+  margin: 0;
+  padding-left: 20px;
+}
+
+/* Add-resource wizard */
+.add {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.add-steps {
+  display: flex;
+  gap: 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+
+.add-steps li[aria-current="step"] {
+  color: var(--accent);
+  font-weight: 650;
+}
+
+.add-review {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.add-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.add-sect h3 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+
+.add-facts {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  font-size: 13.5px;
+}
+
+.add-facts > div {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 12px;
+}
+
+.add-facts dt {
+  color: var(--muted);
+}
+
+.add-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.add-grants {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.add-grants li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 9px var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+
+.add-grants li:last-child {
+  border-bottom: 0;
+}
+
+.add-choices {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.add-choices > legend {
+  padding: 0;
+  margin-bottom: var(--space-2);
+  font-weight: 600;
+}
+
+.add-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-2);
+}
+
+.add-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: 10px var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.add-choice:hover {
+  border-color: var(--border-strong);
+}
+
+.add-choice.selected {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+}
+
+.add-choice input {
+  margin-top: 3px;
+}
+
+.add-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.add-section > h3 {
+  margin: 0;
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+
+.add-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.add-grid .field {
+  max-width: none;
+}
+
+.add-grid > .span-2 {
+  grid-column: span 2;
+}
+
+.add-grid > .span-3 {
+  grid-column: span 3;
+}
+
+.add-grid > .span-4 {
+  grid-column: span 4;
+}
+
+.add-grid > .span-5 {
+  grid-column: span 5;
+}
+
+.add-grid > .span-6 {
+  grid-column: span 6;
+}
+
+.add-grid > .span-7 {
+  grid-column: span 7;
+}
+
+.add-grid > .span-8 {
+  grid-column: span 8;
+}
+
+.add-grid > .span-9 {
+  grid-column: span 9;
+}
+
+.add-grid > .span-12 {
+  grid-column: 1 / -1;
+}
+
+.add-grid > div:has(> .check) {
+  align-self: end;
+}
+
+.add-adv {
+  padding-top: var(--space-2);
+}
+
+@media (max-width: 960px) {
+  .add-review {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .add-grid > div {
+    grid-column: 1 / -1;
+  }
+}

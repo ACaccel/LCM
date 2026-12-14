@@ -34,19 +34,6 @@ func TestEntryMessage(t *testing.T) {
 			"timeline.health", map[string]string{"previous": "healthy", "health": "down"}},
 		{"alert", catalog.Entry{Kind: "alert", Data: map[string]any{"data": map[string]any{"alert": "DiskFull", "status": "firing"}}},
 			"timeline.alert", map[string]string{"alert": "DiskFull", "status": "firing"}},
-		{"conflict", catalog.Entry{Kind: catalog.KindConfigConflict, Data: map[string]any{"source": "infra", "commit": sha, "path": "a.yaml", "adopt": false}},
-			"timeline.configConflict", map[string]string{"source": "infra", "commit": sha[:12], "path": "a.yaml"}},
-		{"adopt", catalog.Entry{Kind: catalog.KindConfigConflict, Data: map[string]any{"source": "infra", "commit": sha, "path": "a.yaml", "adopt": true}},
-			"timeline.configAdopt", map[string]string{"source": "infra", "commit": sha[:12], "path": "a.yaml"}},
-		{"resolved", catalog.Entry{Kind: catalog.KindConfigConflict, Data: map[string]any{"source": "infra", "resolved": true, "reason": catalog.ConflictReleased}},
-			"timeline.configResolved", map[string]string{"source": "infra", "reason": catalog.ConflictReleased}},
-		{"invalid", catalog.Entry{Kind: catalog.KindConfigInvalid, Data: map[string]any{"source": "infra", "commit": sha, "path": "a.yaml", "issues": "spec: required"}},
-			"timeline.configInvalid", map[string]string{"source": "infra", "commit": sha[:12], "path": "a.yaml", "issues": "spec: required"}},
-		// Entries written before the data carried what a code needs keep
-		// their English summary only.
-		{"legacy conflict", catalog.Entry{Kind: catalog.KindConfigConflict, Data: map[string]any{"source": "infra", "commit": sha, "path": "a.yaml"}}, "", map[string]string{}},
-		{"legacy resolved", catalog.Entry{Kind: catalog.KindConfigConflict, Data: map[string]any{"source": "infra", "resolved": true}}, "", map[string]string{}},
-		{"legacy invalid", catalog.Entry{Kind: catalog.KindConfigInvalid, Data: map[string]any{"source": "infra"}}, "", map[string]string{}},
 		{"unknown kind", catalog.Entry{Kind: "something.new", Data: map[string]any{}}, "", map[string]string{}},
 	}
 	for _, c := range cases {

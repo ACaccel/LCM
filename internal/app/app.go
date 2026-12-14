@@ -25,9 +25,9 @@ import (
 	"github.com/ACaccel/lcm/internal/catalog"
 	"github.com/ACaccel/lcm/internal/clock"
 	"github.com/ACaccel/lcm/internal/config"
-	"github.com/ACaccel/lcm/internal/configsync"
 	"github.com/ACaccel/lcm/internal/connection"
 	"github.com/ACaccel/lcm/internal/deployhelper"
+	"github.com/ACaccel/lcm/internal/docapply"
 	"github.com/ACaccel/lcm/internal/engine"
 	"github.com/ACaccel/lcm/internal/enroll"
 	"github.com/ACaccel/lcm/internal/events"
@@ -197,8 +197,8 @@ type App struct {
 	Registry       *node.Registry
 	Engine         *engine.Engine
 	Triggers       *trigger.Manager
-	// ConfigSync applies documents and syncs config sources (policy-as-code).
-	ConfigSync *configsync.Syncer
+	// DocApply applies and exports documents.
+	DocApply *docapply.Applier
 	// Retention bounds document versions, finished operations and
 	// failed-login audit entries across components.
 	Retention *retention.Pruner
@@ -357,11 +357,9 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err er
 	}
 	ready("monitor", "concurrency", cfg.MonitorConcurrency)
 
-	// The phase guard refuses to unmanage a resource a config source owns;
-	// it reads ownership inside the phase change and needs no Syncer.
 	a.Resources, err = resource.New(resource.Config{
 		DB: a.DB, Gate: a.Maintenance, Audit: a.Audit, Clock: clk, Log: log.With("component", "resource"),
-		Checks: a.Monitor, Phases: configsync.PhaseGuard{},
+		Checks: a.Monitor,
 	})
 	if err != nil {
 		return nil, err
@@ -538,18 +536,13 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err er
 	}
 	ready("engine", "policies", len(a.Engine.Plans()))
 
-	// The sync loop starts in Run, after recovery, so that a pulled
-	// document never races a recovering run.
-	a.ConfigSync, err = configsync.New(configsync.Config{
-		Resources: a.Resources, Gate: a.Maintenance,
-		DB: a.DB, Audit: a.Audit, Catalog: a.Catalog, Modules: a.Modules, Engine: a.Engine,
-		Checks: a.Monitor, Bus: a.Bus, Runner: o.runner, Git: cfg.Git, Dir: cfg.SourcesPath(),
-		Clock: clk, Log: log.With("component", "configsync"),
+	a.DocApply, err = docapply.New(docapply.Config{
+		Resources: a.Resources, Gate: a.Maintenance, Audit: a.Audit, Modules: a.Modules, Engine: a.Engine,
+		Checks: a.Monitor, Log: log.With("component", "docapply"),
 	})
 	if err != nil {
 		return nil, err
 	}
-	ready("configsync", "dir", cfg.SourcesPath())
 
 	// Reconcile first: it corrects lifecycle states that a crash left
 	// untrue, and runs recovered by the engine act on those states at once.
@@ -568,9 +561,9 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err er
 	a.automationReady = make(chan struct{})
 	if cfg.AutomationOff {
 		// Neither interrupted runs nor deployed policies are restored, and
-		// automationReady stays open, so triggers and config sync (and with
+		// automationReady stays open, so triggers (and with
 		// them self-deploy) never start.
-		log.Warn("automation is off (" + config.EnvAutomation + "=off): policies, triggers and config sync do not run")
+		log.Warn("automation is off (" + config.EnvAutomation + "=off): policies and triggers do not run")
 	} else if err := a.Engine.Recover(ctx); errors.Is(err, engine.ErrRecoveryDeferred) {
 		a.recoveryDeferred.Store(true)
 		log.Info("automation recovery deferred until maintenance exits")
@@ -622,7 +615,7 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err er
 		Version: info.Version, CookieSecure: cfg.CookieSecure, Now: clk.Now, Clock: clk,
 		Catalog: a.Catalog, Manager: a.Manager, Monitor: a.Monitor, Engine: a.Engine, Triggers: a.Triggers,
 		Modules: a.Modules, State: a.State, Locks: a.Locks, Registry: a.Registry, Secrets: a.Secrets,
-		ConfigSync: a.ConfigSync, Events: a.Events, Context: a.ctx, GitHubWebhookSecret: cfg.GitHubWebhookSecret,
+		DocApply: a.DocApply, Events: a.Events, Context: a.ctx, GitHubWebhookSecret: cfg.GitHubWebhookSecret,
 	})
 	// The API keeps its own middleware chain; the console is static files
 	// and needs none of it.
@@ -715,7 +708,7 @@ func (a *App) Run(ctx context.Context) error {
 			fn()
 		}()
 	}
-	a.log.Info("starting background loops", "loops", []string{"triggers", "machines", "routers", "lock releaser", "monitor sync", "config sync", "retention", "reconcile", "ingress routes"})
+	a.log.Info("starting background loops", "loops", []string{"triggers", "machines", "routers", "lock releaser", "monitor sync", "retention", "reconcile", "ingress routes"})
 	afterRecovery := func(fn func(context.Context)) {
 		select {
 		case <-runCtx.Done():
@@ -731,7 +724,7 @@ func (a *App) Run(ctx context.Context) error {
 		spawn("security observations", func() {
 			every(runCtx, a.Clock, time.Minute, nil, func(ctx context.Context) {
 				actorCtx := auth.WithActor(ctx, auth.Actor{Kind: auth.KindSystem, ID: "security", Name: "security"})
-				if err := a.Security.Poll(actorCtx, a.Machines, a.Monitor); err != nil && ctx.Err() == nil {
+				if err := a.Security.Poll(actorCtx, a.Machines); err != nil && ctx.Err() == nil {
 					a.log.Warn("security observation reconciliation failed", "error", err)
 				}
 				if err := a.Security.EndQuiet(actorCtx); err != nil && ctx.Err() == nil {
@@ -752,7 +745,6 @@ func (a *App) Run(ctx context.Context) error {
 	spawn("monitor sync", func() {
 		every(runCtx, a.Clock, monitorSyncInterval, a.syncer.kick, a.syncer.syncQuietly)
 	})
-	spawn("config sync", func() { afterRecovery(a.ConfigSync.Run) })
 	spawn("retention", func() {
 		every(runCtx, a.Clock, a.Config.PruneInterval, nil, a.retentionJobs)
 	})
@@ -849,9 +841,6 @@ func (a *App) Close(ctx context.Context) error {
 		}
 		if a.Triggers != nil {
 			a.Triggers.Close()
-		}
-		if a.ConfigSync != nil {
-			a.ConfigSync.Close()
 		}
 		if a.Engine != nil {
 			if err := a.Engine.Close(ctx); err != nil {

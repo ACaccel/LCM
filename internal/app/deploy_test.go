@@ -16,7 +16,7 @@ import (
 	"github.com/ACaccel/lcm/deploy"
 	"github.com/ACaccel/lcm/internal/catalog"
 	"github.com/ACaccel/lcm/internal/config"
-	"github.com/ACaccel/lcm/internal/configsync"
+	"github.com/ACaccel/lcm/internal/docapply"
 	"github.com/ACaccel/lcm/internal/templates"
 )
 
@@ -142,11 +142,11 @@ func TestDeployPolicyIsTheTemplateRendering(t *testing.T) {
 // `lcm apply` would, and expects both to be created without findings.
 func TestDeployDocumentsApply(t *testing.T) {
 	h := newHarness(t)
-	var docs []configsync.Document
+	var docs []docapply.Document
 	for _, name := range []string{"lcm-self.service.yaml", "lcm-auto-deploy.yaml"} {
-		docs = append(docs, configsync.SplitDocuments(name, readDeploy(t, name))...)
+		docs = append(docs, docapply.SplitDocuments(name, readDeploy(t, name))...)
 	}
-	results, err := h.app.ConfigSync.Apply(h.ctx, docs, configsync.Options{})
+	results, err := h.app.DocApply.Apply(h.ctx, docs, docapply.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestDeployDocumentsApply(t *testing.T) {
 		t.Fatalf("results = %+v, want two", results)
 	}
 	for _, r := range results {
-		if r.Action != configsync.ActionCreate || len(r.Issues) > 0 || len(r.Warnings) > 0 {
+		if r.Action != docapply.ActionCreate || len(r.Issues) > 0 || len(r.Warnings) > 0 {
 			t.Errorf("%s/%s: %s %s issues=%v warnings=%v", r.Kind, r.Name, r.Action, r.Reason, r.Issues, r.Warnings)
 		}
 	}

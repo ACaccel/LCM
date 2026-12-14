@@ -1,81 +1,399 @@
-.security-console { max-width: 1400px; }
-/* Counters are a compact strip of label and value, not cards: they are read at a glance and rarely compared. */
-.security-metrics { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 0; }
-.security-metric { display: grid; gap: 1px; min-width: 0; }
-.security-metric strong { font-size: 16px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.security-report { max-height: 360px; overflow: auto; }
-.security-history { margin: 0; padding-left: 22px; display: grid; gap: 12px; }
-.security-history p { margin: 3px 0; overflow-wrap: anywhere; }
-.security-fields { border: 0; padding: 0; margin: 0; display: grid; gap: 16px; min-width: 0; }
-.security-console .kv dd { overflow-wrap: anywhere; }
-.security-console .table input { min-width: 90px; max-width: 160px; }
-.security-console form > .btn { justify-self: start; }
-@media (max-width: 650px) { .security-console .filters > .field { width: 100%; } .security-console .kv { grid-template-columns: 1fr; gap: 4px; } }
-/* Labels sit on one line whatever the control below them is: inputs, selects and date pickers share a height and the row aligns to the top. */
-.security-console .filters { align-items: flex-start; }
-.security-console .filters :is(input, select) { box-sizing: border-box; height: 32px; }
+/* Security area and the security tab of a resource. Colours and spacing come from the tokens in base.css. */
 
-/* Security console (console-ux): needs-attention list, grouped records, host panels */
-.security-console section > h3 { margin: 0 0 8px; }
-.security-console h3 .count { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--muted); color: var(--muted-foreground); font-size: 11.5px; font-weight: 600; text-align: center; }
-.security-console .d-idle { background: var(--muted-foreground); opacity: 0.6; }
-.security-console .ck { color: var(--success); font-weight: 700; flex: none; }
-.security-console .state-line { display: flex; align-items: center; gap: 6px; margin: 0; }
-.security-console .state-line .dot { margin-top: 0; }
-.record-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
-.record-list > li { border-bottom: 1px solid var(--border); }
-.record-list > li:last-child { border-bottom: 0; }
-.record-list summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 9px 12px; cursor: pointer; list-style: none; }
-.record-list summary::-webkit-details-marker { display: none; }
-.record-list summary::after { content: "▸"; color: var(--muted-foreground); margin-left: auto; }
-.record-list details[open] > summary::after { content: "▾"; }
-.record-list summary .dot { margin-top: 0; flex: none; }
-.record-list summary .title { flex: 1 1 14em; min-width: 0; overflow-wrap: anywhere; }
-.record-list summary .counts { white-space: nowrap; }
-.record-incidents { padding: 0 12px 10px 32px; display: grid; gap: 6px; }
-.record-incidents ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.record-incidents li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
-.record-incidents li .dot { margin-top: 0; }
-.operations > summary { display: flex; flex-wrap: wrap; gap: 4px 10px; cursor: pointer; }
-.operations details { margin: 6px 0 0 12px; }
-.preset-choice { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; }
-.preset-choice legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
-.preset-choice .check { align-items: flex-start; }
-.preset-settings { margin-left: 26px; }
-@media (max-width: 650px) { .record-incidents { padding-left: 12px; } }
-/* Host settings: a setting's controls, reason and preview button sit on as few lines as the width allows. */
-.setting-form { display: grid; gap: 10px; }
-.security-console .num-input { width: 6em; }
-.profile-choice { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; }
-.table.compact { width: auto; }
-.table.compact td, .table.compact th { padding-top: 4px; padding-bottom: 4px; vertical-align: middle; }
-.inline-fields { display: flex; flex-wrap: wrap; gap: 8px 12px; }
-.inline-fields > .field { margin: 0; }
+.security-console {
+  max-width: 1400px;
+}
 
-/* Data collection strip above the protections it feeds; problem sources are listed openly in columns, each with what to do. */
-.collect-strip { display: grid; gap: 6px; padding: 10px 14px; border: 1px dashed var(--border); border-radius: var(--radius); background: var(--muted); min-width: 0; }
-.collect-strip > .meta, .collect-strip .state-summary { margin: 0; }
-.collect-strip .disclosure, .collect-strip details { margin: 0; }
-.collector-problems { list-style: none; margin: 4px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 8px 16px; }
-.source-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 20px; }
-.source-list .dot { margin-top: 0; }
-.collector-problems li { padding-left: 10px; border-left: 3px solid var(--warning); overflow-wrap: anywhere; }
-/* The incident dialog: what happened on the left, the handling on the right; one column on narrow screens. */
-.incident-view { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr); gap: 20px; align-items: start; }
-.incident-view h3 { margin: 0; }
-.incident-meaning { margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--muted); display: grid; gap: 2px; }
-.handling-choice { border: 0; padding: 0; margin: 0; display: grid; gap: 6px; min-width: 0; }
-.handling-choice legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
-.state-word { display: inline-flex; align-items: center; gap: 6px; }
-.state-word .dot { margin-top: 0; }
-@media (max-width: 760px) { .incident-view { grid-template-columns: minmax(0, 1fr); } }
-.incident-what .state-summary { margin: 0; }
-.record-list .state-word { flex: 0 0 min(24em, 100%); flex-wrap: wrap; }
-/* Protection cards and the two notification cards share a row height, so a short card does not leave a ragged edge. */
-.host-cards .card-grid, .notify-cards .card-grid { align-items: stretch; }
-/* Traffic figures: one tile each, filling the row. */
-.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 10px; }
-.stat-tile { display: grid; gap: 2px; align-content: start; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); min-width: 0; }
-.stat-tile strong { font-size: 22px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.sec-tone.bad {
+  color: var(--bad);
+}
 
-.notify-cards .card-head { margin-bottom: 8px; }
+.sec-tone.warn {
+  color: var(--warn);
+}
+
+.sec-num {
+  font-variant-numeric: tabular-nums;
+}
+
+input.sec-num {
+  width: 6em;
+}
+
+.sec-machine-select {
+  min-width: 160px;
+}
+
+.sec-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.sec-toolbar select {
+  width: auto;
+  min-width: 140px;
+}
+
+.sec-pad {
+  padding: var(--space-3) var(--space-4);
+  margin: 0;
+}
+
+/* Lists of records inside a flush card: a badge, the title and detail, then a time or a button. */
+.sec-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.sec-list > li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.sec-list > li:first-child {
+  border-top: 0;
+}
+
+.sec-list > li.sel {
+  background: var(--accent-weak);
+}
+
+.sec-list > li > .status {
+  flex: 0 0 9em;
+}
+
+.sec-list .what,
+.sec-list .grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.sec-list .sub {
+  color: var(--muted);
+  font-size: var(--fs-small);
+  overflow-wrap: anywhere;
+}
+
+.sec-more {
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+/* Tables */
+.sec-table .sub {
+  color: var(--muted);
+  font-size: var(--fs-small);
+}
+
+.sec-table tr.sec-row-open {
+  cursor: pointer;
+}
+
+button.sec-row-open {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+button.sec-row-open:hover .name {
+  color: var(--accent);
+}
+
+.sec-members > td {
+  padding: 0;
+  background: var(--sunken);
+}
+
+.sec-member-list {
+  padding: var(--space-2) var(--space-4) var(--space-3) var(--space-6);
+}
+
+.sec-member-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.sec-member-list li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.sec-member-list li.sel {
+  color: var(--accent);
+}
+
+/* A closed line at the bottom of a card: "routine records are under Routine", router note, remote note. */
+.sec-fold-line {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  border: 0;
+  border-top: 1px solid var(--border);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-small);
+  text-align: left;
+}
+
+button.sec-fold-line {
+  cursor: pointer;
+}
+
+button.sec-fold-line:hover {
+  color: var(--text);
+}
+
+.sec-fold-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.sec-fold-card > summary {
+  padding: var(--space-3) var(--space-4);
+}
+
+.sec-error {
+  color: var(--bad);
+  margin: 0;
+}
+
+.sec-row-note {
+  padding: var(--space-2) var(--space-4);
+}
+
+/* Incident drawer */
+.sec-drawer {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.sec-drawer h3,
+.sec-h3 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--fs-heading);
+}
+
+.sec-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1) var(--space-4);
+  margin: var(--space-3) 0 0;
+}
+
+.sec-facts dt {
+  color: var(--muted);
+}
+
+.sec-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.sec-options {
+  display: grid;
+  gap: var(--space-2);
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.sec-options legend {
+  padding: 0;
+  margin-bottom: var(--space-2);
+  font-weight: 600;
+}
+
+.sec-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.sec-opt.on {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+}
+
+.sec-opt .sub {
+  display: block;
+  color: var(--muted);
+  font-size: var(--fs-small);
+}
+
+.sec-opt .block {
+  display: block;
+}
+
+.sec-history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+
+.sec-history p {
+  margin: var(--space-1) 0 0;
+  overflow-wrap: anywhere;
+}
+
+.sec-saved {
+  margin: 0;
+  color: var(--ok);
+}
+
+.sec-report {
+  max-height: 360px;
+  overflow: auto;
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--sunken);
+  font-family: var(--mono);
+  font-size: var(--fs-small);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Data collection and protection details */
+.sec-problems {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: var(--space-2) var(--space-4);
+}
+
+.sec-problems li {
+  padding-left: var(--space-3);
+  border-left: 3px solid var(--warn);
+  overflow-wrap: anywhere;
+}
+
+.sec-sources {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-5);
+}
+
+.sec-outcome {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.sec-outcome > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.sec-outcome > li:first-child {
+  border-top: 0;
+}
+
+.sec-outcome b {
+  font-variant-numeric: tabular-nums;
+}
+
+.security-console .block {
+  display: block;
+}
+
+.security-console input[type="number"] {
+  max-width: 10em;
+}
+
+.security-console .t input:not([type="checkbox"]) {
+  min-width: 90px;
+  max-width: 160px;
+}
+
+.sec-split {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr);
+  align-items: start;
+}
+
+@media (max-width: 1100px) {
+  .sec-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The security tab of a resource: incidents in the wide column, status and settings in the narrow one. */
+.security-console.sec-tab {
+  max-width: none;
+}
+
+.sec-side .ui-banner {
+  margin-bottom: 0;
+}
+
+.sec-side .sec-protections {
+  gap: var(--space-4);
+}
+
+.sec-side .sec-about {
+  padding-bottom: var(--space-2);
+}
+
+/* A setting row stacks its name above its value in the narrow column, with the action at the right. */
+.sec-side .ui-set {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "l a"
+    "v a";
+  gap: 2px var(--space-3);
+}
+
+.sec-side .ui-set .l {
+  grid-area: l;
+  font-size: var(--fs-small);
+}
+
+.sec-side .ui-set .v {
+  grid-area: v;
+}
+
+.sec-side .ui-set .a {
+  grid-area: a;
+  align-self: center;
+  max-width: 11em;
+  text-align: right;
+}
+
+.sec-side .sec-tech {
+  grid-template-columns: minmax(0, 1fr);
+}

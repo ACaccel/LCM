@@ -8,7 +8,7 @@ This page covers how LCM turns security observations into incidents and notifica
 
 Security integration is disabled by default. When enabled, the observation pipeline does three things:
 
-- It reconciles the persisted observations of the local machine and the existing health checks of services.
+- It reconciles the persisted observations of the local machine.
 - It accepts sanitized collector input, from the local machine and from [remote machines](#collectors-on-remote-machines) through their agent.
 - It persists incidents, with optional bounded delivery to [notification channels](#notification-channels).
 
@@ -140,12 +140,12 @@ The webhook channel posts one JSON event per incident revision to a URL of your 
 
 ## Incidents
 
-A one-minute reconciler reads the current persisted machine snapshots and service check results. Notification delivery runs in a separate worker, so channel timeouts cannot delay observation.
+A one-minute reconciler reads the current persisted machine snapshots. Notification delivery runs in a separate worker, so channel timeouts cannot delay observation.
 
-- Machine resource alerts reuse the machine document's consecutive samples and recovery hysteresis. A service's configured check failure thresholds stay authoritative.
+- Machine resource alerts reuse the machine document's consecutive samples and recovery hysteresis.
 - CPU or memory pressure never causes automatic blocking.
 - Two consecutive minute polls with missing, unknown or stale machine observations produce a separate monitoring-gap incident.
-- Service observations older than twice their check interval (at least one minute) are classified as gaps, not attacks. They too need two minute polls, to avoid startup noise.
+- A service's health is not an incident. Its health changes and missing checks are reported by the health monitor, on the resource page and in the activity feed, so they never open or notify a security incident.
 - Raw monitor failure messages are not forwarded.
 - Progress checkpoints and incident conditions survive restarts. The reconciler works from current state, not from replaying history or the lossy event bus.
 - A machine and its services keep separate identities. Incident timestamps and immutable machine ids let you compare an incident with their monitoring history.
@@ -167,7 +167,7 @@ Pending updates keep the latest revision even when ingestion races a delivery at
 
 ### Removed services
 
-When a service resource is unmanaged, reconciliation retires its existing episodes for the configured machine, cancels pending delivery and frees the active condition capacity. The history of a retired episode says `retired`, which does not assert that the service recovered.
+When a service resource is unmanaged, reconciliation retires its existing episodes for the configured machine, cancels pending delivery and frees the active condition capacity. The history of a retired episode says `retired`, which does not assert that the service recovered. Episodes of source `service` that an earlier version opened are retired the same way, since nothing recovers them any more.
 
 External ingestion still cannot reference an unknown service. An HTTP request already in flight at retirement may complete, but its late result cannot restore a cancelled queue or overwrite the retirement state.
 
@@ -179,13 +179,13 @@ Every incident is recorded and listed. Its tier, fixed when it opens, decides wh
 |---|---|---|
 | `immediate` | When it opens. | Audited changes to accounts, ssh, sudoers or cron. Deploy, systemd and nginx changes not attributed to LCM. AIDE changes or errors. Audit records lost, audit disabled or rules missing. Collector queue loss. |
 | `sustained` | Only if still firing after the grace period (default 15 minutes). | Collector backlogs, overdue or missing reports, unreadable inputs. Machine resource pressure and observation gaps. Nginx server errors. Collector conditions this server does not know yet. |
-| `record` | Never. | LCM's own changes to deploy, systemd and nginx files (`change:<category>:lcm`). Probes. Short collection gaps (truncation, rotation, capacity, parse, oversize, partial, traffic metrics). Nginx dry-run observations. A clean AIDE check. Service health, which monitor alerts already report. |
+| `record` | Never. | LCM's own changes to deploy, systemd and nginx files (`change:<category>:lcm`). Probes. Short collection gaps (truncation, rotation, capacity, parse, oversize, partial, traffic metrics). Nginx dry-run observations. A clean AIDE check. |
 
 - Under `important`, an ongoing incident notifies again only for the recovery of an announced episode or a rise in severity. A sustained condition that recovers within its grace period sends nothing.
 - The `all` preset notifies for every incident at or above the minimum severity. Updates are coalesced to once per cooldown (default 15 minutes); recovery and rising severity bypass the cooldown.
 - Audited changes and the collector's one-shot gaps never report a recovery. Their incidents end after a day without a new report: the state becomes `ended`, and a later report opens a new incident. The collector's own status lists a gap as a problem only until it has not recurred for 10 minutes.
 - An unacknowledged `immediate` incident stays on the home page's attention list after it ends, until someone acknowledges it ([Console](console.md#home)).
-- The console groups incidents per condition (`GET /api/v1/security/incident-groups`, optionally for one `machineId`), so a backlog that cleared 40 times in a week on one machine is one row with counts.
+- The console groups incidents per condition (`GET /api/v1/security/incident-groups`, optionally for one `machineId` or one `service`), so a backlog that cleared 40 times in a week on one machine is one row with counts.
 - Incident titles and details are message codes that the console translates. The collector's English summary stays available.
 
 ## Origin of audited changes
@@ -231,7 +231,7 @@ LCM's own changes get the fingerprint `change:<category>:lcm`; other changes kee
 | `eventId`, `fingerprint` | 1 to 100 characters from `[A-Za-z0-9._:-]`, starting with a letter or digit. |
 | `machineId` | A managed immutable machine id. The server validates it. |
 | `service` | Optional. A registered service name; an unknown service is refused. |
-| `source` | `nginx`, `auditd`, `aide` or `collector`. `machine` and `service` are reserved for native observations. |
+| `source` | `nginx`, `auditd`, `aide` or `collector`. `machine` and `service` are reserved for native observations; LCM no longer opens `service` incidents, but earlier ones remain in the history. |
 | `status` | `firing` or `resolved`. |
 | `severity` | `info`, `warning` or `critical`. |
 | `summary` | 1 to 500 printable characters. |
@@ -277,7 +277,7 @@ Do not submit raw logs, query strings, bodies, cookies, tokens or command output
 
 ### Traffic queries
 
-`GET /api/v1/security/traffic` lists observations. Filters are machine, service (`__unassigned__` selects no service), category and time. `GET /api/v1/security/traffic/series` groups them into buckets of 60, 300, 900 or 3600 seconds.
+`GET /api/v1/security/traffic` lists observations. Filters are machine, service (`__unassigned__` selects no service), category and time. `GET /api/v1/security/traffic/series` groups them into buckets of 60, 300, 900 or 3600 seconds, and `GET /api/v1/security/traffic/services` sums them per service over a range of at most seven days.
 
 - A series needs complete contained observations, covers at most seven days and at most 1000 UTC buckets.
 - Counters belong to the bucket where their observation starts. Latency averages use sum over request count; maxima use the source maxima.
@@ -361,6 +361,7 @@ Handling is stored apart from detection: acknowledgement, notes and silence keep
 - An update that omits the preset or grace period keeps the stored values.
 - Immutable root enablement and channel configuration take precedence over persisted preferences.
 - Disabling delivery cancels the queue; enabling it does not replay the cancelled history.
+- A change that makes LCM notify less is announced to the channels once, directly and outside the queue: turning notifications off, moving from `all` to `important`, or within one preset a higher minimum severity, a longer cooldown or a longer grace period. The message is an event with source `lcm` and fingerprint `notification-settings` that names the operator and the reason; it is not stored as an incident. Whoever receives the alerts therefore learns that they were silenced. The audit entry `security.settings.notice` records whether every channel accepted it; a failed send is not retried and does not undo the change.
 - Recovery updates stay eligible for incidents that were already delivered, even below the minimum firing severity.
 - Collector-supplied fingerprints cannot bypass severity filtering.
 - Destinations and credentials can be neither edited nor read through the console.

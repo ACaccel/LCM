@@ -50,4 +50,21 @@ describe("shell command palette", () => {
     await userEvent.click(screen.getByRole("button", { name: new RegExp(s.palette.hintLabel) }));
     expect(await screen.findByRole("dialog")).toBeTruthy();
   });
+
+  it("orders the entries in two groups with a divider, and puts settings at the bottom above the status and account", () => {
+    setup();
+    const nav = screen.getByRole("navigation", { name: s.nav.main });
+    const labels = Array.from(nav.querySelectorAll("a.navlink")).map((a) => a.textContent);
+    expect(labels).toEqual([s.nav.home, s.nav.resources, s.nav.automation, s.nav.security, s.nav.history, s.nav.settings]);
+    const groups = Array.from(nav.querySelectorAll(".nav-group"));
+    expect(groups).toHaveLength(2);
+    expect(groups[0]!.querySelector("hr")).toBeNull();
+    expect(groups[1]!.querySelector("hr")).toBeTruthy();
+    const settings = screen.getByRole("link", { name: s.nav.settings });
+    expect(settings.closest(".nav-group")).toBeNull();
+    const foot = nav.querySelector(".nav-foot")!;
+    expect(settings.compareDocumentPosition(foot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Group headings are not shown.
+    expect(nav.querySelectorAll("h1, h2, h3")).toHaveLength(0);
+  });
 });

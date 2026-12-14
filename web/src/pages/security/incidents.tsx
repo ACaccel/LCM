@@ -1,48 +1,38 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link, useSearchParams } from "react-router";
-import { attentionQuery } from "../../api/queries";
+import type { ReactNode } from "react";
+import { useSearchParams } from "react-router";
+import { attentionQuery, resourcesQuery } from "../../api/queries";
 import { incidentGroupsQuery, incidentsQuery, securitySettingsQuery } from "../../api/security";
 import type { IncidentFilter, IncidentGroup } from "../../api/security";
-import type { AttentionItem } from "../../api/types";
-import { AttentionList } from "../../components/attention-list";
-import { ChipFilter } from "../../components/chip-filter";
-import { Empty, ErrorBox, Field, Spinner, Tag } from "../../components/ui";
+import { Card } from "../../components/card";
+import { useDrawerParam } from "../../components/drawer";
+import { EmptyState } from "../../components/empty-state";
+import { FilterChips } from "../../components/filter-chips";
+import { StatusBadge } from "../../components/status-badge";
+import { Time } from "../../components/time";
+import { ErrorBox, Field, Spinner } from "../../components/ui";
 import { useTick } from "../../hooks";
-import { formatTime, toLocalInput } from "../../lib/format";
+import { toLocalInput } from "../../lib/format";
 import { translate } from "../../lib/messages";
 import { sec, secLabels } from "../../strings";
-import { AcknowledgeDialog, IncidentDialog, StateWord } from "./incident-details";
-import { DEFAULT_GRACE_SECONDS, incidentStatus } from "./incident-status";
-import { MachineSelect, pickOption, severities, sources, states, useMachineNames } from "./shared";
+import { IncidentDrawer } from "./incident-drawer";
+import { DEFAULT_GRACE_SECONDS, IncidentBadge, groupTag, incidentStatus, tierText } from "./incident-status";
+import { pickOption, severities, sources, states, useMachines } from "./shared";
+import { pendingIncidents } from "./summary";
 
 /** The records cover this long unless a time range is chosen. */
 const DEFAULT_RANGE_MS = 7 * 86_400_000;
 const HOUR_MS = 3_600_000;
 
 type Chip = "all" | "important" | "routine";
-type RecordTag = "important" | "routine" | "expected";
-type TagText = keyof typeof sec.ui.records.tags;
-
-/** What a row's tag says: when the condition notifies, so the tag explains itself. */
-export function tagText(group: Pick<IncidentGroup, "tier" | "fingerprint">): TagText {
-  if (group.tier === "immediate") return "important";
-  if (group.tier === "sustained") return "sustained";
-  return group.fingerprint.endsWith(":lcm") ? "expected" : "record";
-}
-
-/** Important ones notify when they open; LCM's own changes are expected, everything else is routine. */
-export function groupTag(group: Pick<IncidentGroup, "tier" | "fingerprint">): RecordTag {
-  const text = tagText(group);
-  return text === "important" ? "important" : text === "expected" ? "expected" : "routine";
-}
 
 const toISO = (value: string): string | undefined => (value ? new Date(value).toISOString() : undefined);
 
-function filterFromParams(params: URLSearchParams, machineId: string): IncidentFilter {
+export function filterFromParams(params: URLSearchParams, machineId: string, service?: string): IncidentFilter {
   return {
     machineId: machineId || undefined,
-    service: params.get("service") || undefined,
+    service: service ?? (params.get("service") || undefined),
     source: pickOption(sources, params.get("source")),
     severity: pickOption(severities, params.get("severity")),
     state: pickOption(states, params.get("state")),
@@ -51,87 +41,173 @@ function filterFromParams(params: URLSearchParams, machineId: string): IncidentF
   };
 }
 
-/** Whether a group passes the advanced filters; the groups endpoint only takes the time range itself. */
+/** Whether a group passes the filters the groups endpoint does not take itself (the time range, machine and service it does). */
 export function matchesFilter(group: IncidentGroup, filter: IncidentFilter): boolean {
   const latest = group.latest;
   if (filter.source && group.source !== filter.source) return false;
-  if (filter.service) {
-    if (filter.service === "__unassigned__" ? group.service !== "" : !group.service.includes(filter.service)) return false;
-  }
-  if (filter.machineId && latest.machineId !== filter.machineId) return false;
   if (filter.severity && latest.severity !== filter.severity) return false;
   if (filter.state && (filter.state === "firing" ? group.firing === 0 : latest.state !== filter.state)) return false;
   return true;
 }
 
-export function SecurityIncidents({ machineId }: { machineId: string }) {
-  const [params, setParams] = useSearchParams();
-  const id = params.get("incident");
-  function closeDetails() {
-    const next = new URLSearchParams(params);
-    next.delete("incident");
-    setParams(next);
-  }
+/** The grace period the server applies, for telling which incidents still need handling. */
+function useGraceSeconds(): number {
+  const settings = useQuery(securitySettingsQuery());
+  return settings.data?.graceSeconds ?? DEFAULT_GRACE_SECONDS;
+}
+
+/** The incidents tab of the area: what waits for handling, then the records of the last week. */
+export function IncidentsTab({ machineId }: { machineId: string }) {
   return (
     <div className="stack">
-      <NeedsAttention />
-      <RecentRecords machineId={machineId} />
-      {id && <IncidentDialog id={id} onClose={closeDetails} />}
+      <PendingIncidents machineId={machineId} title={sec.incidents.pendingTitle} />
+      <RecentIncidents machineId={machineId} />
+      <DrawerHost />
     </div>
   );
 }
 
-function NeedsAttention() {
+/** The incident drawer of the page; it opens from `?incident=`. */
+export function DrawerHost() {
+  const drawer = useDrawerParam("incident");
+  if (!drawer.value) return null;
+  return <IncidentDrawer key={drawer.value} id={drawer.value} onClose={drawer.close} />;
+}
+
+/** Incidents waiting for handling, from the server's attention list, each with the button that opens the drawer. */
+export function PendingIncidents({ machineId, title, note }: { machineId: string; title: string; note?: ReactNode }) {
   const q = useQuery(attentionQuery());
-  const [acknowledging, setAcknowledging] = useState<AttentionItem | null>(null);
-  const items = (q.data?.items ?? []).filter((item) => item.kind === "security");
-  const machines = useMachineNames();
-  const t = sec.ui.attention;
+  const drawer = useDrawerParam("incident");
+  const machines = useMachines();
+  const items = pendingIncidents(q.data?.items, machineId);
+  if (q.isPending) return <Spinner />;
+  if (q.isError) return <ErrorBox error={q.error} onRetry={() => void q.refetch()} />;
+  if (items.length === 0) return null;
   return (
-    <section aria-labelledby="security-attention">
-      <h3 id="security-attention">
-        {t.title} {items.length > 0 && <span className="count">{items.length}</span>}
-      </h3>
-      {q.isPending && <Spinner />}
-      <ErrorBox error={q.error} onRetry={() => void q.refetch()} />
-      {q.data && items.length === 0 && <p className="banner ok">{t.empty}</p>}
-      {items.length > 0 && (
-        <AttentionList
-          items={items}
-          href={(item) => `/security/incidents?incident=${encodeURIComponent(item.ref)}`}
-          where={(item) => (machines.several && item.machineId ? machines.name(item.machineId) : undefined)}
-          actions={(item) => (
-            <button type="button" className="btn small" onClick={() => setAcknowledging(item)}>
-              {sec.acknowledge}
-            </button>
-          )}
-        />
-      )}
-      {acknowledging && (
-        <AcknowledgeDialog
-          id={acknowledging.ref}
-          title={translate(acknowledging.title)}
-          detail={acknowledging.detail.message ? translate(acknowledging.detail) : ""}
-          onClose={() => setAcknowledging(null)}
-        />
-      )}
-    </section>
+    <Card title={title} right={note} flush>
+      <ul className="sec-list" aria-label={title}>
+        {items.map((item) => {
+          const detail = item.detail.message ? translate(item.detail) : "";
+          const place = machines.several && !machineId && item.machineId ? machines.name(item.machineId) : undefined;
+          return (
+            <li key={item.id} className={drawer.value === item.ref ? "sel" : undefined}>
+              <StatusBadge state={item.severity === "critical" ? "bad" : "warn"} label={sec.incidents.status.pending} />
+              <div className="what">
+                <b>{translate(item.title)}</b>
+                <div className="sub">{[place, detail].filter(Boolean).join(sec.area.sep)}</div>
+              </div>
+              <Time at={item.since} />
+              <button type="button" className="btn small" onClick={() => drawer.show(item.ref)}>
+                {sec.incidents.handle}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
   );
 }
 
-function RecentRecords({ machineId }: { machineId: string }) {
+/**
+ * The records of the last week, grouped per condition, with the quick filters
+ * and the advanced popover. One component for the area (every machine) and
+ * for one machine or one service: only the filter differs.
+ */
+export function RecentIncidents({ machineId, service, title = sec.incidents.recordsTitle }: { machineId: string; service?: string; title?: string }) {
   const [params, setParams] = useSearchParams();
-  const filter = filterFromParams(params, machineId);
-  const [chip, setChip] = useState<Chip>("all");
+  const filter = filterFromParams(params, machineId, service);
+  const [chip, setChip] = useState<Chip>("important");
   // The default window ends now and starts a week earlier; rounding to the hour keeps the query key stable between polls.
   const now = useTick(60_000);
   const hour = Math.floor(now / HOUR_MS) * HOUR_MS;
-  const range = { from: filter.from ?? new Date(hour - DEFAULT_RANGE_MS).toISOString(), to: filter.to, machineId: filter.machineId };
+  const range = { from: filter.from ?? new Date(hour - DEFAULT_RANGE_MS).toISOString(), to: filter.to, machineId: filter.machineId, service: filter.service };
   const q = useQuery(incidentGroupsQuery(range));
+  const grace = useGraceSeconds();
+  const machines = useMachines();
+  const drawer = useDrawerParam("incident");
+
+  // Firing conditions first, then the most recently active.
+  const groups = (q.data ?? [])
+    .filter((g) => matchesFilter(g, filter))
+    .sort((a, b) => Number(b.firing > 0) - Number(a.firing > 0) || Date.parse(b.latest.updatedAt) - Date.parse(a.latest.updatedAt));
+  const important = groups.filter((g) => groupTag(g) === "important").length;
+  const routine = groups.length - important;
+  const shown = groups.filter((g) => chip === "all" || (chip === "important") === (groupTag(g) === "important"));
+  const advanced = Boolean(filter.source || filter.severity || filter.state || filter.from || filter.to || (!service && filter.service));
+  const hiddenRoutine = chip === "important" ? routine : 0;
+
+  return (
+    <Card
+      title={title}
+      flush
+      right={
+        <FilterChips
+          label={title}
+          value={chip}
+          onChange={setChip}
+          chips={[
+            { value: "important", label: sec.incidents.chips.important, count: important },
+            { value: "routine", label: sec.incidents.chips.routine, count: routine },
+            { value: "all", label: sec.incidents.chips.all, count: groups.length },
+          ]}
+          moreActive={advanced}
+          more={<AdvancedFilters showService={service === undefined} params={params} setParams={setParams} filter={filter} />}
+        />
+      }
+    >
+      {q.isPending && <Spinner />}
+      <ErrorBox error={q.error} onRetry={() => void q.refetch()} />
+      {q.data && shown.length === 0 && <EmptyState title={sec.incidents.empty} hint={sec.incidents.emptyHint} />}
+      {shown.length > 0 && (
+        <table className="t sec-table" aria-label={title}>
+          <thead>
+            <tr>
+              <th>{sec.incidents.heads.status}</th>
+              <th>{sec.incidents.heads.event}</th>
+              <th className="right">{sec.incidents.heads.count}</th>
+              <th className="right">{sec.incidents.heads.last}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((group) => (
+              <GroupRow
+                key={`${group.latest.machineId}|${group.source}|${group.fingerprint}|${group.service}`}
+                group={group}
+                range={range}
+                grace={grace}
+                machine={machines.several && !machineId ? machines.name(group.latest.machineId) : undefined}
+                selected={drawer.value}
+                onOpen={drawer.show}
+              />
+            ))}
+          </tbody>
+        </table>
+      )}
+      {hiddenRoutine > 0 && (
+        <button type="button" className="sec-fold-line" onClick={() => setChip("routine")}>
+          {sec.incidents.routineFold(hiddenRoutine)}
+        </button>
+      )}
+    </Card>
+  );
+}
+
+function AdvancedFilters({
+  showService,
+  params,
+  setParams,
+  filter,
+}: {
+  showService: boolean;
+  params: URLSearchParams;
+  setParams: (next: URLSearchParams, options?: { replace?: boolean }) => void;
+  filter: IncidentFilter;
+}) {
+  const services = useQuery(resourcesQuery({ type: "service" }));
   // The time inputs keep what was typed; only a valid, ordered range reaches the URL.
   const [typed, setTyped] = useState(() => ({ from: toLocalInput(filter.from), to: toLocalInput(filter.to) }));
   const [rangeError, setRangeError] = useState(false);
-  const t = sec.ui.records;
+  const f = sec.incidents.filters;
 
   function apply(values: Record<string, string | undefined>) {
     const next = new URLSearchParams(params);
@@ -161,163 +237,119 @@ function RecentRecords({ machineId }: { machineId: string }) {
     setRangeError(false);
     apply({ from, to });
   }
-
-  // Firing conditions first, then the most recently active.
-  const groups = (q.data ?? [])
-    .filter((g) => matchesFilter(g, filter))
-    .sort((a, b) => Number(b.firing > 0) - Number(a.firing > 0) || Date.parse(b.latest.updatedAt) - Date.parse(a.latest.updatedAt));
-  const important = groups.filter((g) => groupTag(g) === "important").length;
-  const shown = groups.filter((g) => chip === "all" || (chip === "important") === (groupTag(g) === "important"));
-  const advanced = Boolean(filter.service || filter.source || filter.severity || filter.state || filter.from || filter.to);
-
+  const select = (id: string, label: string, value: string, options: readonly (readonly [string, string])[], name: string) => (
+    <Field label={label} htmlFor={id}>
+      <select id={id} value={value} onChange={(e) => apply({ [name]: e.target.value })}>
+        <option value="">{f.all}</option>
+        {options.map(([v, l]) => (
+          <option key={v} value={v}>
+            {l}
+          </option>
+        ))}
+      </select>
+    </Field>
+  );
   return (
-    <section aria-labelledby="security-records">
-      <h3 id="security-records">{t.title}</h3>
-      <ChipFilter
-        label={t.title}
-        value={chip}
-        onChange={setChip}
-        chips={[
-          { value: "all", label: t.chips.all, count: groups.length },
-          { value: "important", label: t.chips.important, count: important },
-          { value: "routine", label: t.chips.routine, count: groups.length - important },
-        ]}
-        moreActive={advanced}
-        trailing={<MachineSelect />}
-        more={
-          <div className="stack">
-            <Field label={sec.service} htmlFor="si-service">
-              <input
-                id="si-service"
-                type="search"
-                value={filter.service ?? ""}
-                placeholder={sec.all}
-                list="security-service-options"
-                onChange={(e) => apply({ service: e.target.value })}
-              />
-              <datalist id="security-service-options">
-                <option value="__unassigned__">{sec.unassigned}</option>
-              </datalist>
-            </Field>
-            <Field label={sec.source} htmlFor="si-source">
-              <select id="si-source" value={filter.source ?? ""} onChange={(e) => apply({ source: e.target.value })}>
-                <option value="">{sec.all}</option>
-                {sources.map((value) => (
-                  <option key={value} value={value}>
-                    {secLabels.source[value]}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label={sec.severity} htmlFor="si-severity">
-              <select id="si-severity" value={filter.severity ?? ""} onChange={(e) => apply({ severity: e.target.value })}>
-                <option value="">{sec.all}</option>
-                {severities.map((value) => (
-                  <option key={value} value={value}>
-                    {secLabels.severity[value]}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label={sec.state} htmlFor="si-state">
-              <select id="si-state" value={filter.state ?? ""} onChange={(e) => apply({ state: e.target.value })}>
-                <option value="">{sec.all}</option>
-                {states.map((value) => (
-                  <option key={value} value={value}>
-                    {secLabels.state[value]}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label={sec.from} htmlFor="si-from">
-              <input id="si-from" type="datetime-local" value={typed.from} onChange={(e) => setTime("from", e.target.value)} />
-            </Field>
-            <Field label={sec.to} htmlFor="si-to">
-              <input id="si-to" type="datetime-local" value={typed.to} onChange={(e) => setTime("to", e.target.value)} />
-            </Field>
-            {rangeError && (
-              <p className="banner error" role="alert">
-                {sec.filterInvalid}
-              </p>
-            )}
-          </div>
-        }
-      />
-      {q.isPending && <Spinner />}
-      <ErrorBox error={q.error} onRetry={() => void q.refetch()} />
-      {q.data && shown.length === 0 && <Empty>{sec.emptyIncidents}</Empty>}
-      {shown.length > 0 && (
-        <ul className="record-list" aria-label={t.title}>
-          {shown.map((group) => (
-            <GroupRow key={`${group.latest.machineId}|${group.source}|${group.fingerprint}|${group.service}`} group={group} range={range} />
-          ))}
-        </ul>
+    <div className="stack">
+      {showService &&
+        select("si-service", f.service, filter.service ?? "", [["__unassigned__", f.unassigned], ...(services.data ?? []).map((m) => [m.name, m.name] as const)], "service")}
+      {select("si-source", f.source, filter.source ?? "", sources.map((v) => [v, secLabels.source[v]] as const), "source")}
+      {select("si-severity", f.severity, filter.severity ?? "", severities.map((v) => [v, secLabels.severity[v]] as const), "severity")}
+      {select("si-state", f.state, filter.state ?? "", states.map((v) => [v, secLabels.state[v]] as const), "state")}
+      <Field label={f.from} htmlFor="si-from">
+        <input id="si-from" type="datetime-local" value={typed.from} onChange={(e) => setTime("from", e.target.value)} />
+      </Field>
+      <Field label={f.to} htmlFor="si-to">
+        <input id="si-to" type="datetime-local" value={typed.to} onChange={(e) => setTime("to", e.target.value)} />
+      </Field>
+      {rangeError && (
+        <p className="sec-error" role="alert">
+          {sec.incidents.filterInvalid}
+        </p>
       )}
-    </section>
+    </div>
   );
 }
 
-/** "last 24 h 4 · total 40", or the time of the only occurrence. */
-function counts(group: IncidentGroup): string {
-  const t = sec.ui.records;
-  if (group.count === 1) return formatTime(group.latest.openedAt);
-  return group.recent > 0 && group.recent < group.count ? t.countsBoth(group.recent, group.count) : group.recent > 0 ? t.countsRecent(group.recent) : t.countsTotal(group.count);
+/** The reason line under a condition's title: where, when it notifies and, if someone handled it, who and why. */
+function reasonLine(group: IncidentGroup, machine: string | undefined, grace: number): string {
+  const handling = group.latest.handling;
+  const handled = handling.acknowledged ? sec.incidents.acknowledgedBy(handling.updatedBy, handling.note) : "";
+  return [machine, handled || tierText(group, grace)].filter(Boolean).join(sec.area.sep);
 }
 
-/** The grace period the server applies, for telling which incidents still need handling. */
-function useGraceSeconds(): number {
-  const settings = useQuery(securitySettingsQuery());
-  return settings.data?.graceSeconds ?? DEFAULT_GRACE_SECONDS;
-}
-
-function GroupRow({ group, range }: { group: IncidentGroup; range: { from: string; to?: string } }) {
+function GroupRow({
+  group,
+  range,
+  grace,
+  machine,
+  selected,
+  onOpen,
+}: {
+  group: IncidentGroup;
+  range: { from: string; to?: string };
+  grace: number;
+  machine: string | undefined;
+  selected: string | null;
+  onOpen: (id: string) => void;
+}) {
   const [open, setOpen] = useState(false);
-  const grace = useGraceSeconds();
-  const machines = useMachineNames();
-  const t = sec.ui.records;
   const status = incidentStatus({ ...group.latest, tier: group.tier, state: group.firing > 0 ? "firing" : group.latest.state }, grace);
+  // A condition seen once has nothing to expand: it opens its only incident.
+  const single = group.count === 1;
+  function toggle() {
+    if (single) onOpen(group.latest.id);
+    else setOpen(!open);
+  }
+  const title = translate(group.title);
   return (
-    <li>
-      <details onToggle={(e) => setOpen(e.currentTarget.open)}>
-        <summary>
-          <StateWord status={status} />
-          <span className="title">{translate(group.title)}</span>
-          <Tag>{t.tags[tagText(group)]}</Tag>
-          {machines.several && <Tag title={sec.machine}>{machines.name(group.latest.machineId) ?? group.latest.machineId}</Tag>}
-          <span className="meta counts">{counts(group)}</span>
-        </summary>
-        {open && <GroupIncidents group={group} range={range} />}
-      </details>
-    </li>
+    <>
+      <tr className={selected === group.latest.id ? "sel" : undefined}>
+        <td className="st-col">
+          <IncidentBadge status={status} />
+        </td>
+        <td>
+          <button type="button" className="sec-row-open" aria-expanded={single ? undefined : open} aria-label={single ? title : `${sec.incidents.expand}: ${title}`} onClick={toggle}>
+            <span className="name">{title}</span>
+          </button>
+          <div className="sub">{[reasonLine(group, machine, grace), status.note].filter(Boolean).join(sec.area.sep)}</div>
+        </td>
+        <td className="right">{group.count}</td>
+        <td className="right small muted">
+          <Time at={group.latest.observedAt} />
+        </td>
+      </tr>
+      {open && (
+        <tr className="sec-members">
+          <td colSpan={4}>
+            <GroupIncidents group={group} range={range} grace={grace} selected={selected} onOpen={onOpen} />
+          </td>
+        </tr>
+      )}
+    </>
   );
 }
 
 /** The incidents of one condition, fetched when the row opens. The list endpoint has no fingerprint filter, so its pages are narrowed here. */
-function GroupIncidents({ group, range }: { group: IncidentGroup; range: { from: string; to?: string } }) {
-  const [params] = useSearchParams();
-  const grace = useGraceSeconds();
+function GroupIncidents({ group, range, grace, selected, onOpen }: { group: IncidentGroup; range: { from: string; to?: string }; grace: number; selected: string | null; onOpen: (id: string) => void }) {
   const q = useInfiniteQuery(incidentsQuery({ ...range, machineId: group.latest.machineId, source: pickOption(sources, group.source), service: group.service || "__unassigned__" }));
   const rows = (q.data?.pages.flatMap((page) => page.items) ?? []).filter((item) => item.fingerprint === group.fingerprint);
   return (
-    <div className="record-incidents">
+    <div className="sec-member-list">
       {q.isPending && <Spinner />}
       <ErrorBox error={q.error} onRetry={() => void q.refetch()} />
-      {q.data && rows.length === 0 && !q.hasNextPage && <p className="meta">{sec.emptyIncidents}</p>}
+      {q.data && rows.length === 0 && !q.hasNextPage && <p className="muted small">{sec.incidents.noMembers}</p>}
       <ul>
-        {rows.map((item) => {
-          const next = new URLSearchParams(params);
-          next.set("incident", item.id);
-          return (
-            <li key={item.id}>
-              <StateWord status={incidentStatus(item, grace)} />
-              <time dateTime={item.openedAt}>{formatTime(item.openedAt)}</time>
-              {item.occurrences > 1 && <span className="meta">{sec.ui.records.times(item.occurrences)}</span>}
-              <Link className="btn small link" to={{ search: next.toString() }}>
-                {sec.ui.attention.view}
-              </Link>
-            </li>
-          );
-        })}
+        {rows.map((item) => (
+          <li key={item.id} className={selected === item.id ? "sel" : undefined}>
+            <IncidentBadge status={incidentStatus(item, grace)} />
+            <Time at={item.openedAt} />
+            {item.occurrences > 1 && <span className="muted small">{sec.incidents.times(item.occurrences)}</span>}
+            <button type="button" className="btn small" onClick={() => onOpen(item.id)}>
+              {sec.incidents.view}
+            </button>
+          </li>
+        ))}
       </ul>
       {q.hasNextPage && (
         <button className="btn small" type="button" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>

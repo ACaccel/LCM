@@ -3,6 +3,7 @@ import { useState } from "react";
 import { policyVersionQuery, policyVersionsQuery } from "../../api/queries";
 import { Dialog } from "../../components/dialog";
 import { DiffView } from "../../components/diff-view";
+import { StatusBadge } from "../../components/status-badge";
 import { Async, ErrorBox, Spinner } from "../../components/ui";
 import { formatTime } from "../../lib/format";
 import { docToYaml } from "../../lib/yamldoc";
@@ -46,7 +47,7 @@ export function HistoryDialog({ name, deployedVersion, current, onLoad, onClose 
                 <li key={v.version} className="row between list-item divided">
                   <span>
                     <b>{s.config.version(v.version)}</b>{" "}
-                    {v.version === deployedVersion && <span className="pill ok">{s.editor.stateDeployed}</span>}{" "}
+                    {v.version === deployedVersion && <StatusBadge tone="ok" label={s.editor.stateDeployed} pill />}{" "}
                     <span className="meta">
                       {formatTime(v.createdAt)} · {v.createdBy.name}
                     </span>

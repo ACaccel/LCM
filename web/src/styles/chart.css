@@ -8,7 +8,7 @@
 
 .chart-tick {
   font-size: 11px;
-  fill: var(--muted-foreground);
+  fill: var(--muted);
 }
 
 .chart-grid {
@@ -18,12 +18,12 @@
 
 .chart-baseline,
 .chart-tick-mark {
-  stroke: var(--muted-foreground);
+  stroke: var(--muted);
   opacity: 0.7;
 }
 
 .chart-cursor {
-  stroke: var(--muted-foreground);
+  stroke: var(--muted);
   stroke-width: 1;
 }
 
@@ -45,7 +45,7 @@
 
 .chart-active {
   fill: var(--series);
-  stroke: var(--card);
+  stroke: var(--surface);
   stroke-width: 2;
 }
 
@@ -67,7 +67,7 @@
 }
 
 .chart-bar.stacked {
-  stroke: var(--card);
+  stroke: var(--surface);
   stroke-width: 1;
 }
 
@@ -125,9 +125,9 @@
 }
 
 .range-switch .btn[aria-pressed="true"] {
-  border-color: var(--primary);
-  background: var(--accent-surface);
-  color: var(--accent-surface-foreground);
+  border-color: var(--accent);
+  background: var(--accent-weak);
+  color: var(--accent);
 }
 
 /* Usage bar */
@@ -147,7 +147,7 @@
   min-width: 60px;
   height: 8px;
   border-radius: 4px;
-  background: var(--muted);
+  background: var(--sunken);
   overflow: visible;
 }
 
@@ -155,19 +155,19 @@
   display: block;
   height: 100%;
   border-radius: 4px;
-  background: var(--muted-foreground);
+  background: var(--muted);
 }
 
 .usage-fill.ok {
-  background: var(--success);
+  background: var(--ok);
 }
 
 .usage-fill.warn {
-  background: var(--warning);
+  background: var(--warn);
 }
 
 .usage-fill.bad {
-  background: var(--destructive);
+  background: var(--bad);
 }
 
 .usage-mark {
@@ -176,7 +176,7 @@
   bottom: -3px;
   width: 2px;
   margin-left: -1px;
-  background: var(--foreground);
+  background: var(--text);
   border-radius: 1px;
 }
 
@@ -188,7 +188,7 @@
 }
 
 .usage-unknown {
-  color: var(--muted-foreground);
+  color: var(--muted);
 }
 
 /* Uptime strip: one cell per bucket, aligned with the plot of the chart above it. */
@@ -204,19 +204,19 @@
   flex: 1;
   min-width: 1px;
   border-radius: 2px;
-  background: var(--success);
+  background: var(--ok);
 }
 
 .uptime-strip i.warn {
-  background: var(--warning);
+  background: var(--warn);
 }
 
 .uptime-strip i.bad {
-  background: var(--destructive);
+  background: var(--bad);
 }
 
 .uptime-strip i.none {
-  background: var(--muted);
+  background: var(--sunken);
   border: 1px dashed var(--border);
 }
 
@@ -248,12 +248,12 @@
 }
 
 .gantt-row:hover {
-  background: var(--muted);
+  background: var(--sunken);
 }
 
 .gantt-row[aria-pressed="true"] {
-  border-color: var(--ring);
-  background: var(--accent-surface);
+  border-color: var(--accent);
+  background: var(--accent-weak);
 }
 
 .gantt-name {
@@ -265,7 +265,7 @@
 .gantt-track {
   position: relative;
   height: 14px;
-  background: var(--muted);
+  background: var(--sunken);
   border-radius: 3px;
 }
 
@@ -275,15 +275,15 @@
   bottom: 0;
   min-width: 3px;
   border-radius: 3px;
-  background: var(--muted-foreground);
+  background: var(--muted);
 }
 
 .gantt-bar.ok {
-  background: var(--success);
+  background: var(--ok);
 }
 
 .gantt-bar.bad {
-  background: var(--destructive);
+  background: var(--bad);
 }
 
 .gantt-bar.info {
@@ -291,7 +291,7 @@
 }
 
 .gantt-bar.warn {
-  background: var(--warning);
+  background: var(--warn);
 }
 
 .gantt-head {
@@ -302,7 +302,7 @@
   position: relative;
   height: 16px;
   font-size: 11px;
-  color: var(--muted-foreground);
+  color: var(--muted);
 }
 
 .gantt-axis span {
@@ -325,36 +325,11 @@
   font-size: 11px;
   line-height: 14px;
   white-space: nowrap;
-  color: var(--muted-foreground);
+  color: var(--muted);
 }
 
 .gantt-bar.open {
   background-image: repeating-linear-gradient(135deg, transparent 0 5px, rgb(255 255 255 / 0.35) 5px 8px);
-}
-
-/* Run page layout: graph and node pane side by side, stacked on narrow screens. */
-
-.run-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 380px;
-  gap: 12px;
-  height: clamp(360px, calc(100vh - 300px), 560px);
-}
-
-.run-grid > * {
-  min-height: 0;
-  min-width: 0;
-}
-
-.run-grid + .panel {
-  margin-top: 12px;
-}
-
-@media (max-width: 1100px) {
-  .run-grid {
-    grid-template-columns: minmax(0, 1fr);
-    height: auto;
-  }
 }
 
 /* Topology and relation graphs */
@@ -365,15 +340,15 @@
 }
 
 .topo-wrap.small {
-  height: 280px;
+  height: 300px;
   min-height: 220px;
 }
 
 .topo-node {
   width: 168px;
   padding: 6px 8px;
-  background: var(--card);
-  color: var(--card-foreground);
+  background: var(--surface);
+  color: var(--text);
   border: 1.5px solid var(--border);
   border-left-width: 5px;
   border-radius: 8px;
@@ -382,23 +357,23 @@
 }
 
 .topo-node.ok {
-  border-left-color: var(--success);
+  border-left-color: var(--ok);
 }
 
 .topo-node.warn {
-  border-left-color: var(--warning);
+  border-left-color: var(--warn);
 }
 
 .topo-node.bad {
-  border-left-color: var(--destructive);
+  border-left-color: var(--bad);
 }
 
 .topo-node.neutral {
-  border-left-color: var(--muted-foreground);
+  border-left-color: var(--muted);
 }
 
 .topo-node.focus {
-  outline: 2px solid var(--ring);
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 
@@ -419,7 +394,7 @@
 }
 
 .topo-open:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
   border-radius: 4px;
 }
@@ -436,7 +411,7 @@
   display: flex;
   justify-content: space-between;
   gap: 6px;
-  color: var(--muted-foreground);
+  color: var(--muted);
 }
 
 .topo-legend {
@@ -444,7 +419,7 @@
   flex-wrap: wrap;
   gap: 4px 16px;
   font-size: 12px;
-  color: var(--muted-foreground);
+  color: var(--muted);
 }
 
 .topo-legend .edge-key {
@@ -452,7 +427,7 @@
   width: 22px;
   vertical-align: middle;
   margin-right: 6px;
-  border-top: 2px solid var(--muted-foreground);
+  border-top: 2px solid var(--muted);
 }
 
 .topo-legend .edge-key.runsOn {
@@ -465,19 +440,19 @@
 }
 
 .chart-legend .key.bar.strip-ok {
-  background: var(--success);
+  background: var(--ok);
 }
 
 .chart-legend .key.bar.strip-warn {
-  background: var(--warning);
+  background: var(--warn);
 }
 
 .chart-legend .key.bar.strip-bad {
-  background: var(--destructive);
+  background: var(--bad);
 }
 
 .chart-legend .key.bar.strip-none {
-  background: var(--muted);
+  background: var(--sunken);
   border: 1px dashed var(--border);
 }
 

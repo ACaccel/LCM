@@ -2,13 +2,13 @@
 
 # Policy
 
-Policy 是對資源發生的事自動做出反應的自動化。本頁涵蓋 policy 文件、policy 如何指涉資源、內建範本，以及在 Git 儲存庫中以程式碼管理文件。編輯器與執行紀錄的畫面見 [console.md](console.md#自動化)；引擎如何執行 policy 見 [architecture.md](architecture.md#引擎語意)。
+Policy 是對資源發生的事自動做出反應的自動化。本頁涵蓋 policy 文件、policy 如何指涉資源、內建範本，以及以程式碼套用與匯出文件。編輯器與執行紀錄的畫面見 [console.md](console.md#自動化)；引擎如何執行 policy 見 [architecture.md](architecture.md#引擎語意)。
 
 ## 概觀
 
 Policy 是 `lcm/v2` 的 `Policy` 文件：由一個 trigger 啟動的節點圖。
 
-- Trigger 監看 signal（任何資源的檢查、健康、生命週期、告警與設定同步變化）、Git branch、cron 排程與 webhook。
+- Trigger 監看 signal（任何資源的檢查、健康、生命週期與告警變化）、Git branch、cron 排程與 webhook。
 - 其他節點負責分支、等待、呼叫 HTTP 與 CI API、通知、保存狀態與鎖，並透過與主控台按鈕相同的 manager 執行服務生命週期動作。
 - 節點類型與它們的 props 來自伺服器（`GET /api/v1/node-types`）；編輯器的元件面板由此建立。
 - Policy 可在主控台的圖形編輯器或以 YAML 編輯，由伺服器驗證，部署後生效。每次執行都會逐節點記錄，並可即時觀看（[console.md](console.md#自動化)）。
@@ -63,11 +63,17 @@ Module（`kind: Module`）是可重複使用的子圖，具有 `spec.params`（�
 
 當 `lifecycle.*` 節點的 `resource` prop 是字面值，或只用到 `params`（例如範本的 `{{ params.resource }}`，包含靜態的 module 參數）時，伺服器會解析它。目標取決於 trigger 事件的節點，會顯示為執行時才決定（[console.md](console.md#資源詳情)）。
 
+### Policy 列表回報的內容
+
+除了 trigger、目標與最近一次 run，`GET /policies` 還回報兩項摘要，讓主控台不必逐一開啟 policy：
+
+- `notifications` 列出已部署版本中能發送的 `notify` 步驟。每一項有節點 id、目標（`discord`、`konata`、`webhook`、`ntfy`）與存放目的地的密鑰名稱。位址本身不會回報。標示 `optional` 且位址為空（範本參數留白）的步驟不會發送，因此不列入。`GET /policies/{p}` 也帶有同一份清單。
+- `recentRuns` 計算最近七天每天已結束的 run（成功、失敗或中斷），今天在最後。日期依 `tz` 查詢參數（IANA 名稱，例如 `Asia/Taipei`）切分，未提供時用 UTC。
+
 ## Policy 中的資源
 
 - `trigger.signal` 可依 `kinds`、`resources`（名稱）、`types`（`service`、`machine`、`router`）、`labels`、`severities` 與 `statuses` 過濾。
 - 機器與路由器的健康變化是與服務相同的 `health.changed` signal。
-- 資源的設定同步問題是 `resource.config.conflict` 與 `resource.config.invalid` signal，不是 `alert`。Signal 過濾器只有在 `kinds` 明列它們時才會收到。
 - `lifecycle.*` 節點（`start`、`stop`、`restart`、`deploy`、`rollback`、`backup`、`run-job`）以 prop `resource` 指定目標，必須是服務。它們的輸出與動作結果都帶有 `resource`。
 - `lifecycle.start`、`stop` 與 `restart` 也接受 `instance`：managed 服務的某一個實例。留空則對整個服務動作。以這種方式停止的實例會一直停止，直到以名稱啟動（[services.md](services.md#實例)）。
 - Prop `acknowledgeImpact: true` 允許對其他 managed 資源所依賴、或需經由它來控制的服務執行具破壞性的動作。沒有它，節點會永久失敗，dry run 也一樣（[resources.md](resources.md#關聯與影響)）。
@@ -76,7 +82,7 @@ Module（`kind: Module`）是可重複使用的子圖，具有 `spec.params`（�
 
 ## 範本
 
-五個內建範本（`examples/templates/`，內嵌於執行檔）涵蓋常見的迴圈。可從服務的 *自動化* 分頁上的 *套用範本*，或 policy 清單上的 *從範本建立* 選用（[console.md](console.md#自動化)、[console.md](console.md#資源詳情)），也可以使用 API：
+五個內建範本（`examples/templates/`，內嵌於執行檔）涵蓋常見的迴圈。可從服務概況中 *自動化* 面板的 *套用範本*，或 policy 清單上的 *從範本建立* 選用（[console.md](console.md#自動化)、[console.md](console.md#資源詳情)），也可以使用 API：
 
 ```sh
 curl -H "Authorization: Bearer $LCM_TOKEN" localhost:7800/api/v1/templates          # parameters of each template
@@ -140,56 +146,22 @@ konata 通知 relay 可以取代 Discord：設定 `notifyTarget: konata`，把 `
 
 ## Policy-as-code
 
-主控台與 API 是設定 LCM 的預設方式，並且立即生效。Git 管理是逐份文件選用的：資源、policy 與 module 可以用 YAML 放在 LCM 拉取並套用的儲存庫中。文件只描述資源。指令允許清單、`systemctl` 的權限前綴，以及 LCM 可以動到的 unit，仍留在主機設定中。
-
-以 `lcm source add`、管理員 API，或主控台的 *設定 > 設定來源* 將儲存庫登記為設定來源（[console.md](console.md#設定)）：
-
-```sh
-lcm source add --name infra --repo git@host:me/infra.git --branch main --path lcm --interval 1m
-lcm source sync infra --wait   # sync now; `source delete <name>` removes it
-```
-
-| 欄位 | 預設 | 說明 |
-|---|---|---|
-| `name` | 必填 | 1 到 63 個 `a-z`、`0-9`、`.`、`_` 或 `-` 字元，以字母或數字開頭。 |
-| `repo` | 必填 | 儲存庫 URL（見下）。 |
-| `branch` | `main` | 要追蹤的 branch。 |
-| `path` | `.` | 儲存庫中存放文件的目錄或檔案。 |
-| `interval` | `1m` | 同步間隔，10 秒到 24 小時。 |
-| `enabled` | `true` | 來源是否定期同步。 |
-
-### 儲存庫存取
-
-- 儲存庫 URL（來源或 `trigger.git` 節點的）不得內嵌憑證：`https://token@host/...` 與 `user:password@` 一樣會被拒絕。帶 scheme 的 URL 只能使用 ssh 使用者 `git`（`ssh://git@host/...`）。scp 形式的 `git@host:path` 可以接受。
-- 請使用無密碼短語的 SSH key 或 credential helper。Git 以 `BatchMode` 執行，子程序只拿到一份簡短的環境變數允許清單，因此無法使用 `SSH_AUTH_SOCK`。
-- Git 只透過有界的 executor 以固定的環境執行，且 LCM 在它自己的目錄 `<data dir>/sources` 中 clone。
-
-### 同步
-
-LCM 把 branch fetch 到自己的 clone，讀取 `path` 之下的每個 `*.yaml` 與 `*.yml`（遞迴；一個檔案可含多份文件；略過 `*.test.yaml`），驗證後依序套用 module、資源、policy。
-
-- 同步在每個 `interval`、執行 `lcm source sync` 時（`POST /config/sources/{name}/sync` 立即回應 202；請讀取 `lastSyncAt`、`lastCommit`、`lastError` 與 `syncing`；同時進來的請求會併入正在執行的同步），以及 GitHub push webhook（`/hooks/github`）指名該儲存庫與 branch 時執行。
-- 驗證失敗的文件不會改動它的資源。錯誤會出現在來源上（`lastError`）、資源時間軸上（`config.invalid`），並以來源 `configsync` 發布：Resource 為 `resource.config.invalid` signal，Policy 或 Module 為警告等級的 `alert` signal。
-- 含有任何 `lcm/v1` 文件的來源完全不會同步：不套用任何東西，`lastError` 會指出檔案與 `lcm convert`。請先轉換它們（[轉換 lcm/v1 文件](#轉換-lcmv1-文件)）。
-- 在主控台中取消部署的 policy，除非它的文件有變更，否則不會被同步重新部署。
-- 尚未提供從主控台開 pull request；回到 Git 的方式是 `lcm export`（[roadmap.md](roadmap.md)）。
-
-### 擁有權、drift 與衝突
-
-- 從來源套用的文件由該來源擁有：資源與 policy 的檢視中有 `managedBy`，`GET /config/ownership` 的 kind 為 `resource`、`policy` 與 `module`。一個資源只屬於一個來源；第二個宣告會被拒絕。
-- 來源絕不覆寫沒有擁有者的資源（在主控台或 API 建立的）。如果文件與資源相同，來源會接管它，資源就是這樣移到 Git 之下：`lcm export`、commit、登記。如果不同，什麼都不寫入，這個宣告就是衝突。
-- 在主控台或 API 編輯已擁有的資源會立即生效，並使它成為 drifted：它的內容與儲存庫上次的內容不同。不會有任何東西被默默覆寫。
-- 當新的 commit 改動了 drifted 資源的文件，或為沒有擁有者的資源定義了不同的文件時，同步會略過它、標記衝突並通知：資源是 `config.conflict` 時間軸項目與 `resource.config.conflict` signal，policy 與 module 是警告等級的 `alert` signal。儲存庫中沒有變動的文件絕不會衝突。
-- 帶 `{"use":"git"}` 的 `POST /config/ownership/{kind}/{name}/resolve` 會寫入儲存庫的文件並捨棄本機編輯。`{"use":"current"}` 保留目前的內容、擁有它並結束衝突；它仍是 drifted，但已被確認。一旦儲存庫與之相符，drift 會自動消除。
-- 同步或套用只有在文件仍是同步讀取時的版本時才會寫入。期間若主控台或 API 改動了它，該次寫入會因版本衝突而失敗（來源的 `lastError` 與套用結果），下一次同步會把該編輯視為 drift。
-- 從儲存庫消失的文件會讓它的資源被標記為 orphaned。資源會保留，絕不刪除。
-- `lcm source release <resource|policy|module> <name>`（`DELETE /config/ownership/{kind}/{name}`）把文件釋放給主控台。刪除來源會釋放它擁有的一切。
+資源、policy 與 module 都是文件，`lcm apply` 與 `lcm export` 在 LCM 與檔案之間搬移它們。把匯出的檔案放進你自己的 Git 儲存庫，就能審閱或備份定義；LCM 本身絕不讀取那個儲存庫。文件只描述資源。指令允許清單、`systemctl` 的權限前綴，以及 LCM 可以動到的 unit，仍留在主機設定中。
 
 ### 套用與匯出
 
-- `lcm apply -f` 適用於沒有擁有者的資源。對已擁有的資源，除非文件與目前內容相同或帶 `--force`，否則會拒絕（`skipped`，結束狀態 3）。強制套用後，資源仍是已擁有且 drifted，所以儲存庫仍是事實來源。
+- `lcm apply -f`（`POST /apply`）驗證文件後，依序套用 module、資源、policy，與它們在檔案中的順序無關。它不是交易式的：每份文件各有自己的結果（`create`、`update`、`unchanged` 或 `failed`），失敗的文件不會讓其他文件停下來。結束狀態 3 表示至少一份文件失敗。
+- 與目前內容相同的文件不會改變任何東西，所以把匯出的內容再套用回去是 no-op。
 - `--dry-run` 只驗證並比對差異。
+- 文件只有在仍是 apply 讀取時的版本時才會寫入。期間若主控台或 API 改動了它，該次寫入會因版本衝突而失敗。
+- 在主控台中取消部署的 policy，除非它的文件有變更，否則不會被 apply 重新部署。
 - `lcm export` 以套用順序印出標準化的 YAML，依名稱排序，可直接 commit。把匯出的內容再套用回去不會改變任何東西。
+
+### 儲存庫存取
+
+- `trigger.git` 節點的儲存庫 URL 不得內嵌憑證：`https://token@host/...` 與 `user:password@` 一樣會被拒絕。帶 scheme 的 URL 只能使用 ssh 使用者 `git`（`ssh://git@host/...`）。scp 形式的 `git@host:path` 可以使用。
+- 請使用無密碼短語的 SSH key 或 credential helper。Git 以 `BatchMode` 執行，子程序只拿到一份簡短的環境變數允許清單，因此無法使用 `SSH_AUTH_SOCK`。
+- Git 只透過有界的 executor 以固定的環境執行。
 
 ## 轉換 lcm/v1 文件
 

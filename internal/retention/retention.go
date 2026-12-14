@@ -1,6 +1,6 @@
 // Package retention bounds the stored history that no single component can
 // prune on its own: document versions (Resource, Policy, Module), whose
-// references span the engine, config sync and the resource registry;
+// references span the engine and the resource registry;
 // finished operations (resource operations, security host operations,
 // notification test episodes); and audit entries of two kinds, failed logins
 // and the routine security entries (audit.RoutineActions: collection, intake
@@ -69,19 +69,16 @@ var versionRules = []rule{
 		SELECT v.resource_id, v.version FROM resource_versions v JOIN resources r ON r.id = v.resource_id
 		WHERE v.version <= (SELECT MAX(x.version) FROM resource_versions x WHERE x.resource_id = v.resource_id) - ?
 		  AND v.version <> r.version
-		  AND NOT EXISTS (SELECT 1 FROM config_ownership o WHERE o.kind = 'Resource' AND o.name = r.name AND o.applied_version = v.version)
 		LIMIT ?)`},
 	{"policy versions", `DELETE FROM policy_versions WHERE (name, version) IN (
 		SELECT v.name, v.version FROM policy_versions v
 		WHERE v.version <= (SELECT MAX(x.version) FROM policy_versions x WHERE x.name = v.name) - ?
 		  AND NOT EXISTS (SELECT 1 FROM policy_deployments d WHERE d.name = v.name AND d.version = v.version)
 		  AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.policy = v.name AND r.version = v.version)
-		  AND NOT EXISTS (SELECT 1 FROM config_ownership o WHERE o.kind = 'Policy' AND o.name = v.name AND o.applied_version = v.version)
 		LIMIT ?)`},
 	{"module versions", `DELETE FROM module_versions WHERE (name, version) IN (
 		SELECT v.name, v.version FROM module_versions v
 		WHERE v.version <= (SELECT MAX(x.version) FROM module_versions x WHERE x.name = v.name) - ?
-		  AND NOT EXISTS (SELECT 1 FROM config_ownership o WHERE o.kind = 'Module' AND o.name = v.name AND o.applied_version = v.version)
 		LIMIT ?)`},
 }
 
@@ -137,8 +134,8 @@ type rule struct {
 
 // Versions deletes document versions beyond the newest VersionKeep of each
 // Resource, Policy and Module, except the current version of a resource,
-// the deployed version of a policy, any policy version a stored run uses
-// and the version config sync last applied. It returns how many versions
+// the deployed version of a policy and any policy version a stored run
+// uses. It returns how many versions
 // it deleted.
 func (p *Pruner) Versions(ctx context.Context) (int64, error) {
 	return p.run(ctx, versionRules, p.cfg.VersionKeep)

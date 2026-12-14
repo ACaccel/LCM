@@ -2,7 +2,6 @@ package app_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"io"
 	"net/http"
@@ -409,29 +408,5 @@ spec:
 	h.waitTimers(before + loopTimers + 1)
 	if n := h.app.Triggers.Watching(); n != 1 {
 		t.Fatalf("watching = %d", n)
-	}
-}
-
-// The resource store refuses to unmanage a resource a config source owns,
-// through the phase guard the app installs.
-func TestOwnedResourceCannotBeUnmanaged(t *testing.T) {
-	h := newHarness(t)
-	h.putService(checkedService)
-	rec, err := h.app.Resources.Get(h.ctx, "cache")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := h.app.Manager.Type().ChangePhase(h.ctx, rec, resource.PhaseRetired, rec.Version, "test"); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.app.DB.Write(h.ctx, func(tx *sql.Tx) error {
-		_, err := tx.Exec(`INSERT INTO config_ownership (kind, name, source, path, commit_id, applied_version, document, applied_at) VALUES ('Resource', 'cache', 'repo', 'cache.yaml', 'c', 1, '{}', 1)`)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	err = h.app.Manager.Type().ChangePhase(h.ctx, rec, resource.PhaseUnmanaged, rec.Version, "test")
-	if !errors.Is(err, resource.ErrPrecondition) || !strings.Contains(err.Error(), "release Git ownership") {
-		t.Fatalf("unmanage owned = %v", err)
 	}
 }

@@ -83,7 +83,10 @@ type TimelineQuery struct {
 	// From is inclusive and To exclusive.
 	From, To time.Time
 	Kinds    []string
-	Limit    int
+	// ExcludeKinds leaves out entries of these kinds; it applies on top of
+	// Kinds.
+	ExcludeKinds []string
+	Limit        int
 	// Before, when positive, returns only entries with a smaller id: pass
 	// the previous page's Next to continue.
 	Before int64
@@ -123,6 +126,12 @@ func (c *Catalog) Timeline(ctx context.Context, q TimelineQuery) (TimelinePage, 
 	if len(q.Kinds) > 0 {
 		where = append(where, "kind IN ("+strings.TrimSuffix(strings.Repeat("?,", len(q.Kinds)), ",")+")")
 		for _, k := range q.Kinds {
+			args = append(args, k)
+		}
+	}
+	if len(q.ExcludeKinds) > 0 {
+		where = append(where, "kind NOT IN ("+strings.TrimSuffix(strings.Repeat("?,", len(q.ExcludeKinds)), ",")+")")
+		for _, k := range q.ExcludeKinds {
 			args = append(args, k)
 		}
 	}
@@ -169,6 +178,48 @@ func (c *Catalog) Timeline(ctx context.Context, q TimelineQuery) (TimelinePage, 
 	return page, nil
 }
 
+// LatestTimeline returns the newest entry of each named resource in one
+// statement: one index probe per name, so the cost follows the number of
+// names and not the size of the timeline. A resource without entries is
+// absent from the result.
+func (c *Catalog) LatestTimeline(ctx context.Context, resources []string) (map[string]Entry, error) {
+	out := make(map[string]Entry, len(resources))
+	if len(resources) == 0 {
+		return out, nil
+	}
+	names, err := json.Marshal(resources)
+	if err != nil {
+		return nil, fmt.Errorf("catalog: encode resource names: %w", err)
+	}
+	rows, err := c.db.Reader().QueryContext(ctx,
+		`SELECT t.id, t.resource, t.time, t.kind, t.summary, t.data, t.ref
+		   FROM json_each(?) AS j
+		   JOIN timeline AS t ON t.id = (SELECT MAX(id) FROM timeline WHERE resource = j.value)`, string(names))
+	if err != nil {
+		return nil, fmt.Errorf("catalog: query latest timeline: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var (
+			e    Entry
+			ms   int64
+			data string
+		)
+		if err := rows.Scan(&e.ID, &e.Resource, &ms, &e.Kind, &e.Summary, &data, &e.Ref); err != nil {
+			return nil, fmt.Errorf("catalog: scan latest timeline: %w", err)
+		}
+		e.Time = time.UnixMilli(ms).UTC()
+		if err := json.Unmarshal([]byte(data), &e.Data); err != nil {
+			return nil, fmt.Errorf("catalog: decode timeline entry %d: %w", e.ID, err)
+		}
+		out[e.Resource] = e
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("catalog: query latest timeline: %w", err)
+	}
+	return out, nil
+}
+
 // PruneTimeline deletes entries older than retention and returns how many
 // were removed. A non-positive retention keeps everything.
 func (c *Catalog) PruneTimeline(ctx context.Context, retention time.Duration) (int64, error) {
@@ -200,9 +251,7 @@ type Follower struct {
 
 // FollowSignals subscribes to bus and appends a timeline entry for every
 // signal with a resource. Lifecycle signals are skipped because state
-// changes write their own entry in the transaction that makes them, and
-// so are resource.* signals (such as config sync conflicts), whose
-// producer writes the timeline entry itself.
+// changes write their own entry in the transaction that makes them.
 // Delivery is lossy by design (see package signal); the timeline is a log
 // for people, not a source of truth.
 func (c *Catalog) FollowSignals(ctx context.Context, bus *signal.Bus) *Follower {
@@ -210,7 +259,7 @@ func (c *Catalog) FollowSignals(ctx context.Context, bus *signal.Bus) *Follower 
 	go func() {
 		defer close(f.done)
 		for sig := range f.sub.C {
-			if sig.Resource == "" || sig.Kind == signal.KindLifecycle || strings.HasPrefix(string(sig.Kind), "resource.") {
+			if sig.Resource == "" || sig.Kind == signal.KindLifecycle {
 				continue
 			}
 			e := entryFromSignal(sig)

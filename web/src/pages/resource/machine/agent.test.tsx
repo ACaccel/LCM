@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentState, EnrollmentCreated } from "../../../api/types";
 import { ToastProvider } from "../../../components/toast";
 import { freshMachine, jsonResponse } from "../test-fixtures";
-import { agentView, AgentPanel, JoinCommand } from "./agent";
+import { agentView, AgentCard, JoinCommand } from "./agent";
 
 afterEach(() => {
   cleanup();
@@ -54,7 +54,7 @@ function setup(agent: AgentState) {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
       <ToastProvider>
-        <AgentPanel detail={remote} selector="edge" />
+        <AgentCard detail={remote} selector="edge" />
       </ToastProvider>
     </QueryClientProvider>,
   );
@@ -72,18 +72,16 @@ describe("agentView", () => {
   });
 });
 
-describe("AgentPanel", () => {
+describe("AgentCard", () => {
   it("shows a reporting agent with its build and grants and offers revoking, not a new command", async () => {
     setup(state({ credential: { ...credential, agent: { ...info, dropped: 3 } } }));
     expect(await screen.findByText("已連線")).toBeTruthy();
-    expect(screen.getByText("1.4.0")).toBeTruthy();
-    expect(screen.getByText("linux-amd64")).toBeTruthy();
+    expect(screen.getByText(/1\.4\.0.*linux-amd64/)).toBeTruthy();
     expect(screen.getByText(/安全防護/)).toBeTruthy();
     expect(screen.getByText("遺失的回報")).toBeTruthy();
     expect(screen.queryByText(/版本不同|的版本是/)).toBeNull();
-    expect(screen.queryByRole("button", { name: "產生新的加入指令" })).toBeNull();
-    expect(screen.getByText("有效")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "撤銷" })).toBeTruthy();
+    expect((screen.getByRole("button", { name: "產生加入指令…" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "撤銷…" })).toBeTruthy();
   });
 
   it("warns in words when the agent runs another build than LCM", async () => {
@@ -95,17 +93,17 @@ describe("AgentPanel", () => {
     setup(state({ state: "pending", credential: null, versionMatches: null, enrollment: { id: "e", resourceId: "m", createdAt: "2026-11-01T00:00:00Z", expiresAt: "2026-11-01T01:00:00Z" } }));
     expect(await screen.findByText("等待第一次回報")).toBeTruthy();
     expect(screen.queryByText("最後回報")).toBeNull();
-    expect(screen.getByRole("button", { name: "產生新的加入指令" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "產生加入指令…" })).toBeTruthy();
   });
 
   it("revokes only with a reason and tells the data is rejected afterwards", async () => {
     const calls = setup(state());
-    await userEvent.click(await screen.findByRole("button", { name: "撤銷" }));
+    await userEvent.click(await screen.findByRole("button", { name: "撤銷…" }));
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText(/拒絕這台機器之後送來的所有回報/)).toBeTruthy();
     const confirm = within(dialog).getByRole("button", { name: "撤銷" }) as HTMLButtonElement;
     expect(confirm.disabled).toBe(true);
-    await userEvent.type(within(dialog).getByLabelText("原因"), "reinstalled");
+    await userEvent.type(within(dialog).getByLabelText("理由"), "reinstalled");
     await userEvent.click(confirm);
     await waitFor(() => expect(calls).toContainEqual({ method: "POST", path: "/api/v1/resources/edge/agent/revoke", body: { reason: "reinstalled" } }));
   });
@@ -114,8 +112,8 @@ describe("AgentPanel", () => {
     const calls = setup(state({ state: "revoked", versionMatches: null, credential: { ...credential, revokedAt: "2026-11-02T00:00:00Z", revokeReason: "lost" } }));
     expect(await screen.findByText("已撤銷")).toBeTruthy();
     expect(screen.getByText(/lost/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "撤銷" })).toBeNull();
-    await userEvent.click(screen.getByRole("button", { name: "產生新的加入指令" }));
+    expect(screen.queryByRole("button", { name: "撤銷…" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "產生加入指令…" }));
     const dialog = screen.getByRole("dialog");
     // The security component was installed before, so it stays chosen.
     expect((within(dialog).getByRole("checkbox") as HTMLInputElement).checked).toBe(true);

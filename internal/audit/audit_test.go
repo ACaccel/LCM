@@ -159,3 +159,24 @@ func TestSearchExcludesRoutine(t *testing.T) {
 		t.Errorf("without routine = %+v", got)
 	}
 }
+
+func TestSearchExcludesActions(t *testing.T) {
+	l := audit.New(storetest.Open(t))
+	ctx := auth.WithActor(context.Background(), auth.CLI)
+	for _, a := range []string{"service.deploy", "auth.login", "security.notify", "security.notify.test"} {
+		if err := l.Record(ctx, a, "x", audit.OutcomeOK, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := l.Record(ctx, "auth.login", "", audit.OutcomeDenied, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := l.Search(context.Background(), audit.Query{ExcludeActions: []string{"security.notify", "auth.login:ok"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The match is exact: a longer action with the same prefix stays, and so does a denied sign-in.
+	if len(got) != 3 || got[0].Outcome != audit.OutcomeDenied || got[1].Action != "security.notify.test" || got[2].Action != "service.deploy" {
+		t.Errorf("without excluded actions = %+v", got)
+	}
+}

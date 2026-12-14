@@ -35,29 +35,34 @@ export function LoginPage() {
 
   return (
     <div className="auth-page">
-      <form className="panel auth-card stack" onSubmit={submit}>
-        <h1>{s.login.title}</h1>
-        <div className="field">
-          <label htmlFor="username">{s.login.username}</label>
-          <input id="username" type="text" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required />
+      <form className="ui-card auth-card" aria-label={s.login.title} onSubmit={submit}>
+        <header className="ui-card-h">
+          <h2>{s.login.submit}</h2>
+        </header>
+        <div className="ui-card-b stack">
+          <h1 className="auth-brand">{s.appName}</h1>
+          <div className="field">
+            <label htmlFor="username">{s.login.username}</label>
+            <input id="username" type="text" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required />
+          </div>
+          <div className="field">
+            <label htmlFor="password">{s.login.password}</label>
+            <input
+              id="password"
+              type="password"
+              autoComplete="current-password"
+              autoFocus
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+            />
+          </div>
+          <ErrorBox error={login.error} />
+          <button type="submit" className="btn primary" disabled={login.isPending}>
+            {login.isPending ? s.login.submitting : s.login.submit}
+          </button>
+          <p className="meta">{s.login.hint}</p>
         </div>
-        <div className="field">
-          <label htmlFor="password">{s.login.password}</label>
-          <input
-            id="password"
-            type="password"
-            autoComplete="current-password"
-            autoFocus
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-          />
-        </div>
-        <ErrorBox error={login.error} />
-        <button type="submit" className="btn primary" disabled={login.isPending}>
-          {login.isPending ? s.login.submitting : s.login.submit}
-        </button>
-        <p className="meta">{s.login.hint}</p>
       </form>
     </div>
   );

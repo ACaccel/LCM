@@ -11,7 +11,7 @@ LCM 是自架的生命週期控制平面。它把軟體服務、執行控制器�
 - **服務。** 支援 systemd、Docker、Compose、指令與外部程序的 runtime adapter，以及透過受限 root helper 建置與執行的 `managed` 服務；另有部署、回復、健康檢查、分型別的備份、靜態發佈與時間軸。
 - **機器。** 本機機器有原生作業系統觀測、有上限的事件歷史、維護，以及持久化的手動電源請求；其他 Linux 機器透過一行 root 指令安裝的 agent 回報（只做觀測）。
 - **路由器。** 小米路由器的觀測與受控重新啟動。
-- **Policy。** 節點圖自動化、內建範本，以及來自 Git 設定來源的 policy-as-code。
+- **Policy。** 節點圖自動化、內建範本，以及以檔案套用與匯出文件。
 - **主機平台。** `lcm host` 安裝並升級主機元件：deploy helper、附憑證的 nginx ingress，以及選用的資安元件。
 
 已知限制：
@@ -31,8 +31,8 @@ bin/lcm serve                    # http://127.0.0.1:7800, data in ./data
 ```
 
 1. 開啟 `http://127.0.0.1:7800`，以 `admin` 登入。
-2. 在 *資源 > 建立* 新增服務（[services.md](services.md)），再到該服務的 *自動化* 分頁，用範本附加 policy（[policies.md](policies.md#範本)）。
-3. CLI 與指令碼需要 token：在 *設定 > API token* 建立，或執行 `bin/lcm token create --name cli > token && chmod 600 token`（[cli.md](cli.md#連線與驗證)）。
+2. 用 *資源* 的 *＋ 新增資源* 新增服務（[services.md](services.md)），再用該服務概況的 *套用範本* 附加 policy（[policies.md](policies.md#範本)）。
+3. CLI 與指令碼需要 token：在 *設定 > API 與整合* 建立，或執行 `bin/lcm token create --name cli > token && chmod 600 token`（[cli.md](cli.md#連線與驗證)）。
 
 要在真實主機上執行 LCM，請依照 [docs/install.md](install.md) 操作。
 
@@ -53,7 +53,7 @@ bin/lcm serve                    # http://127.0.0.1:7800, data in ./data
 | [docs/services.md](services.md) | 服務資源：runtime、managed 服務、部署、健康檢查、生命週期、時間軸 |
 | [docs/machines.md](machines.md) | 機器資源：觀測、事件、維護、電源請求、封存、遠端機器與其 agent |
 | [docs/routers.md](routers.md) | 路由器資源：連線、觀測、重新啟動 |
-| [docs/policies.md](policies.md) | Policy、範本、policy-as-code |
+| [docs/policies.md](policies.md) | Policy、範本、套用與匯出 |
 | [docs/security.md](security.md) | 資安 incident、流量、通知、collector 契約 |
 | [docs/cli.md](cli.md) | 每個 `lcm` 指令與旗標 |
 | [docs/api.md](api.md) | API 慣例、驗證、事件、入站端點 |

@@ -33,5 +33,27 @@ npm run gen:api        # after editing internal/api/openapi.yaml; commit src/api
 - Server text arrives as `message.Message` (code, params, English text) and is translated through `msg` in both dictionaries; `server-codes.test.ts` fails when a code emitted by the Go sources has no entry.
 - Nothing the server owns is duplicated: the palette and forms come from `/node-types`, validation from `/validate`.
 - Component tests run with `lcm.lang=zh-TW` (`test-setup.ts`), so they assert Chinese text.
-- Pages work at 390 px width without horizontal page scrolling and in light and dark themes (CSS variables in `src/styles/base.css`).
+- The console is dark only and designed for desktop widths; there is no light theme and no narrow-screen layout. Colors, spacing and type sizes come from the CSS variables in `src/styles/base.css`; never write a color literal in a component or page style.
+- Page styles live in `src/styles/<area>.css`; styles of the shared building blocks below live in `src/styles/ui.css`.
+- Build pages from the building blocks below instead of new markup. The old `.card`, `.chip`, `.banner`, `.pill` classes and `PageHead` in `components/ui.tsx` are legacy; pages that still use them move to the new blocks and the legacy pieces are then deleted.
 - A renamed or removed route keeps working through a redirect in `src/layout/redirects.tsx`, with a test.
+
+## UI building blocks
+
+All in `src/components/` unless noted. Read the component before using it.
+
+| Block | Use |
+|---|---|
+| `PageHeader` | Page title, optional breadcrumb, status badge, subtitle and actions. Every page starts with it |
+| `StatusBadge` | The only way to show a state. `state` is one of bad, warn, ok, info, off (object state); `outcome` is a record result (succeeded, failed, waiting, running, cancelled, ended); `tone` plus `label` is free text |
+| `Tabs` | Tab strip of links with optional count and tone; `active` comes from the route |
+| `Card`, `Stat`, `SettingRow`, `Banner`, `EmptyState` | Panels, key figures, label-and-control rows, notices (info, warn, bad) and empty lists |
+| `Fold` | Collapsed detail with a summary line |
+| `FilterChips`, `Segmented` (both in `filter-chips.tsx`), `RangeSwitch` | List filters, small exclusive choices, time range |
+| `MoreMenu` | Secondary actions; an item with `disabledReason` stays visible and shows why it is unavailable |
+| `Time`, `Duration` (`lib/time.ts`) | Every time and duration; relative within 24 hours, `MM/DD HH:mm` after, full time on hover |
+| `Drawer`, `useDrawerParam(name)` | Detail of a list row, addressed by a search parameter (`?record=`, `?run=`, `?incident=`, `?entry=`) so it can be linked; closing and stepping use replace history |
+| `ConfirmDialog` | Every confirmation. Tier by risk: preview (what will happen), diff, reason (optional or required note), typed (type the resource name); a disabled confirm shows why; `progress` turns it into a live progress view. Do not write ad hoc confirm dialogs |
+| `Toast` | Short result messages; errors that need a decision belong in a `Banner` or the dialog |
+
+Status rule: `lib/resource-status.ts` (`resourceState`, `countProblems`) is the single place that turns health, phase, alerts and operations into one of the five states and the problem count; the navigation badges, lists and headers all use it. Security incidents never change a resource's state. Navigation counts come from `layout/nav-counts.ts`.

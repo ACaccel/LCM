@@ -6,6 +6,7 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ResourceDetail } from "../../api/types";
 import { ToastProvider } from "../../components/toast";
+import { s } from "../../strings";
 import { ConfigTab } from "./config-tab";
 import { jsonResponse, machineFixture, resourceFixture } from "./test-fixtures";
 
@@ -24,7 +25,7 @@ function setup(initial: ResourceDetail) {
   function Harness() {
     const [detail, setDetail] = useState(initial);
     update = setDetail;
-    return <ConfigTab detail={detail} />;
+    return <ConfigTab detail={detail} selector={detail.phase === "unmanaged" ? `@${detail.id}` : detail.name} />;
   }
   const router = createMemoryRouter([
     { path: "/", element: <Harness /> },
@@ -62,6 +63,7 @@ function server(handle: (req: Request, url: URL, seen: Seen[]) => Response | und
         nextCursor: null,
       });
     }
+    if (/\/versions\/\d+$/.test(url.pathname)) return jsonResponse({ version: Number(url.pathname.split("/").at(-1)), createdAt: "2026-11-01T00:00:00Z", createdBy: machineFixture.updatedBy, restoredFrom: null, document: { ...resourceFixture().document, spec: { type: "service", adapter: "systemd", config: { unit: "old.service" } } } });
     return jsonResponse({ error: { code: "not_found", message: `unexpected ${url.pathname}`, details: {} } }, 404);
   });
   return seen;
@@ -79,12 +81,12 @@ describe("resource config tab", () => {
     });
     const user = userEvent.setup();
     const { setDetail } = setup(resourceFixture());
-    const editor = await screen.findByLabelText("Resource YAML");
+    const editor = await screen.findByLabelText(s.common.resourceYaml);
     await waitFor(() => expect((editor as HTMLTextAreaElement).value).toBe(STORED));
     await user.type(editor, "# edited");
     // A background refresh to a newer version must not move the base of the draft.
     setDetail(resourceFixture({ version: 4 }));
-    await user.click(screen.getByRole("button", { name: "儲存新版本" }));
+    await user.click(screen.getByRole("button", { name: "儲存為新版本…" }));
     const review = await screen.findByRole("dialog");
     expect(review.querySelector(".diff .l.add")?.textContent).toContain("# edited");
     expect(seen).toHaveLength(0);
@@ -100,7 +102,7 @@ describe("resource config tab", () => {
     server(() => undefined);
     const user = userEvent.setup();
     const { router } = setup(resourceFixture());
-    const editor = await screen.findByLabelText("Resource YAML");
+    const editor = await screen.findByLabelText(s.common.resourceYaml);
     await waitFor(() => expect((editor as HTMLTextAreaElement).value).toBe(STORED));
     await user.type(editor, "# draft");
     await act(() => router.navigate("/elsewhere"));
@@ -108,7 +110,7 @@ describe("resource config tab", () => {
     expect(ask.textContent).toContain("有尚未儲存的修改");
     await user.click(within(ask).getByRole("button", { name: "取消" }));
     expect(router.state.location.pathname).toBe("/");
-    expect((screen.getByLabelText("Resource YAML") as HTMLTextAreaElement).value).toContain("# draft");
+    expect((screen.getByLabelText(s.common.resourceYaml) as HTMLTextAreaElement).value).toContain("# draft");
     await act(() => router.navigate("/elsewhere"));
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "離開不儲存" }));
     expect(await screen.findByText("elsewhere")).toBeTruthy();
@@ -118,12 +120,15 @@ describe("resource config tab", () => {
     const seen = server((req) => (req.method === "POST" ? jsonResponse(resourceFixture({ version: 4 })) : undefined));
     const user = userEvent.setup();
     const { setDetail } = setup(resourceFixture());
-    const restore = await screen.findAllByRole("button", { name: "還原為新版本" });
+    const restore = await screen.findAllByRole("button", { name: "還原為新版本…" });
     await user.click(restore.at(-1)!);
     expect(seen).toHaveLength(0);
-    expect(screen.getByRole("dialog").textContent).toContain("版本 1");
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).toContain("還原第 1 版");
+    // The confirmation shows what the restore changes against the current document.
+    await waitFor(() => expect(dialog.querySelector(".diff .l.add")?.textContent).toContain("old.service"));
     setDetail(resourceFixture({ version: 4 }));
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "還原為新版本" }));
+    await user.click(within(dialog).getByRole("button", { name: "還原為新版本" }));
     await waitFor(() => expect(seen).toEqual([{ method: "POST", path: "/api/v1/resources/web/restore", match: "3", body: '{"version":1}' }]));
   });
 
@@ -134,10 +139,10 @@ describe("resource config tab", () => {
       return undefined;
     });
     setup(resourceFixture({ phase: "unmanaged", id: "old-1" }));
-    expect(await screen.findByText("封存紀錄只能檢視。")).toBeTruthy();
-    await screen.findAllByText(/版本 2/);
-    expect(screen.queryByRole("button", { name: "儲存新版本" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "還原為新版本" })).toBeNull();
+    expect(await screen.findByText(/封存紀錄只能檢視/)).toBeTruthy();
+    await screen.findAllByText(/第 2 版/);
+    expect(screen.queryByRole("button", { name: "儲存為新版本…" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "還原為新版本…" })).toBeNull();
     expect(paths).toContain("/api/v1/resources/@old-1/versions");
   });
 });

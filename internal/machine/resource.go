@@ -238,16 +238,13 @@ func (t machineType) Actions(ctx context.Context, rec resource.Record) []resourc
 		}
 		return true, ""
 	}
-	var maint, unresolved, owned int
+	var maint, unresolved int
 	var readErr error
 	db := m.db.Reader()
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM machine_maintenance WHERE resource_id = ?`, rec.ID).Scan(&maint); err != nil {
 		readErr = err
 	}
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM resource_operations WHERE resource_id = ? AND unresolved = 1`, rec.ID).Scan(&unresolved); err != nil {
-		readErr = err
-	}
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM config_ownership WHERE kind = ? AND name = ?`, string(model.KindResource), rec.Name).Scan(&owned); err != nil {
 		readErr = err
 	}
 	action := func(name string, ok bool, reason string) resource.Action {
@@ -331,11 +328,8 @@ func (t machineType) Actions(ctx context.Context, rec resource.Record) []resourc
 	ok, reason = unavailable(rec.Phase != resource.PhaseRetired, resource.MachineNotRetired)
 	out = append(out, action("resume", ok, reason))
 	ok, reason = unavailable(rec.Phase != resource.PhaseRetired, resource.RetireMachineFirst)
-	switch {
-	case ok && phaseBlock != "":
+	if ok && phaseBlock != "" {
 		ok, reason = false, phaseBlock
-	case ok && owned > 0:
-		ok, reason = false, resource.ReleaseOwnershipFirst
 	}
 	out = append(out, action("unmanage", ok, reason))
 	return out

@@ -372,7 +372,7 @@ export interface paths {
          * @description `retired` stops observation and control and keeps the records (a running
          *     service is stopped first when its runtime can); `managed` resumes;
          *     `unmanaged` archives the resource and releases its name. Unmanaging requires a
-         *     retired resource that no config source owns and, for a service, no running
+         *     retired resource and, for a service, no running
          *     action and a registered, stopped or failed state. Retiring a service other managed
          *     resources depend on or are controlled through needs `acknowledgeImpact`
          *     (409 `impact_unacknowledged` otherwise; see `GET /resources/{resource}/impact`).
@@ -593,13 +593,10 @@ export interface paths {
          * What needs an operator
          * @description One list across components of what needs an operator: firing security
          *     incidents (warning or critical) that nobody acknowledged or silenced,
-         *     deployed policies whose latest run failed, firing external alerts,
-         *     config documents whose repository change was skipped because of local
-         *     edits (unless kept), and enabled config sources whose last sync
-         *     failed. Critical items come first, then the newest. At most 200 items;
+         *     deployed policies whose latest run failed and firing external alerts.
+         *     Critical items come first, then the newest. At most 200 items;
          *     `truncated` reports more. Items disappear when their condition ends:
-         *     an acknowledged incident, a later run, a resolved alert, a resolved
-         *     conflict, a successful sync.
+         *     an acknowledged incident, a later run, a resolved alert.
          */
         get: operations["getAttention"];
         put?: never;
@@ -1466,6 +1463,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/modules/{m}/versions/{v}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                m: components["parameters"]["Module"];
+                v: components["parameters"]["Version"];
+            };
+            cookie?: never;
+        };
+        /** One stored version of a module */
+        get: operations["getModuleVersion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/node-types": {
         parameters: {
             query?: never;
@@ -1548,9 +1565,7 @@ export interface paths {
          *     stop the others, so the response is 200 even when documents failed. Only a
          *     body without any usable document is a 422.
          *
-         *     `dryRun=true` validates and diffs without writing anything. A resource that a
-         *     config source owns is not applied (`skipped`) unless `force=true`; a forced
-         *     apply leaves the resource owned, so it shows as drifted from the repository.
+         *     `dryRun=true` validates and diffs without writing anything.
          */
         post: operations["applyDocuments"];
         delete?: never;
@@ -1571,165 +1586,12 @@ export interface paths {
          * @description Canonical YAML of existing resources as one multi-document stream, in apply
          *     order (modules, resources, policies) and by name within a kind. Only document
          *     fields are written. Applying the output back changes nothing, so it is the way
-         *     to move resources that were created in the web UI under git.
+         *     to back up definitions or to move them to another instance.
          */
         get: operations["exportDocuments"];
         put?: never;
         post?: never;
         delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/config/sources": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List config sources */
-        get: operations["listConfigSources"];
-        put?: never;
-        /**
-         * Register a config source
-         * @description A source is a repository location LCM pulls Resource, Policy and Module documents
-         *     from. LCM keeps its own clone under its data directory and never touches the
-         *     repository's working copy. The first sync starts at once when the server runs.
-         *     The repository URL must not embed a password; use an SSH key or a git
-         *     credential helper.
-         */
-        post: operations["createConfigSource"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/config/sources/{name}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                name: components["parameters"]["SourceName"];
-            };
-            cookie?: never;
-        };
-        /** A config source */
-        get: operations["getConfigSource"];
-        /**
-         * Replace the settings of a config source
-         * @description Changing the repository, branch or path forgets the last commit, so the next
-         *     sync reads everything again.
-         */
-        put: operations["replaceConfigSource"];
-        post?: never;
-        /**
-         * Delete a config source
-         * @description Removes the source and LCM's clone. The resources it owned keep their content
-         *     and become managed through the web UI and API only.
-         */
-        delete: operations["deleteConfigSource"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/config/sources/{name}/sync": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Start a sync of a source now
-         * @description Starts a sync in the background and answers 202 with the source at once;
-         *     a sync fetches the branch and re-applies its head commit, whatever the
-         *     interval. Read `lastSyncAt`, `lastCommit` and `lastError` from the source
-         *     (`GET /config/sources/{name}`) once `syncing` is false. A request while a
-         *     sync of the same source is running joins it instead of starting another.
-         *     Documents are applied one by one under the actor `configsync:<source>`: a
-         *     resource that was edited outside the repository (drifted) is never
-         *     overwritten, a changed repository document for it is reported as a conflict
-         *     (see `GET /config/ownership`, the timeline and the `configsync` alert
-         *     signals) instead.
-         */
-        post: operations["syncConfigSource"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/config/ownership": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Resources managed by config sources
-         * @description Each entry says where the resource's document comes from and whether it
-         *     drifted (edited outside the repository), has a conflict (a commit that
-         *     could not be applied because of that), or is orphaned (gone from the
-         *     repository, kept in LCM). Drift is computed on each call.
-         */
-        get: operations["listConfigOwnership"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/config/ownership/{kind}/{name}/resolve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Settle a drifted or conflicting resource
-         * @description `use: git` writes the repository document (the skipped newer one if there is a
-         *     conflict, otherwise the last applied one) and discards the local edits. For
-         *     a document that a source found for an existing, unowned resource with other
-         *     content, it applies the file and the source takes ownership.
-         *     `use: current` keeps the current content, accepts the skipped document as the
-         *     reference and closes the conflict; the resource stays drifted (and, for an
-         *     unowned resource, becomes owned) until the repository content equals the
-         *     current document, then the drift clears by itself.
-         */
-        post: operations["resolveConfigOwnership"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/config/ownership/{kind}/{name}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Release a resource from its config source
-         * @description The resource keeps its content and becomes managed through the web UI and API only.
-         */
-        delete: operations["releaseConfigOwnership"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2033,7 +1895,7 @@ export interface paths {
          *
          *     Event types and their `data` payloads:
          *
-         *     - `signal`: a signal from the bus (check, health, lifecycle, alert, resource.config.*).
+         *     - `signal`: a signal from the bus (check, health, lifecycle, alert).
          *     - `run`: a run event (`run.queued`, `run.started`, `run.suspended`,
          *       `run.resumed`, `run.finished`).
          *     - `node`: a node event (`node.started`, `node.finished`, `node.retrying`,
@@ -2064,7 +1926,7 @@ export interface paths {
         };
         /**
          * Incidents of each condition in a window, most recently observed first
-         * @description At most 200 groups. Counts use the latest observation time of each incident. With `machineId`, only that machine's incidents are grouped and counted.
+         * @description At most 200 groups. Counts use the latest observation time of each incident. With `machineId`, only that machine's incidents are grouped and counted; with `service`, only the incidents naming that service (`__unassigned__` for those naming none).
          */
         get: operations["listSecurityIncidentGroups"];
         put?: never;
@@ -2191,6 +2053,26 @@ export interface paths {
          * @description Admin-only. At most seven days and 1000 nominal UTC buckets. Complete observation counters are assigned by window start; gaps remain absent. RPS uses the union of observed intervals, not nominal bucket width. No percentiles or NIC bandwidth.
          */
         get: operations["getSecurityTrafficSeries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/security/traffic/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Traffic totals per service
+         * @description Admin-only. Sums complete observations per service over the range (at most seven days, the last 24 hours by default), busiest first. The empty service name is traffic that matched no service.
+         */
+        get: operations["getSecurityTrafficServices"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2453,6 +2335,24 @@ export interface components {
             requestsPerSecond: number;
             observedSeconds: number;
         };
+        SecurityServiceTraffic: {
+            items: {
+                service: string;
+                requests: number;
+                status429: number;
+                status5xx: number;
+                dryRunHits: number;
+                requestTimeSumMs: number;
+                requestTimeMaxMs: number;
+                requestBytes: number;
+                responseBytes: number;
+                averageMs: number;
+            }[];
+            /** Format: date-time */
+            from: string;
+            /** Format: date-time */
+            to: string;
+        };
         SecuritySeries: {
             items: components["schemas"]["SecuritySeriesPoint"][];
             /** Format: date-time */
@@ -2565,6 +2465,8 @@ export interface components {
             state: "prepared" | "running" | "succeeded" | "failed" | "indeterminate" | "awaiting-local-approval";
             reason: string;
             actor: string;
+            /** @description The actor as an account or token name for display; the stored actor when it cannot be resolved. */
+            actorName?: string;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -3399,6 +3301,8 @@ export interface components {
             /** Format: date-time */
             since: string | null;
             message: string;
+            /** @description `message` with a code for translation; a message without a code is the text of a probe, a command or the system and is shown as it is. */
+            messageDetail: components["schemas"]["Message"];
             /** Format: date-time */
             lastResult: string | null;
             /** Format: int64 */
@@ -3500,6 +3404,25 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
+        /** @description A notify step of the deployed version. It never carries the destination address or a secret value. */
+        PolicyNotification: {
+            /** @description Scoped node id of the notify step. */
+            node: string;
+            /** @description The notify target (`discord`, `konata`, `webhook`, `ntfy`); empty when the policy decides it while running. */
+            kind: string;
+            /** @description Name of the secret that holds the destination (`urlSecret`, or for `konata` the relay's `tokenSecret`); empty when the address is written in the document or decided while running. */
+            destination: string;
+        };
+        DayOutcome: {
+            /**
+             * Format: date
+             * @description The calendar day in the time zone of the request.
+             */
+            day: string;
+            succeeded: number;
+            /** @description Runs that failed or were interrupted. */
+            failed: number;
+        };
         PolicySummary: {
             name: string;
             labels: components["schemas"]["Labels"];
@@ -3515,7 +3438,10 @@ export interface components {
             /** @description Nodes of the deployed version that act on a resource; empty when not deployed. */
             targets: components["schemas"]["PolicyTarget"][];
             lastRun: components["schemas"]["LastRun"] | null;
-            managedBy: components["schemas"]["ManagedBy"];
+            /** @description Notify steps of the deployed version that can send; empty when not deployed. */
+            notifications: components["schemas"]["PolicyNotification"][];
+            /** @description Finished runs (succeeded, failed or interrupted) created on each of the last seven days, today last. */
+            recentRuns: components["schemas"]["DayOutcome"][];
             /** @description How the policy concerns the resource of the `resource` filter; null when the list is not filtered. */
             relation: components["schemas"]["PolicyRelation"] | null;
         };
@@ -3553,7 +3479,7 @@ export interface components {
             deployedAt: string | null;
             triggers: components["schemas"]["Trigger"][];
             lastRun: components["schemas"]["LastRun"] | null;
-            managedBy: components["schemas"]["ManagedBy"];
+            notifications: components["schemas"]["PolicyNotification"][];
             /** @description Non-fatal compiler findings such as unreachable nodes. */
             warnings: components["schemas"]["Issue"][];
         };
@@ -3583,19 +3509,6 @@ export interface components {
             items: components["schemas"]["StateEntry"][];
             nextCursor: string | null;
         };
-        /**
-         * @description Set when a config source manages the resource; null when only the web UI and
-         *     API do. `drifted`: edited outside the repository. `conflict`: a commit was
-         *     skipped because of that.
-         */
-        ManagedBy: {
-            source: string;
-            /** @description File in the repository. */
-            path: string;
-            commit: string;
-            drifted: boolean;
-            conflict: boolean;
-        } | null;
         ApplyResult: {
             /** @description Position of the document in the request body. */
             index: number;
@@ -3603,7 +3516,7 @@ export interface components {
             kind: string;
             name: string;
             /** @enum {string} */
-            action: "create" | "update" | "unchanged" | "skipped" | "failed";
+            action: "create" | "update" | "unchanged" | "failed";
             /** @description Resource version after the apply; 0 when nothing was written or known. */
             version: number;
             /** @description Unified diff of the canonical YAML, current to new. */
@@ -3611,82 +3524,12 @@ export interface components {
             reason: string;
             issues: components["schemas"]["Issue"][];
             warnings: components["schemas"]["Issue"][];
-            /** @description The repository changed a resource that was edited locally. */
-            conflict: boolean;
-            drifted: boolean;
-            /** @description File of a document that came from a config source; `-` for a request body. */
+            /** @description Name of the document's file; `-` for a request body. */
             path: string;
         };
         ApplyResponse: {
             dryRun: boolean;
             items: components["schemas"]["ApplyResult"][];
-        };
-        ConfigSourceRequest: {
-            /** @description 1-63 characters of a-z, 0-9, `.`, `_`, `-`. Required on create; on replace it must match the URL. */
-            name?: string;
-            /** @description Repository URL or local path. */
-            repo: string;
-            /** @default main */
-            branch: string;
-            /**
-             * @description Directory (or file) in the repository; every `*.yaml` and `*.yml` below it is read, except `*.test.yaml`.
-             * @default .
-             */
-            path: string;
-            /**
-             * @description Go duration between syncs, 10s to 24h.
-             * @default 1m
-             */
-            interval: string;
-            /** @default true */
-            enabled: boolean;
-        };
-        ConfigSource: {
-            name: string;
-            repo: string;
-            branch: string;
-            path: string;
-            interval: string;
-            enabled: boolean;
-            /** @description Commit the last sync read; empty before the first. */
-            lastCommit: string;
-            /** Format: date-time */
-            lastSyncAt: string | null;
-            /** @description What went wrong in the last sync, empty if nothing. */
-            lastError: string;
-            /** @description A sync of this source is running now. */
-            syncing: boolean;
-            /** Format: date-time */
-            createdAt: string;
-            /** Format: date-time */
-            updatedAt: string;
-        };
-        ConfigSourceList: {
-            items: components["schemas"]["ConfigSource"][];
-            nextCursor: string | null;
-        };
-        Ownership: {
-            /** @enum {string} */
-            kind: "Resource" | "Policy" | "Module";
-            name: string;
-            source: string;
-            path: string;
-            commit: string;
-            appliedVersion: number;
-            /** Format: date-time */
-            appliedAt: string;
-            drifted: boolean;
-            /** @description The managed resource was deleted. */
-            missing: boolean;
-            conflict: boolean;
-            conflictCommit: string;
-            /** @description The operator chose to keep the current content. */
-            acknowledged: boolean;
-            orphaned: boolean;
-        };
-        OwnershipList: {
-            items: components["schemas"]["Ownership"][];
-            nextCursor: string | null;
         };
         ValidationResult: {
             /** @description Empty when the document does not say. */
@@ -3891,8 +3734,6 @@ export interface components {
             commit?: string;
             /** @description Number of `trigger.git` nodes notified. */
             matched?: number;
-            /** @description Number of config sources that will sync because of this push. */
-            sources?: number;
         };
         /** @enum {string} */
         EventType: "signal" | "run" | "node" | "timeline" | "action" | "resource" | "observation" | "catalog";
@@ -3919,7 +3760,7 @@ export interface components {
         /** @description Payload of `signal` events. */
         Signal: {
             id: string;
-            /** @description check.changed, health.changed, lifecycle.changed, alert, or resource.config.conflict / resource.config.invalid from config sync. */
+            /** @description check.changed, health.changed, lifecycle.changed or alert. */
             kind: string;
             /** Format: date-time */
             time: string;
@@ -4044,13 +3885,14 @@ export interface components {
             /** Format: date-time */
             stateSince: string | null;
             health: components["schemas"]["Health"];
+            /** @description External alerts firing for the resource; counted apart from health. */
+            firingAlerts: number;
             /** @description Version of the configuration document. */
             version: number;
             /** Format: date-time */
             updatedAt: string;
             /** @description Commit of a service's last successful deployment; empty if none and for other types. */
             deployedVersion: string;
-            managedBy: components["schemas"]["ManagedBy"];
             /** @description The relations the document declares, as in `ResourceDocument.spec.relations`, so a view of the whole fleet needs one request. */
             relations: components["schemas"]["Relation"][];
         };
@@ -4065,14 +3907,13 @@ export interface components {
             /** @description Unique and stable while the same condition lasts, so a client can remember a dismissal; a new failure gets a new id. */
             id: string;
             /** @enum {string} */
-            kind: "security" | "run" | "alert" | "conflict" | "sync";
+            kind: "security" | "run" | "alert";
             /**
              * @description What the item is about: the incident id (security), the run id
-             *     (run), the alert fingerprint (alert), `<Kind>/<name>` of the owned
-             *     document (conflict) or the config source name (sync).
+             *     (run) or the alert fingerprint (alert).
              */
             ref: string;
-            /** @description The service (security, may be empty), policy (run), resource (alert, may be empty) or config source (conflict, sync). */
+            /** @description The service (security, may be empty), policy (run) or resource (alert, may be empty). */
             subject: string;
             /** @enum {string} */
             severity: "critical" | "warning";
@@ -4121,11 +3962,12 @@ export interface components {
                 type: components["schemas"]["ResourceTypeName"];
                 state: string;
                 health: components["schemas"]["Health"];
+                /** @description External alerts firing for the resource. */
+                firingAlerts: number;
                 /** @description Commit of a service's last successful deployment; empty if none and for other types. */
                 deployedVersion: string;
                 /** Format: date-time */
                 lastDeployedAt: string | null;
-                managedBy: components["schemas"]["ManagedBy"];
                 hasChecks: boolean;
                 /** @description Share of passing check results over the last 24 hours; null when no check ran. */
                 uptime: number | null;
@@ -4135,6 +3977,8 @@ export interface components {
                     ratio: number | null;
                     failures: number;
                 }[];
+                /** @description The newest timeline entry of the resource; null when it has none. */
+                lastActivity: components["schemas"]["TimelineEntry"] | null;
             }[];
             /** @description Runs that are queued */
             activeRuns: number;
@@ -4186,7 +4030,6 @@ export interface components {
             actions: components["schemas"]["ResourceAction"][];
             /** @description The durable operation whose outcome is still open, if any. */
             operation: components["schemas"]["ResourceOperation"] | null;
-            managedBy: components["schemas"]["ManagedBy"];
             /** @description Relation targets of the document that name no resource yet, sorted; such a relation counts once the target exists. Empty for archives. */
             unresolvedRelations: string[];
             /** @description Services only. */
@@ -4809,12 +4652,12 @@ export interface components {
         Policy: string;
         Module: string;
         SourceName: string;
-        OwnedKind: "resource" | "policy" | "module";
-        OwnedName: string;
         Version: number;
         RunID: string;
         /** @description Entry kinds to keep, repeated or comma separated. */
         TimelineKinds: string[];
+        /** @description Entry kinds to leave out, repeated or comma separated; applied together with `kinds`. */
+        TimelineExcludeKinds: string[];
         /** @description Entries at or after this time. */
         TimelineFrom: string;
         /** @description Entries before this time. */
@@ -5060,6 +4903,8 @@ export interface operations {
                 target?: string;
                 /** @description `false` leaves out routine collection and housekeeping entries (the security component's `security.ingest`, `security.observe`, `security.traffic` and `security.prune`). Default `true`. */
                 routine?: boolean;
+                /** @description Actions to leave out, each matched exactly; repeated or comma separated. `action:outcome` (for example `auth.login:ok`) leaves out only that outcome. */
+                excludeAction?: string[];
             };
             header?: never;
             path?: never;
@@ -5693,6 +5538,8 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
                 /** @description Entry kinds to keep, repeated or comma separated. */
                 kinds?: components["parameters"]["TimelineKinds"];
+                /** @description Entry kinds to leave out, repeated or comma separated; applied together with `kinds`. */
+                excludeKinds?: components["parameters"]["TimelineExcludeKinds"];
                 /** @description Entries at or after this time. */
                 from?: components["parameters"]["TimelineFrom"];
                 /** @description Entries before this time. */
@@ -5733,6 +5580,8 @@ export interface operations {
                 resource?: string;
                 /** @description Entry kinds to keep, repeated or comma separated. */
                 kinds?: components["parameters"]["TimelineKinds"];
+                /** @description Entry kinds to leave out, repeated or comma separated; applied together with `kinds`. */
+                excludeKinds?: components["parameters"]["TimelineExcludeKinds"];
                 /** @description Entries at or after this time. */
                 from?: components["parameters"]["TimelineFrom"];
                 /** @description Entries before this time. */
@@ -6735,6 +6584,8 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
                 /** @description Keep only deployed policies that concern this resource (by name or `@id`) and report how in `relation`. */
                 resource?: string;
+                /** @description IANA time zone (such as `Asia/Taipei`) that cuts the days of `recentRuns`; UTC when omitted. */
+                tz?: string;
             };
             header?: never;
             path?: never;
@@ -7203,6 +7054,33 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    getModuleVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                m: components["parameters"]["Module"];
+                v: components["parameters"]["Version"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The version. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleDoc"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     listNodeTypes: {
         parameters: {
             query?: never;
@@ -7306,7 +7184,6 @@ export interface operations {
         parameters: {
             query?: {
                 dryRun?: boolean;
-                force?: boolean;
             };
             header?: never;
             path?: never;
@@ -7358,259 +7235,6 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    listConfigSources: {
-        parameters: {
-            query?: {
-                /** @description Page size. */
-                limit?: components["parameters"]["Limit"];
-                /** @description The `nextCursor` of the previous page. */
-                cursor?: components["parameters"]["Cursor"];
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Sources ordered by name. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConfigSourceList"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-        };
-    };
-    createConfigSource: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ConfigSourceRequest"];
-            };
-        };
-        responses: {
-            /** @description Created. */
-            201: {
-                headers: {
-                    Location?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConfigSource"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            409: components["responses"]["Conflict"];
-            422: components["responses"]["Unprocessable"];
-        };
-    };
-    getConfigSource: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                name: components["parameters"]["SourceName"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The source. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConfigSource"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    replaceConfigSource: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                name: components["parameters"]["SourceName"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ConfigSourceRequest"];
-            };
-        };
-        responses: {
-            /** @description Updated. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConfigSource"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            422: components["responses"]["Unprocessable"];
-        };
-    };
-    deleteConfigSource: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                name: components["parameters"]["SourceName"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Deleted. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    syncConfigSource: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                name: components["parameters"]["SourceName"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The sync is running or was already running. */
-            202: {
-                headers: {
-                    Location?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConfigSource"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    listConfigOwnership: {
-        parameters: {
-            query?: {
-                /** @description Page size. */
-                limit?: components["parameters"]["Limit"];
-                /** @description The `nextCursor` of the previous page. */
-                cursor?: components["parameters"]["Cursor"];
-                source?: string;
-                kind?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Managed resources ordered by kind and name. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OwnershipList"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-        };
-    };
-    resolveConfigOwnership: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                kind: components["parameters"]["OwnedKind"];
-                name: components["parameters"]["OwnedName"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    /** @enum {string} */
-                    use: "git" | "current";
-                };
-            };
-        };
-        responses: {
-            /** @description The resource's ownership after resolving. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Ownership"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
-            422: components["responses"]["Unprocessable"];
-        };
-    };
-    releaseConfigOwnership: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                kind: components["parameters"]["OwnedKind"];
-                name: components["parameters"]["OwnedName"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Released. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -8095,6 +7719,7 @@ export interface operations {
         parameters: {
             query?: {
                 machineId?: string;
+                service?: string;
                 tier?: components["schemas"]["SecurityTier"];
                 from?: string;
                 to?: string;
@@ -8359,6 +7984,38 @@ export interface operations {
             413: components["responses"]["TooLarge"];
             422: components["responses"]["Unprocessable"];
             429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["Internal"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getSecurityTrafficServices: {
+        parameters: {
+            query?: {
+                machineId?: string;
+                category?: string;
+                from?: string;
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful bounded response. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityServiceTraffic"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
             500: components["responses"]["Internal"];
             503: components["responses"]["Unavailable"];
         };

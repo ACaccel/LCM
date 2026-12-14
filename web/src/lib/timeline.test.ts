@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { TimelineEntry, TimelineList } from "../api/types";
-import { OBSERVATION_KIND, entryKey, flattenTimeline, groupByDay, insertLive, localDay, matchesFilter, mergeNewestFirst, observationEntry } from "./timeline";
+import { OBSERVATION_KIND, dayLabel, entryKey, flattenTimeline, groupByDay, insertLive, localDay, matchesFilter, mergeNewestFirst, observationEntry, OPERATION_KIND, operationEntry } from "./timeline";
+import { operationFixture } from "../pages/resource/test-fixtures";
+import { s } from "../strings";
 
 const e = (n: number, over: Partial<TimelineEntry> = {}): TimelineEntry => ({
   id: n,
@@ -136,5 +138,26 @@ describe("observation entries", () => {
     expect(entry).toMatchObject({ resource: "workstation", time: "2026-10-28T09:00:00Z", kind: OBSERVATION_KIND });
     expect(entry.summary).toContain("journal cursor expired");
     expect(entry.data).toMatchObject({ gap: true, historical: true, severity: "warning" });
+  });
+});
+
+describe("operation entries", () => {
+  it("places a durable operation at its last update with the facts a row needs", () => {
+    const entry = operationEntry({ ...operationFixture, updatedAt: "2026-11-01T00:05:00Z" }, "workstation");
+    expect(entry).toMatchObject({ kind: OPERATION_KIND, ref: "operation-1", resource: "workstation", time: "2026-11-01T00:05:00Z" });
+    expect(entry.summary).toBe("重新開機");
+    expect(entry.data).toMatchObject({ operationId: "operation-1", state: "observing", unresolved: true });
+  });
+});
+
+describe("dayLabel", () => {
+  it("names today and yesterday and gives other days by date", () => {
+    const now = new Date(2026, 10, 4, 12, 0, 0);
+    const at = (day: number, hour: number) => new Date(2026, 10, day, hour, 0, 0).toISOString();
+    expect(dayLabel(localDay(at(4, 9)), at(4, 9), now).startsWith(s.timeline.today)).toBe(true);
+    expect(dayLabel(localDay(at(3, 22)), at(3, 22), now).startsWith(s.timeline.yesterday)).toBe(true);
+    const older = dayLabel(localDay(at(1, 8)), at(1, 8), now);
+    expect(older.startsWith(s.timeline.today)).toBe(false);
+    expect(older.startsWith(s.timeline.yesterday)).toBe(false);
   });
 });

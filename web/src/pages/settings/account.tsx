@@ -1,16 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { meQuery } from "../../api/queries";
+import { Card } from "../../components/card";
 import { Dialog } from "../../components/dialog";
-import { Line, Lines } from "../../components/layout-blocks";
+import { SettingRow } from "../../components/setting-row";
 import { ErrorBox, Field, Tag } from "../../components/ui";
 import { locale, localeNames, locales, storeLocale } from "../../i18n/locale";
 import type { Locale } from "../../i18n/locale";
 import { s } from "../../strings";
+import { CopyButton } from "./copy-button";
 
 /**
- * The display language of this browser as one line; changing it happens in a
- * dialog and reloads the page in the new language.
+ * The display language of this browser as one setting row; changing it
+ * happens in a dialog and reloads the page in the new language.
  */
 export function LanguageSetting({ reload = () => window.location.reload() }: { reload?: () => void }) {
   const [editing, setEditing] = useState(false);
@@ -23,13 +25,19 @@ export function LanguageSetting({ reload = () => window.location.reload() }: { r
   }
   return (
     <>
-      <Line
+      <SettingRow
         label={s.settings.accountPanel.languageTitle}
-        value={localeNames[locale]}
-        control={{
-          label: s.settings.accountPanel.change,
-          onClick: () => setEditing(true),
-        }}
+        value={
+          <>
+            {localeNames[locale]}
+            <span className="set-note">{s.settings.accountPanel.languageHelp}</span>
+          </>
+        }
+        action={
+          <button type="button" className="btn" onClick={() => setEditing(true)}>
+            {s.settings.accountPanel.change}
+          </button>
+        }
       />
       {editing && (
         <Dialog
@@ -64,36 +72,35 @@ export function LanguageSetting({ reload = () => window.location.reload() }: { r
   );
 }
 
-/** Who is signed in, the display language, and where the password is changed. */
+/** Who is signed in, the display language, and where the password is changed. The console is dark only, so there is no theme row. */
 export function AccountPanel() {
   const me = useQuery(meQuery());
   return (
-    <div className="narrow">
+    <div className="set-narrow">
       <ErrorBox error={me.error} onRetry={() => void me.refetch()} />
-      <div className="card">
-        <Lines>
-          {me.data && (
-            <Line
-              label={s.settings.accountPanel.signedInLabel}
-              value={
-                <span>
-                  <b>{me.data.actor.name}</b> <Tag>{s.audit.kinds[me.data.actor.kind] ?? me.data.actor.kind}</Tag>
-                </span>
-              }
-            />
-          )}
-          <LanguageSetting />
-          <Line
-            label={s.settings.accountPanel.passwordTitle}
+      <Card flush>
+        {me.data && (
+          <SettingRow
+            label={s.settings.accountPanel.signedInLabel}
             value={
               <>
-                <code>{s.settings.accountPanel.passwordCommand}</code>
-                <span className="meta block">{s.settings.accountPanel.passwordHelp}</span>
+                <b>{me.data.actor.name}</b> <Tag>{s.audit.kinds[me.data.actor.kind] ?? me.data.actor.kind}</Tag>
               </>
             }
           />
-        </Lines>
-      </div>
+        )}
+        <LanguageSetting />
+        <SettingRow
+          label={s.settings.accountPanel.passwordTitle}
+          value={
+            <>
+              <code>{s.settings.accountPanel.passwordCommand}</code>
+              <span className="set-note">{s.settings.accountPanel.passwordHelp}</span>
+            </>
+          }
+          action={<CopyButton text={s.settings.accountPanel.passwordCommand} label={s.settings.accountPanel.copyCommand} />}
+        />
+      </Card>
     </div>
   );
 }

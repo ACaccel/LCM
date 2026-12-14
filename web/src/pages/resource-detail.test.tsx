@@ -5,8 +5,9 @@ import { createMemoryRouter, RouterProvider, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ResourceDetail, ResourceImpact } from "../api/types";
 import { ToastProvider } from "../components/toast";
+import { s } from "../strings";
 import { stubGraphEnvironment } from "../test-graph-env";
-import { ResourceDetailPage, TABS } from "./resource-detail";
+import { ResourceDetailPage, tabsOf } from "./resource-detail";
 import { freshMachine, jsonResponse, noImpact, resourceFixture, routerFixture } from "./resource/test-fixtures";
 
 interface Write {
@@ -24,6 +25,8 @@ function Where() {
 const where = () => document.querySelector("output")?.textContent;
 
 let policies: unknown[] = [];
+let hostComponents: unknown[] = [];
+let connections: unknown[] = [];
 
 function setup(detail: ResourceDetail, entry: string, impact: ResourceImpact = noImpact(detail.name), grantItems: unknown[] = []) {
   const writes: Write[] = [];
@@ -39,6 +42,8 @@ function setup(detail: ResourceDetail, entry: string, impact: ResourceImpact = n
     reads.push(path);
     if (path.endsWith("/impact")) return jsonResponse({ ...impact, ...(url.searchParams.get("action") ? { action: url.searchParams.get("action") } : { acknowledgementRequired: false }) });
     if (path === "/api/v1/resources") return jsonResponse({ items: [], nextCursor: null });
+    if (path === "/api/v1/host/components") return jsonResponse({ items: hostComponents, nextCursor: null });
+    if (path === "/api/v1/connections") return jsonResponse({ items: connections, nextCursor: null });
     if (path.endsWith("/series")) {
       const to = Date.now();
       return jsonResponse({ resource: detail.name, check: "http", from: new Date(to - 86_400_000).toISOString(), to: new Date(to).toISOString(), stepMs: 900_000, points: [] });
@@ -80,8 +85,10 @@ function setup(detail: ResourceDetail, entry: string, impact: ResourceImpact = n
   return { writes, reads };
 }
 
-const tabNames = () => within(screen.getByRole("navigation")).getAllByRole("link").map((a) => a.textContent);
-const current = () => within(screen.getByRole("navigation")).getByRole("link", { current: "page" }).textContent;
+const tabsNav = () => document.querySelector("nav.tabs") as HTMLElement;
+const tabNames = () => within(tabsNav()).getAllByRole("link").map((a) => a.childNodes[0]?.textContent);
+const current = () => within(tabsNav()).getByRole("link", { current: "page" }).childNodes[0]?.textContent;
+const ready = () => screen.findByText((_, el) => el?.classList.contains("tabs") ?? false);
 
 /** Opens the "More" menu of the page head and returns it. */
 async function openMore() {
@@ -97,71 +104,58 @@ const withDeploy = (over: Partial<ResourceDetail> = {}) => {
 
 beforeEach(() => {
   policies = [];
+  hostComponents = [];
+  connections = [];
 });
 afterEach(() => vi.unstubAllGlobals());
 
 describe("tabs", () => {
-  it("has the same five tabs for every type", async () => {
-    expect(TABS).toEqual(["overview", "manage", "automation", "history", "config"]);
-    const names = ["概況", "管理", "自動化", "紀錄", "設定"];
+  it("has overview, security, records and config for services and machines, and no security tab for routers", async () => {
+    expect(tabsOf("service")).toEqual(["overview", "security", "records", "config"]);
+    expect(tabsOf("machine")).toEqual(["overview", "security", "records", "config"]);
+    expect(tabsOf("router")).toEqual(["overview", "records", "config"]);
+    const names = ["概況", "資安", "紀錄", "設定"];
     setup(resourceFixture(), "/resources/web");
-    await screen.findByRole("navigation");
+    await ready();
     expect(tabNames()).toEqual(names);
     cleanup();
     setup(freshMachine(), "/resources/workstation");
-    await screen.findByRole("navigation");
+    await ready();
     expect(tabNames()).toEqual(names);
     cleanup();
     setup(routerFixture, "/resources/gateway");
-    await screen.findByRole("navigation");
-    expect(tabNames()).toEqual(names);
+    await ready();
+    expect(tabNames()).toEqual(["概況", "紀錄", "設定"]);
   });
 
-  it.each([
-    { type: "service", from: "delivery", to: "manage" },
-    { type: "service", from: "deployments", to: "manage" },
-    { type: "service", from: "backups", to: "manage" },
-    { type: "service", from: "checks", to: "overview" },
-    { type: "service", from: "timeline", to: "history" },
-    { type: "service", from: "policies", to: "automation" },
-    { type: "service", from: "relations", to: "config" },
-    { type: "machine", from: "maintenance", to: "manage" },
-    { type: "machine", from: "monitoring", to: "overview" },
-    { type: "router", from: "operations", to: "manage" },
-  ])("sends the old $from tab of a $type to $to", async ({ type, from, to }) => {
-    const detail = type === "service" ? resourceFixture() : type === "machine" ? freshMachine() : routerFixture;
-    setup(detail, `/resources/${detail.name}/${from}`);
-    await screen.findByRole("navigation");
-    await waitFor(() => expect(where()).toBe(`/resources/${detail.name}/${to}`));
+  it("shows the overview for a tab the type does not have", async () => {
+    setup(routerFixture, "/resources/gateway/security");
+    await ready();
+    expect(screen.getByRole("link", { name: "概況" }).getAttribute("aria-current")).toBe("page");
   });
 
-  it("keeps the query string when it redirects an old tab", async () => {
-    setup(resourceFixture(), "/resources/web/timeline?kind=deployment");
-    await screen.findByRole("navigation");
-    await waitFor(() => expect(where()).toBe("/resources/web/history?kind=deployment"));
-    expect(current()).toBe("紀錄");
-  });
-
-  it("sends the old events URL of a machine to the history with the observation filter", async () => {
-    const { reads } = setup(freshMachine(), "/resources/workstation/events");
-    const filter = (await screen.findByRole("checkbox", { name: "觀測事件" })) as HTMLInputElement;
-    expect(filter.checked).toBe(true);
-    expect(where()).toBe("/resources/workstation/history?kind=observation");
+  it("reads the kind chip of a machine's records from the URL and asks for its observation events", async () => {
+    const { reads } = setup(freshMachine(), "/resources/workstation/records?kind=health");
+    const chip = await screen.findByRole("button", { name: "健康" });
+    expect(chip.getAttribute("aria-pressed")).toBe("true");
+    expect(where()).toBe("/resources/workstation/records?kind=health");
     expect(current()).toBe("紀錄");
     await waitFor(() => expect(reads).toContain("/api/v1/resources/workstation/events"));
-    // Only observation events were asked for.
-    expect(reads.filter((p) => p.endsWith("/timeline"))).toHaveLength(0);
   });
 
-  it("offers the observation filter on the history of a machine or router but not of a service", async () => {
-    setup(resourceFixture(), "/resources/web/history");
-    expect(await screen.findByRole("checkbox", { name: "部署" })).toBeTruthy();
-    expect(screen.queryByRole("checkbox", { name: "觀測事件" })).toBeNull();
+  it("offers deployment and backup chips on the records of a service but not of a machine or router", async () => {
+    setup(resourceFixture(), "/resources/web/records");
+    expect(await screen.findByRole("button", { name: "部署" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "備份" })).toBeTruthy();
+    cleanup();
+    setup(freshMachine(), "/resources/workstation/records");
+    expect(await screen.findByRole("button", { name: "健康" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "部署" })).toBeNull();
   });
 
   it("falls back to the overview for a tab the type does not have", async () => {
     setup(resourceFixture(), "/resources/web/monitoring");
-    await screen.findByRole("navigation");
+    await ready();
     expect(current()).toBe("概況");
   });
 
@@ -172,41 +166,44 @@ describe("tabs", () => {
   });
 });
 
+const summaryText = () => document.querySelector(".ui-sum")?.textContent ?? "";
+
 describe("overview", () => {
-  it("says the state in one sentence instead of a row of badges", async () => {
+  it("says the state in one pill and one summary sentence instead of a row of badges", async () => {
     setup(freshMachine(), "/resources/workstation");
-    await screen.findByRole("heading", { name: "資源使用" });
-    const line = document.querySelector(".status-line")!;
-    expect(line.textContent).toContain("線上");
+    await screen.findByText("CPU 與記憶體");
+    const head = document.querySelector(".ui-ph h1")!;
+    expect(head.textContent).toContain("正常");
+    expect(summaryText()).toMatch(/最近觀測/);
     expect(screen.queryByText("納管中")).toBeNull();
     expect(screen.queryByText("版本 3")).toBeNull();
-    expect(screen.queryByText("階段", { exact: true })).toBeNull();
   });
 
   it("shows the router's status and charts and no service panels", async () => {
     const { reads } = setup(routerFixture, "/resources/gateway");
     expect(await screen.findByText("RA70")).toBeTruthy();
-    expect(screen.getAllByText("12.5%").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("13").length).toBeGreaterThan(0);
     await waitFor(() => expect(reads).toContain("/api/v1/resources/gateway/history"));
     expect(screen.queryByRole("heading", { name: /^實例/ })).toBeNull();
   });
 
   it("lists the machine's unavailable sources with their reason and folds the available ones into a count", async () => {
     setup(freshMachine(), "/resources/workstation");
-    expect(await screen.findByText("4/9 個觀測來源可用")).toBeTruthy();
-    const card = screen.getByRole("heading", { name: "觀測來源" }).closest("section")!;
+    const heading = await screen.findByRole("heading", { name: /觀測來源/ });
+    const card = heading.closest("section")!;
+    expect(within(card).getByText(/4 \/ 9 可用/)).toBeTruthy();
     // PSI is an optional source that did not answer; it is named, not hidden in a table.
     expect(within(card).getByText("PSI")).toBeTruthy();
     expect(within(card).queryAllByRole("row")).toHaveLength(0);
-    const available = within(card).getByText("4 個可用來源").closest("details")!;
+    const available = within(card).getByText("4 個可用的來源").closest("details")!;
     expect(available.open).toBe(false);
   });
 
-  it("summarises a service at a glance and keeps the technical details closed", async () => {
+  it("summarises a service in the header and at a glance and keeps the technical details closed", async () => {
     const detail = resourceFixture({
       checks: [
-        { name: "http", type: "http", critical: true, intervalMs: 30_000, status: "up", stale: false, since: null, message: "status 200", lastResult: "2026-11-01T00:00:00Z", lastLatencyMs: 12, consecutiveFailures: 0 },
-        { name: "tcp", type: "tcp", critical: false, intervalMs: 30_000, status: "up", stale: false, since: null, message: "", lastResult: "2026-11-01T00:00:00Z", lastLatencyMs: 12, consecutiveFailures: 0 },
+        { name: "http", type: "http", critical: true, intervalMs: 30_000, status: "up", stale: false, since: null, message: "status 200", messageDetail: { code: "", params: {}, message: "status 200" }, lastResult: "2026-11-01T00:00:00Z", lastLatencyMs: 12, consecutiveFailures: 0 },
+        { name: "tcp", type: "tcp", critical: false, intervalMs: 30_000, status: "up", stale: false, since: null, message: "", messageDetail: { code: "", params: {}, message: "" }, lastResult: "2026-11-01T00:00:00Z", lastLatencyMs: 12, consecutiveFailures: 0 },
       ],
       document: {
         apiVersion: "lcm/v2",
@@ -221,100 +218,133 @@ describe("overview", () => {
       },
     });
     setup(detail, "/resources/web");
-    const summary = (await screen.findByText("運行方式")).closest("section")!;
-    expect(within(summary).getByText("systemd 單元")).toBeTruthy();
-    expect(within(summary).getByText("http://127.0.0.1:8080/health")).toBeTruthy();
-    expect(within(summary).getByText("目前版本")).toBeTruthy();
-    expect(within(summary).getAllByText("abcdef0").length).toBeGreaterThan(0);
-    expect(within(summary).getByText(/成功/)).toBeTruthy();
-    await waitFor(() => expect(within(summary).getByText("24 小時可用率")).toBeTruthy());
-    const line = document.querySelector(".status-line")!;
-    expect(line.textContent).toMatch(/^執行中，2\/2 項檢查通過/);
-    expect(line.textContent).toMatch(/版本 abcdef0，今天 \d\d:\d\d 由 pleiades-auto-deploy 部署/);
-    // Every check is a card that is open, even while all of them pass.
-    expect(screen.getByRole("heading", { name: "http" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "tcp" })).toBeTruthy();
-    expect(screen.getAllByText("正常")).toHaveLength(2);
-    expect(screen.getByText("status 200")).toBeTruthy();
-    const technical = screen.getByText("技術細節").closest("details")!;
+    const runtime = (await screen.findByRole("heading", { name: /執行環境/ })).closest("section")!;
+    expect(within(runtime).getByText(/web\.service/)).toBeTruthy();
+    expect(screen.getAllByText("目前版本").length).toBeGreaterThan(0);
+    expect(summaryText()).toMatch(/2 項檢查都通過/);
+    expect(summaryText()).toMatch(/版本 abcdef0，.+由 pleiades-auto-deploy 部署/);
+    // Every check is a row, even while all of them pass.
+    const checks = screen.getByRole("heading", { name: /^檢查/ }).closest("section")!;
+    expect(within(checks).getByText("status 200")).toBeTruthy();
+    expect(within(checks).getAllByText("正常").length).toBeGreaterThan(0);
+    const technical = screen.getByText(/^技術細節/).closest("details")!;
     expect(technical.open).toBe(false);
     expect(within(technical).getByText("res-1")).toBeTruthy();
-    await waitFor(() => expect(screen.getByRole("img", { name: "可用率分段" })).toBeTruthy());
   });
 
   it("leaves out the deployment facts of a service LCM only watches", async () => {
     const detail = resourceFixture({ adapter: "external", state: "registered" });
     setup(detail, "/resources/web");
-    const summary = (await screen.findByText("運行方式")).closest("section")!;
-    expect(within(summary).getByText("外部（LCM 只監控）")).toBeTruthy();
-    expect(within(summary).queryByText("目前版本")).toBeNull();
-    expect(within(summary).queryByText("最近部署")).toBeNull();
+    expect(await screen.findByText("只監控，不控制", { exact: false })).toBeTruthy();
+    expect(summaryText()).not.toMatch(/版本/);
   });
 
-  it("names a failing check and its message in the open", async () => {
+  it("names a failing check and its message in the check list", async () => {
     const detail = resourceFixture({
       checks: [
-        { name: "http", type: "http", critical: true, intervalMs: 30_000, status: "up", stale: false, since: null, message: "", lastResult: "2026-11-01T00:00:00Z", lastLatencyMs: 12, consecutiveFailures: 0 },
-        { name: "tcp", type: "tcp", critical: false, intervalMs: 30_000, status: "down", stale: false, since: null, message: "refused", lastResult: "2026-11-01T00:00:00Z", lastLatencyMs: 0, consecutiveFailures: 3 },
+        { name: "http", type: "http", critical: true, intervalMs: 30_000, status: "up", stale: false, since: null, message: "", messageDetail: { code: "", params: {}, message: "" }, lastResult: "2026-11-01T00:00:00Z", lastLatencyMs: 12, consecutiveFailures: 0 },
+        { name: "tcp", type: "tcp", critical: false, intervalMs: 30_000, status: "down", stale: false, since: null, message: "refused", messageDetail: { code: "", params: {}, message: "refused" }, lastResult: "2026-11-01T00:00:00Z", lastLatencyMs: 0, consecutiveFailures: 3 },
       ],
     });
     setup(detail, "/resources/web");
     expect(await screen.findByText("refused")).toBeTruthy();
-    const card = screen.getByRole("heading", { name: "tcp" }).closest("section")!;
-    expect(within(card).getByText("失敗")).toBeTruthy();
-    expect(within(card).getByText("非關鍵")).toBeTruthy();
-    // The consecutive failures show only while there are some.
-    expect(within(card).getByText("3")).toBeTruthy();
-    const healthy = screen.getByRole("heading", { name: "http" }).closest("section")!;
-    expect(within(healthy).queryByText("連續失敗")).toBeNull();
+    expect(summaryText()).toMatch(/2 項檢查有 1 項失敗/);
+    const card = screen.getByRole("heading", { name: /^檢查/ }).closest("section")!;
+    const row = within(card).getByText("tcp").closest("tr")!;
+    expect(within(row).getByText("失敗")).toBeTruthy();
+    expect(within(card).getByText("http").closest("tr")!.textContent).not.toContain("refused");
   });
 
   it("lists the auto-deploy and backup policies with plain triggers, and what the service depends on", async () => {
     policies = [
-      { name: "web-auto-deploy", labels: {}, latestVersion: 1, deployedVersion: 1, deployed: true, paused: false, deployedAt: null, updatedAt: "2026-11-01T00:00:00Z", triggers: [{ id: "push", type: "trigger.git", props: {} }], targets: [], lastRun: null, managedBy: null, relation: { kind: "acts", types: ["lifecycle.deploy"] } },
-      { name: "web-backup", labels: {}, latestVersion: 1, deployedVersion: 1, deployed: true, paused: false, deployedAt: null, updatedAt: "2026-11-01T00:00:00Z", triggers: [{ id: "nightly", type: "trigger.cron", props: { schedule: "30 3 * * *" } }], targets: [], lastRun: null, managedBy: null, relation: { kind: "acts", types: ["lifecycle.backup"] } },
+      { name: "web-auto-deploy", labels: {}, latestVersion: 1, deployedVersion: 1, deployed: true, paused: false, deployedAt: null, updatedAt: "2026-11-01T00:00:00Z", triggers: [{ id: "push", type: "trigger.git", props: {} }], targets: [], lastRun: null, relation: { kind: "acts", types: ["lifecycle.deploy"] } },
+      { name: "web-backup", labels: {}, latestVersion: 1, deployedVersion: 1, deployed: true, paused: false, deployedAt: null, updatedAt: "2026-11-01T00:00:00Z", triggers: [{ id: "nightly", type: "trigger.cron", props: { schedule: "30 3 * * *" } }], targets: [], lastRun: null, relation: { kind: "acts", types: ["lifecycle.backup"] } },
     ];
+    stubGraphEnvironment();
     const base = resourceFixture();
     setup({ ...base, document: { ...base.document, spec: { ...base.document.spec, relations: [{ type: "dependsOn", target: "db" }] } } }, "/resources/web");
-    const line = (await screen.findByText("相關")).closest("p")!;
-    await waitFor(() => expect(line.textContent).toContain("web-auto-deploy"));
-    expect(line.textContent).toContain("自動部署：web-auto-deploy (Git 推送時)");
-    expect(line.textContent).toContain("備份：web-backup (每天 03:30)");
-    expect(line.textContent).toContain("依賴：db");
+    const automation = (await screen.findByRole("heading", { name: /自動化/ })).closest("section")!;
+    await waitFor(() => expect(automation.textContent).toContain("web-auto-deploy"));
+    expect(automation.textContent).toContain(s.automation.trigger.git("main"));
+    expect(automation.textContent).toContain("每天 03:30");
+    const relations = screen.getByRole("heading", { name: /相依關係/ }).closest("section")!;
+    expect(relations.textContent).toContain("相依於");
+    expect(relations.textContent).toContain("db");
   });
 });
 
-describe("manage and automation tabs", () => {
-  it("leads the manage tab with the management items and keeps them off the overview", async () => {
+describe("records and config tabs", () => {
+  it("shows the management items on the config tab and the records filters on the records tab", async () => {
     const grants = [{ key: "monitor", state: "notRequired", via: "none" }];
     const base = resourceFixture();
-    setup(base, "/resources/web/manage", undefined, grants);
-    expect(await screen.findByRole("heading", { name: "管理項目" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "部署歷史" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "備份" })).toBeTruthy();
+    setup(base, "/resources/web/config", undefined, grants);
+    expect(await screen.findByRole("heading", { name: /主機授權/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "部署" })).toBeNull();
+    cleanup();
+    setup(base, "/resources/web/records", undefined, grants);
+    expect(await screen.findByRole("button", { name: "部署" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "備份" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: /主機授權/ })).toBeNull();
     cleanup();
     setup(base, "/resources/web", undefined, grants);
-    await screen.findByRole("navigation");
-    expect(screen.queryByRole("heading", { name: "管理項目" })).toBeNull();
+    await ready();
+    expect(screen.queryByRole("heading", { name: /主機授權/ })).toBeNull();
   });
 
   it("shows the management items of a monitor-only service instead of a sentence", async () => {
     const external = resourceFixture({ adapter: "external", document: { ...resourceFixture().document, spec: { type: "service", adapter: "external" } } });
-    setup(external, "/resources/web/manage", undefined, [{ key: "monitor", state: "notRequired", via: "none" }]);
-    expect(await screen.findByRole("heading", { name: "管理項目" })).toBeTruthy();
+    setup(external, "/resources/web/config", undefined, [{ key: "monitor", state: "notRequired", via: "none" }]);
+    expect(await screen.findByRole("heading", { name: /主機授權/ })).toBeTruthy();
     expect(await screen.findByText("監測")).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "部署歷史" })).toBeNull();
   });
 
-  it("lists the policies of the resource on the automation tab and keeps them off the history", async () => {
-    policies = [{ name: "web-backup", version: 1, paused: false, managedBy: null, triggers: [], relation: { kind: "acts", types: ["lifecycle.backup"] } }];
-    setup(resourceFixture(), "/resources/web/automation");
-    expect(await screen.findByRole("link", { name: "web-backup" })).toBeTruthy();
+  it("lists the policies of the resource on the overview and keeps them off the records", async () => {
+    policies = [{ name: "web-backup", version: 1, paused: false, triggers: [], relation: { kind: "acts", types: ["lifecycle.backup"] } }];
+    setup(resourceFixture(), "/resources/web/overview");
+    expect((await screen.findAllByRole("link", { name: /web-backup/ })).length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: /範本/ })).toBeTruthy();
     cleanup();
-    setup(resourceFixture(), "/resources/web/history");
-    await screen.findByRole("checkbox", { name: "部署" });
-    expect(screen.queryByRole("link", { name: "web-backup" })).toBeNull();
+    setup(resourceFixture(), "/resources/web/records");
+    await screen.findByRole("button", { name: "部署" });
+    expect(screen.queryByRole("link", { name: /web-backup/ })).toBeNull();
+  });
+
+  describe("external dashboard", () => {
+    const annotated = <T extends ResourceDetail>(detail: T, url: string): T => ({
+      ...detail,
+      document: { ...detail.document, metadata: { ...detail.document.metadata, annotations: { "lcm.dev/dashboard-url": url } } },
+    });
+
+    it("is a link row of the runtime card showing the host name, opened in a new tab, and not an item of the More menu", async () => {
+      setup(annotated(withDeploy(), "https://grafana.example/d/web"), "/resources/web/overview");
+      const link = await screen.findByRole("link", { name: /grafana\.example/ });
+      expect(link.getAttribute("href")).toBe("https://grafana.example/d/web");
+      expect(link.getAttribute("target")).toBe("_blank");
+      expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+      expect(link.closest("section")?.querySelector("h2")?.textContent).toBe(s.rd.runtime.title);
+      expect(within(link.closest("div")!).getByText(s.resource.dashboard)).toBeTruthy();
+      const menu = await openMore();
+      expect(menu.queryByRole("menuitem", { name: new RegExp(s.resource.dashboard) })).toBeNull();
+    });
+
+    it("is hidden when the annotation is absent or not a plain web address", async () => {
+      setup(withDeploy(), "/resources/web/overview");
+      await screen.findByRole("heading", { name: s.rd.runtime.title });
+      expect(screen.queryByText(s.resource.dashboard)).toBeNull();
+      cleanup();
+      setup(annotated(withDeploy(), "javascript:alert(1)"), "/resources/web/overview");
+      await screen.findByRole("heading", { name: s.rd.runtime.title });
+      expect(screen.queryByText(s.resource.dashboard)).toBeNull();
+    });
+
+    it("has a side card of its own on machine and router overviews", async () => {
+      setup(annotated(routerFixture, "https://netdata.example:19999/"), "/resources/gateway");
+      const link = await screen.findByRole("link", { name: /netdata\.example:19999/ });
+      expect(link.closest("section")?.querySelector("h2")?.textContent).toBe(s.resource.dashboard);
+      cleanup();
+      setup(annotated(freshMachine(), "https://netdata.example:19999/"), "/resources/workstation");
+      expect(await screen.findByRole("link", { name: /netdata\.example:19999/ })).toBeTruthy();
+    });
   });
 });
 
@@ -393,7 +423,7 @@ describe("phase changes", () => {
     menu = await openMore();
     await userEvent.click(menu.getByRole("menuitem", { name: label }));
     await userEvent.type(screen.getByLabelText("理由（選填）"), "Hardware swap");
-    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "確認" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: phase === "managed" ? "確認退役" : "確認恢復納管" }));
     await waitFor(() => expect(writes).toEqual([{ method: "POST", path: "/api/v1/resources/workstation/phase", body }]));
   });
 
@@ -413,7 +443,7 @@ describe("phase changes", () => {
     const menu = await openMore();
     await userEvent.click(menu.getByRole("menuitem", { name: /^解除納管/ }));
     expect(screen.getByRole("dialog").textContent).toContain("釋出名稱");
-    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "確認" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "確認解除納管" }));
     expect(await screen.findByText("list")).toBeTruthy();
     expect(writes[0]).toEqual({ method: "POST", path: "/api/v1/resources/workstation/phase", body: { phase: "unmanaged", version: 3 } });
   });
@@ -436,7 +466,7 @@ describe("power requests in the header", () => {
   it("leads a router and a machine with observation and keeps power requests in the menu until the helper reports them", async () => {
     setup(freshMachine(), "/resources/workstation");
     const group = await screen.findByRole("group", { name: "可執行的動作" });
-    expect(within(group).getAllByRole("button").map((b) => b.textContent)).toEqual(["立即觀測", "更多 ▾"]);
+    expect(within(group).getAllByRole("button").map((b) => b.textContent)).toEqual(["立即觀測", "進入維護…", "更多 ▾"]);
     const menu = await openMore();
     const reboot = menu.getByRole("menuitem", { name: /^重新開機/ }) as HTMLButtonElement;
     expect(reboot.disabled).toBe(true);
@@ -445,8 +475,8 @@ describe("power requests in the header", () => {
 
   it("gives a remote machine its agent instead of maintenance, power and the local host notice", async () => {
     const remote = { ...freshMachine(), name: "edge", adapter: "agent", actions: freshMachine().actions.filter((a) => a.kind === "phase") };
-    setup(remote, "/resources/edge/manage");
-    expect(await screen.findByRole("heading", { name: "Agent" })).toBeTruthy();
+    setup(remote, "/resources/edge/config");
+    expect(await screen.findByRole("heading", { name: "代理程式連線" })).toBeTruthy();
     expect(await screen.findByText("等待第一次回報")).toBeTruthy();
     // Unsupported controls are absent, not disabled.
     expect(screen.queryByText("維護")).toBeNull();
@@ -455,10 +485,10 @@ describe("power requests in the header", () => {
     expect(within(group).queryByRole("button", { name: "立即觀測" })).toBeNull();
   });
 
-  it("keeps the agent panel off the local machine", async () => {
-    setup(freshMachine(), "/resources/workstation/manage");
-    expect(await screen.findByRole("heading", { name: "直接管理員操作" })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Agent" })).toBeNull();
+  it("keeps the agent card off the local machine and gives it the host grants instead", async () => {
+    setup(freshMachine(), "/resources/workstation/config", undefined, [{ key: "monitor", state: "notRequired", via: "none" }]);
+    expect(await screen.findByRole("heading", { name: /主機授權/ })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "代理程式連線" })).toBeNull();
   });
 });
 
@@ -472,19 +502,48 @@ const dependentImpact: ResourceImpact = {
 describe("relations and impact", () => {
   beforeEach(stubGraphEnvironment);
 
-  it("lists declared relations, dependents and control dependents", async () => {
-    const detail = resourceFixture({
+  const withDb = () =>
+    resourceFixture({
       document: { ...resourceFixture().document, spec: { ...resourceFixture().document.spec, relations: [{ type: "dependsOn", target: "db" }] } },
       unresolvedRelations: ["db"],
     });
-    setup(detail, "/resources/web/config", dependentImpact);
-    expect(await screen.findByRole("heading", { name: "關係與影響範圍" })).toBeTruthy();
-    expect(await screen.findByRole("heading", { name: "依賴此資源的資源" })).toBeTruthy();
-    expect(screen.getAllByRole("link", { name: "api" })[0]!.getAttribute("href")).toBe("/resources/api");
-    expect(screen.getByRole("link", { name: "nas" })).toBeTruthy();
-    // The name is in the graph and in the table.
-    expect(screen.getAllByText("db")).toHaveLength(2);
-    expect(await screen.findByText("目標資源不存在")).toBeTruthy();
+
+  it("shows declared relations, dependents, control dependents and a graph in the overview side card", async () => {
+    setup(withDb(), "/resources/web", dependentImpact);
+    const card = (await screen.findByRole("heading", { name: /相依關係/ })).closest("section")!;
+    expect(await within(card).findByRole("link", { name: "api" })).toBeTruthy();
+    expect(within(card).getByRole("link", { name: "api" }).getAttribute("href")).toBe("/resources/api");
+    // A control path dependent reached through another resource says through which.
+    expect(within(card).getByRole("link", { name: "nas" })).toBeTruthy();
+    expect(card.textContent).toContain("經由 api");
+    expect(within(card).getByText("目標資源不存在")).toBeTruthy();
+    // The compact graph outlines this resource and links to the full graph focused on it.
+    expect(await within(card).findByRole("button", { name: /^開啟資源 web，服務/ })).toBeTruthy();
+    expect(within(card).getByRole("button", { name: /^開啟資源 web，服務/ }).closest(".topo-node")?.className).toContain("focus");
+    expect(within(card).getByRole("link", { name: "完整關係圖 →" }).getAttribute("href")).toBe("/resources?view=graph&focus=web");
+  });
+
+  it("shows no graph and no full-graph link for a resource without relations", async () => {
+    setup(resourceFixture(), "/resources/web");
+    const card = (await screen.findByRole("heading", { name: /相依關係/ })).closest("section")!;
+    await waitFor(() => expect(card.textContent).not.toContain("…"));
+    expect(card.querySelector(".react-flow")).toBeNull();
+    expect(within(card).queryByRole("link", { name: /完整關係圖/ })).toBeNull();
+  });
+
+  it("shows the relations card on a router and a machine overview", async () => {
+    setup(routerFixture, "/resources/gateway");
+    expect(await screen.findByRole("heading", { name: /相依關係/ })).toBeTruthy();
+    cleanup();
+    setup(freshMachine(), "/resources/workstation");
+    expect(await screen.findByRole("heading", { name: /相依關係/ })).toBeTruthy();
+  });
+
+  it("no longer shows relations on the config tab", async () => {
+    setup(withDb(), "/resources/web/config", dependentImpact);
+    expect(await screen.findByRole("heading", { name: /定義/ })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "關係與影響範圍" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: /相依關係/ })).toBeNull();
   });
 
   it("shows the impact in the retire dialog and acknowledges it on confirm", async () => {
@@ -499,5 +558,66 @@ describe("relations and impact", () => {
     expect(confirm.disabled).toBe(false);
     await userEvent.click(confirm);
     await waitFor(() => expect(writes).toEqual([{ method: "POST", path: "/api/v1/resources/web/phase", body: { phase: "retired", version: 3, acknowledgeImpact: true } }]));
+  });
+});
+
+const outdatedComponent = { name: "deploy", state: "outdated", files: [{ path: "/usr/local/bin/lcm-self-install", state: "outdated", installed: "aaa", embedded: "bbb", detail: "" }] };
+const upToDate = { name: "core", state: "up_to_date", files: [{ path: "/usr/local/bin/lcm", state: "up_to_date", installed: "aaa", embedded: "aaa", detail: "" }] };
+
+describe("host components on the local machine", () => {
+  it("lists them in the side column of the config tab with the update notice and its command inside the card", async () => {
+    hostComponents = [outdatedComponent, upToDate, { name: "security", state: "not_installed", files: [] }];
+    setup(freshMachine(), "/resources/workstation/config");
+    const list = await screen.findByRole("list", { name: "主機元件" });
+    expect(list.closest(".rd-side")).toBeTruthy();
+    expect(within(list).getAllByRole("listitem").filter((li) => li.parentElement === list)).toHaveLength(3);
+    expect(screen.getByText(s.hostDrift.command, { selector: "code" }).closest(".rd-side")).toBeTruthy();
+    expect(screen.getByRole("button", { name: s.settings.host.copyCommand })).toBeTruthy();
+    expect(screen.getByRole("link", { name: s.hostDrift.docs }).getAttribute("href")).toContain("install.md");
+    // The notice lives in the card: no banner of the page head or above the card repeats it.
+    expect(screen.queryByText(s.hostDrift.title)).toBeNull();
+  });
+
+  it("shows the notice at the top of the other tabs, not only on the config tab", async () => {
+    hostComponents = [outdatedComponent];
+    for (const tab of ["overview", "records", "security"]) {
+      setup(freshMachine(), `/resources/workstation/${tab}`);
+      expect(await screen.findByText(s.hostDrift.title)).toBeTruthy();
+      cleanup();
+    }
+  });
+
+  it("is not on a remote machine, a service or a router", async () => {
+    hostComponents = [outdatedComponent];
+    const remote = { ...freshMachine(), name: "edge", adapter: "agent" };
+    setup(remote, "/resources/edge/config");
+    await screen.findByRole("heading", { name: "代理程式連線" });
+    expect(screen.queryByRole("heading", { name: /^主機元件/ })).toBeNull();
+    cleanup();
+    setup(resourceFixture(), "/resources/web/config");
+    await screen.findByRole("heading", { name: /主機授權/ });
+    expect(screen.queryByRole("heading", { name: /^主機元件/ })).toBeNull();
+    cleanup();
+    setup(routerFixture, "/resources/gateway/config");
+    await screen.findByRole("heading", { name: /^連線/ });
+    expect(screen.queryByRole("heading", { name: /^主機元件/ })).toBeNull();
+  });
+});
+
+describe("router connection", () => {
+  it("shows the connection the router uses on its config tab, read only", async () => {
+    connections = [
+      { name: "home-router", type: "xiaomi", allowActions: ["reboot"], allowResources: ["gateway"], resources: ["gateway"] },
+      { name: "other", type: "xiaomi", allowActions: [], allowResources: [], resources: [] },
+    ];
+    setup(routerFixture, "/resources/gateway/config");
+    const card = (await screen.findByRole("heading", { name: /^連線/ })).closest("section")!;
+    expect(within(card).getByText("home-router")).toBeTruthy();
+    expect(await within(card).findByText(s.actionName["reboot"]!)).toBeTruthy();
+    expect(within(card).getByText("gateway")).toBeTruthy();
+    expect(screen.getByText(s.settings.connections.hostOnlyNote)).toBeTruthy();
+    // Another connection is not this router's.
+    expect(screen.queryByText("other")).toBeNull();
+    expect(within(card).queryByRole("button")).toBeNull();
   });
 });

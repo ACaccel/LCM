@@ -9,8 +9,8 @@ import (
 	"github.com/ACaccel/lcm/internal/model"
 )
 
-// convert rewrites lcm/v1 documents as lcm/v2 without a server, so that a
-// Git config source can be converted in one commit before upgrading.
+// convert rewrites lcm/v1 documents as lcm/v2 without a server, so that
+// stored definition files can be converted before upgrading.
 func (a *app) convert(_ context.Context, args []string) error {
 	fs := flag.NewFlagSet("convert", flag.ContinueOnError)
 	fs.SetOutput(a.stderr)

@@ -1,41 +1,77 @@
+import { useQuery } from "@tanstack/react-query";
 import { Navigate, useParams, useSearchParams } from "react-router";
+import { client, unwrap } from "../api/client";
+import { PageHeader } from "../components/page-header";
 import { RangeSwitch, rangeSearch, useTimeRange } from "../components/range-switch";
-import { SectionPage } from "../layout/section";
+import type { TimeRange } from "../components/range-switch";
+import { Tabs } from "../components/tabs";
 import { s } from "../strings";
-import { AlertsTab } from "./alerts";
-import { AuditTab } from "./audit";
+import { SYSTEM_ACTIONS, AuditTab } from "./audit";
 import { ActivityTab } from "./timeline";
+import "../styles/history.css";
 
-const TABS = ["timeline", "audit", "alerts"] as const;
+const TABS = ["activity", "audit"] as const;
 type Tab = (typeof TABS)[number];
 
+/** The most entries the head counts; a longer period shows as "500+". */
+const COUNT_LIMIT = { activity: 500, audit: 1000 } as const;
+
 /**
- * History: what happened to resources (activity), who changed what (audit)
- * and the alerts external systems sent, over one time range the tabs share.
- * The activity tab keeps the URL id `timeline`.
+ * How many activity and audit entries the range holds, for the sentence under
+ * the title. Both are read once with the widest page; the audit count leaves
+ * out the system routine work like the tab does. Not under the `timeline`
+ * query prefix, whose caches the live stream edits page by page.
+ */
+function useCounts(range: TimeRange): { activity: string | null; audit: string | null } {
+  const activity = useQuery({
+    queryKey: ["history-count", "activity", range.from ?? "", range.to ?? ""],
+    queryFn: async () => {
+      const page = await unwrap(client.GET("/timeline", { params: { query: { limit: COUNT_LIMIT.activity, from: range.from, to: range.to } } }));
+      return { n: page.items.length, more: page.nextCursor !== null };
+    },
+  });
+  const audit = useQuery({
+    queryKey: ["history-count", "audit", range.from ?? "", range.to ?? ""],
+    queryFn: async () => {
+      const page = await unwrap(client.GET("/audit", { params: { query: { limit: COUNT_LIMIT.audit, from: range.from, to: range.to, excludeAction: [...SYSTEM_ACTIONS] } } }));
+      return { n: page.items.length, more: page.nextBefore !== null };
+    },
+  });
+  const text = (d: { n: number; more: boolean } | undefined) => (d ? (d.more ? `${d.n}+` : String(d.n)) : null);
+  return { activity: text(activity.data), audit: text(audit.data) };
+}
+
+/**
+ * History: what happened to resources (activity) and who changed what
+ * (audit), over one time range the tabs share. The alerts that external
+ * systems send are a filter of the activity tab.
  */
 export function HistoryPage() {
   const { tab } = useParams();
   const [params] = useSearchParams();
   const range = useTimeRange();
-  if (!(TABS as readonly string[]).includes(tab ?? "")) return <Navigate replace to="/history/timeline" />;
+  const counts = useCounts(range);
+  if (!(TABS as readonly string[]).includes(tab ?? "")) return <Navigate replace to="/history/activity" />;
   const active = tab as Tab;
   return (
-    <SectionPage
-      title={s.nav.history}
-      base="/history"
-      active={active}
-      search={rangeSearch(params)}
-      actions={<RangeSwitch />}
-      tabs={[
-        { id: "timeline", label: s.timeline.title },
-        { id: "audit", label: s.audit.title },
-        { id: "alerts", label: s.alerts.title },
-      ]}
-    >
-      {active === "timeline" && <ActivityTab range={range} />}
+    <div className="page history">
+      <PageHeader
+        title={s.nav.history}
+        summary={counts.activity !== null && counts.audit !== null ? s.history.summary(s.history.periods[range.id]!, counts.activity, counts.audit) : undefined}
+        actions={<RangeSwitch />}
+      />
+      <Tabs
+        label={s.nav.history}
+        base="/history"
+        active={active}
+        search={rangeSearch(params)}
+        tabs={[
+          { id: "activity", label: s.history.tabs.activity },
+          { id: "audit", label: s.history.tabs.audit },
+        ]}
+      />
+      {active === "activity" && <ActivityTab range={range} />}
       {active === "audit" && <AuditTab range={range} />}
-      {active === "alerts" && <AlertsTab range={range} />}
-    </SectionPage>
+    </div>
   );
 }

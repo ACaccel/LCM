@@ -1,17 +1,15 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { client, isApiError, unwrap } from "../../api/client";
-import { operationQuery, operationsQuery } from "../../api/observations";
+import { operationQuery } from "../../api/observations";
 import { qk } from "../../api/queries";
 import type { ResourceOperation } from "../../api/types";
-import { Dialog } from "../../components/dialog";
-import { Disclosure } from "../../components/disclosure";
+import { ConfirmDialog } from "../../components/confirm-dialog";
+import { Fold } from "../../components/fold";
 import { Facts } from "../../components/layout-blocks";
-import { ErrorBox, Pill, Spinner } from "../../components/ui";
-import { actionLabel } from "../../lib/actions";
-import { formatDateTime, formatTime } from "../../lib/format";
+import { formatDateTime } from "../../lib/format";
 import { translate } from "../../lib/messages";
-import { clearAttempt, newAttempt, operationView, readAttempt, submitAttempt, writeAttempt } from "../../lib/operation";
+import { clearAttempt, newAttempt, readAttempt, submitAttempt, writeAttempt } from "../../lib/operation";
 import type { AttemptConfirmation, OperationAttempt } from "../../lib/operation";
 import { s } from "../../strings";
 
@@ -32,16 +30,20 @@ function OpenFields({ value }: { value: Record<string, unknown> | null | undefin
   );
 }
 
+/**
+ * Closing an operation whose outcome is unknown by hand. It only records
+ * who did it and why: the operator also acknowledges that nothing was
+ * verified.
+ */
 export function ResolveDialog({ resource, id, version, onClose }: { resource: string; id: string; version: number; onClose: () => void }) {
-  const [reason, setReason] = useState("");
   const [ack, setAck] = useState(false);
   const qc = useQueryClient();
   const mutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (reason: string) =>
       unwrap(
         client.POST("/resources/{resource}/operations/{id}/resolve", {
           params: { path: { resource, id }, header: { "If-Match": String(version) } },
-          body: { reason: reason.trim() },
+          body: { reason },
         }),
       ),
     onSuccess: () => {
@@ -50,42 +52,38 @@ export function ResolveDialog({ resource, id, version, onClose }: { resource: st
     },
   });
   return (
-    <Dialog
+    <ConfirmDialog
       title={s.operation.resolve}
+      tier="reason"
+      confirmLabel={s.operation.resolve}
+      danger
+      busy={mutation.isPending}
+      disabled={!ack}
+      error={mutation.error}
+      onConfirm={({ reason }) => mutation.mutate(reason)}
       onClose={() => !mutation.isPending && onClose()}
-      footer={
-        <>
-          <button type="button" className="btn" disabled={mutation.isPending} onClick={onClose}>
-            {s.common.cancel}
-          </button>
-          <button type="button" className="btn danger" disabled={mutation.isPending || !reason.trim() || !ack} onClick={() => mutation.mutate()}>
-            {s.operation.resolve}
-          </button>
-        </>
-      }
-    >
-      <div className="stack">
-        <p>
-          {s.operation.target}: {resource} / <code>{id}</code>
-        </p>
-        <div className="banner warn">{s.operation.resolveNote}</div>
-        <div className="field">
-          <label htmlFor="resolve-reason">{s.operation.reason}</label>
-          <textarea id="resolve-reason" maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} />
+      body={
+        <div className="stack">
+          <p className="muted small">
+            {s.operation.target}: {resource} / <code>{id}</code>
+          </p>
+          <div className="rd-notice warn">{s.operation.resolveNote}</div>
+          <label className="check">
+            <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} />
+            {s.operation.resolveAck}
+          </label>
         </div>
-        <label className="check">
-          <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} />
-          {s.operation.resolveAck}
-        </label>
-        <ErrorBox error={mutation.error} />
-      </div>
-    </Dialog>
+      }
+    />
   );
 }
 
-/** What an operation says to a reader deciding what to do: who, when, why, how it ended; raw identifiers and payloads stay under technical details. */
-function OperationBody({ resource, op }: { resource: string; op: ResourceOperation }) {
-  const [resolve, setResolve] = useState(false);
+/**
+ * What an operation says to a reader deciding what to do: who, when, why, how
+ * it ended; raw identifiers and payloads stay under technical details. The
+ * resolve action is the caller's, because it needs the page's dialog.
+ */
+export function OperationFacts({ op }: { op: ResourceOperation }) {
   const facts = [
     { key: "actor", label: s.common.actor, value: op.actor.name },
     { key: "time", label: s.common.time, value: `${formatDateTime(op.createdAt)} / ${formatDateTime(op.updatedAt)}` },
@@ -108,68 +106,11 @@ function OperationBody({ resource, op }: { resource: string; op: ResourceOperati
   return (
     <div className="stack">
       <Facts items={facts} />
-      {(op.resolvedBy || op.resolution) && <div className="banner warn">{s.operation.resolveNote}</div>}
-      {op.unresolved && op.state === "indeterminate" && (
-        <div>
-          <button type="button" className="btn danger" onClick={() => setResolve(true)}>
-            {s.operation.resolve}
-          </button>
-        </div>
-      )}
-      <Disclosure summary={s.common.technicalDetails}>
+      {(op.resolvedBy || op.resolution) && <div className="rd-notice warn">{s.operation.resolveNote}</div>}
+      <Fold summary={s.common.technicalDetails}>
         <Facts items={raw} />
-      </Disclosure>
-      {resolve && <ResolveDialog resource={resource} id={op.id} version={op.version} onClose={() => setResolve(false)} />}
+      </Fold>
     </div>
-  );
-}
-
-export function OperationCard({ resource, op }: { resource: string; op: ResourceOperation }) {
-  return (
-    <article className="panel stack">
-      <div className="row">
-        <strong>{actionLabel(op.action)}</strong>
-        <Pill view={operationView(op)} />
-      </div>
-      <OperationBody resource={resource} op={op} />
-    </article>
-  );
-}
-
-/** Operations as one compact row each; the open ones, which need a decision, start expanded. */
-export function OperationsList({ resource }: { resource: string }) {
-  const q = useInfiniteQuery(operationsQuery(resource));
-  const items = q.data?.pages.flatMap((p) => p.items) ?? [];
-  return (
-    <section className="stack">
-      <h2>{s.operation.title}</h2>
-      <ErrorBox error={q.error} onRetry={() => void q.refetch()} />
-      {q.isPending && <Spinner />}
-      {items.length > 0 && (
-        <div className="panel op-list">
-          {items.map((op) => (
-            <details key={op.id} className="op-row" open={op.unresolved}>
-              <summary>
-                <Pill view={operationView(op)} />
-                <b>{actionLabel(op.action)}</b>
-                <span className="meta">
-                  {formatTime(op.createdAt)} · {op.actor.name}
-                </span>
-              </summary>
-              <OperationBody resource={resource} op={op} />
-            </details>
-          ))}
-        </div>
-      )}
-      {q.data && !items.length && <p className="meta">{s.common.empty}</p>}
-      {q.hasNextPage && (
-        <div>
-          <button type="button" className="btn" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>
-            {s.common.more}
-          </button>
-        </div>
-      )}
-    </section>
   );
 }
 
@@ -258,43 +199,46 @@ export function useDurableOperation(resource: { id: string; name: string }) {
     }
   }
 
-  return { attempt, storageError: stored.error, operation, mutation, start, finish, safelyFinished };
+  /** Sends the kept request again with the same key and version; only a request whose answer was not seen can be sent again. */
+  const canRetry = !!attempt && attempt.phase !== "rejected" && !attempt.operationId;
+  function retry() {
+    if (attempt && canRetry) mutation.mutate(attempt);
+  }
+
+  return { attempt, storageError: stored.error, operation, mutation, start, finish, safelyFinished, canRetry, retry };
 }
 
 export type DurableOperation = ReturnType<typeof useDurableOperation>;
 
-/** The kept attempt: its exact request, what is known of its outcome, and the safe next steps. */
-export function AttemptPanel({ resource, op }: { resource: string; op: DurableOperation }) {
+/**
+ * The kept attempt of a durable request: its key, what is known of its
+ * outcome and the safe next steps. After an uncertain answer only the same
+ * request may be sent again; a new one needs the first to be settled.
+ */
+export function AttemptNote({ op }: { op: DurableOperation }) {
   const { attempt, operation, mutation, safelyFinished } = op;
   if (!attempt) return null;
   return (
-    <div className="panel stack">
-      <h3>{s.operation.retained}</h3>
+    <span className="stack tight">
+      <span>{attempt.phase === "rejected" ? s.operation.rejected : attempt.phase === "accepted" ? s.operation.accepted : s.operation.uncertain}</span>
       <code>{attempt.key}</code>
-      <div>
-        {actionLabel(attempt.action)} / {s.config.version(attempt.version)}
-      </div>
-      <div className="banner warn">
-        {attempt.phase === "rejected" ? s.operation.rejected : attempt.phase === "accepted" ? s.operation.accepted : s.operation.uncertain}
-      </div>
-      {attempt.operationId ? (
-        <button type="button" className="btn" disabled={operation.isFetching} onClick={() => void operation.refetch()}>
-          {s.operation.queryOperation}
-        </button>
-      ) : (
-        attempt.phase !== "rejected" && (
-          <button type="button" className="btn" disabled={mutation.isPending} onClick={() => mutation.mutate(attempt)}>
+      <span className="row tight">
+        {op.canRetry && (
+          <button type="button" className="btn small" disabled={mutation.isPending} onClick={op.retry}>
             {s.operation.retryAttempt}
           </button>
-        )
-      )}
-      {operation.data && <OperationCard resource={resource} op={operation.data} />}
-      <ErrorBox error={operation.error} />
-      {safelyFinished && (
-        <button type="button" className="btn" onClick={op.finish}>
-          {s.operation.newAttempt}
-        </button>
-      )}
-    </div>
+        )}
+        {attempt.operationId && (
+          <button type="button" className="btn small" disabled={operation.isFetching} onClick={() => void operation.refetch()}>
+            {s.operation.queryOperation}
+          </button>
+        )}
+        {safelyFinished && (
+          <button type="button" className="btn small" onClick={op.finish}>
+            {s.operation.newAttempt}
+          </button>
+        )}
+      </span>
+    </span>
   );
 }

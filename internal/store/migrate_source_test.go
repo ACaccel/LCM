@@ -147,10 +147,10 @@ func TestSourceMigration(t *testing.T) {
 	execAll(t, db, `INSERT INTO config_ownership VALUES('Resource','web','repo','web.yaml','c1',4,`+quote(current)+`,`+
 		quote(legacyService("web", "/gone/web", "origin"))+`,'web.yaml','c2',0,0,1)`)
 
-	if err := migrate(context.Background(), db, e.env); err != nil {
+	if err := migrateThrough(t, db, e.env, beforeSourceDrop); err != nil {
 		t.Fatal(err)
 	}
-	if v, want := schemaOf(t, db), latestSchema(t); v != want {
+	if v, want := schemaOf(t, db), beforeSourceDrop; v != want {
 		t.Fatalf("schema = %d", v)
 	}
 	docs := documents(t, db)
@@ -275,7 +275,7 @@ func TestSourceMigrationFromV1(t *testing.T) {
 		`INSERT INTO services VALUES('web','local',1,'running',21,10,20)`,
 		`INSERT INTO config_ownership VALUES('Service','web','repo','web.yaml','c1',1,`+quote(v1)+`,'','','',0,0,1)`,
 	)
-	if err := migrate(context.Background(), db, e.env); err != nil {
+	if err := migrateThrough(t, db, e.env, beforeSourceDrop); err != nil {
 		t.Fatal(err)
 	}
 	docs := documents(t, db)

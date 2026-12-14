@@ -46,6 +46,11 @@ func TestModules(t *testing.T) {
 	if len(vs) != 2 || vs[0]["version"] != float64(2) {
 		t.Fatalf("versions = %v", vs)
 	}
+	old := x.call("GET", v1+"/modules/pass/versions/1", nil).want(http.StatusOK).obj()
+	if old["version"] != float64(1) || old["document"].(map[string]any)["spec"].(map[string]any)["params"].([]any)[0].(map[string]any)["name"] != "target" {
+		t.Fatalf("version 1 = %v", old)
+	}
+	x.call("GET", v1+"/modules/pass/versions/9", nil).wantError(http.StatusNotFound, "not_found")
 	x.call("GET", v1+"/modules/ghost", nil).wantError(http.StatusNotFound, "not_found")
 	x.call("GET", v1+"/modules/ghost/versions", nil).wantError(http.StatusNotFound, "not_found")
 

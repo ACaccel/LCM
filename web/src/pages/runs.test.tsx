@@ -4,9 +4,18 @@ import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PolicySummary, RunSummary } from "../api/types";
+import { ToastProvider } from "../components/toast";
 import { s } from "../strings";
-import { RunList } from "./runs";
 import { jsonResponse } from "./resource/test-fixtures";
+import { RunsTab } from "./runs";
+
+/** Today at `hour`, so rows fall in the default "today" range whatever day the test runs. */
+const todayAt = (hour: number, back = 0) => {
+  const d = new Date();
+  d.setDate(d.getDate() - back);
+  d.setHours(hour, 0, 0, 0);
+  return d.toISOString();
+};
 
 const failed: RunSummary = {
   id: "run-0001-aaaa",
@@ -16,9 +25,9 @@ const failed: RunSummary = {
   mode: "live",
   triggerNode: "start",
   error: "health check timed out after 5m",
-  createdAt: "2026-11-05T01:00:00Z",
-  startedAt: "2026-11-05T01:00:00Z",
-  finishedAt: "2026-11-05T01:05:00Z",
+  createdAt: todayAt(1),
+  startedAt: todayAt(1),
+  finishedAt: new Date(Date.parse(todayAt(1)) + 5 * 60_000).toISOString(),
 };
 const ok = (id: string, over: Partial<RunSummary> = {}): RunSummary => ({ ...failed, id, status: "succeeded", error: "", ...over });
 
@@ -33,8 +42,9 @@ const policy: PolicySummary = {
   updatedAt: "2026-11-01T00:00:00Z",
   triggers: [{ id: "start", type: "trigger.git", props: {} }],
   targets: [],
+  notifications: [],
+  recentRuns: [],
   lastRun: null,
-  managedBy: null,
   relation: null,
 };
 
@@ -43,49 +53,57 @@ afterEach(() => vi.unstubAllGlobals());
 function mount(runs: (url: URL) => Response | Promise<Response>, entry = "/runs", policies: PolicySummary[] = [policy]) {
   const reads: URLSearchParams[] = [];
   vi.stubGlobal("fetch", async (req: Request) => {
-    reads.push(new URL(req.url).searchParams);
-    return runs(new URL(req.url));
+    const url = new URL(req.url);
+    if (url.pathname === "/api/v1/locks") return jsonResponse({ items: [], nextCursor: null });
+    if (url.pathname.startsWith("/api/v1/runs/")) return jsonResponse({ error: { code: "not_found", message: "missing", details: {} } }, 404);
+    reads.push(url.searchParams);
+    return runs(url);
   });
-  const router = createMemoryRouter([{ path: "/runs", element: <RunList policies={policies} /> }], { initialEntries: [entry] });
+  const router = createMemoryRouter([{ path: "/runs", element: <RunsTab policies={policies} /> }], { initialEntries: [entry] });
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <RouterProvider router={router} />
+      <ToastProvider>
+        <RouterProvider router={router} />
+      </ToastProvider>
     </QueryClientProvider>,
   );
   return { router, reads };
 }
 const page = (items: RunSummary[], nextCursor: string | null = null) => jsonResponse({ items, nextCursor });
 const openFilter = () => userEvent.click(screen.getByText(`${s.common.filter} ▾`));
+const rowOf = (name: string | RegExp) => screen.getByRole("button", { name }).closest("tr")!;
 
 describe("run list filters", () => {
-  it("reads the filters from the URL, writes changes back and shows the error", async () => {
-    const { router, reads } = mount(() => page([failed]), "/runs?policy=deploy-web&status=failed");
-    expect(await screen.findByText(failed.error!)).toBeTruthy();
+  it("reads the filters from the URL, writes changes back and keeps the chip in step", async () => {
+    const { router, reads } = mount(() => page([failed]), "/runs?policy=deploy-web&status=failed&status=interrupted");
+    expect(await screen.findByRole("button", { name: s.runs.rowLabel("deploy-web") })).toBeTruthy();
     expect(reads[0]?.get("policy")).toBe("deploy-web");
-    expect(reads[0]?.getAll("status")).toEqual(["failed"]);
-    expect(screen.getByRole("button", { name: s.runs.chips.failed }).getAttribute("aria-pressed")).toBe("true");
+    expect(reads[0]?.getAll("status")).toEqual(["failed", "interrupted"]);
+    expect(screen.getByRole("button", { name: new RegExp(`^${s.runs.chips.failed}`) }).getAttribute("aria-pressed")).toBe("true");
     await openFilter();
     expect((screen.getByLabelText(s.runs.filterPolicy) as HTMLSelectElement).value).toBe("deploy-web");
     expect((screen.getByRole("checkbox", { name: s.runStatus.failed }) as HTMLInputElement).checked).toBe(true);
 
     await userEvent.click(screen.getByRole("checkbox", { name: s.runStatus.running }));
-    await waitFor(() => expect(router.state.location.search).toBe("?policy=deploy-web&status=running&status=failed"));
-    await waitFor(() => expect(reads.at(-1)?.getAll("status")).toEqual(["running", "failed"]));
+    await waitFor(() => expect(router.state.location.search).toContain("status=running"));
+    expect(router.state.location.search).toContain("policy=deploy-web");
 
     await userEvent.selectOptions(screen.getByLabelText(s.runs.filterPolicy), "");
-    await waitFor(() => expect(router.state.location.search).toBe("?status=running&status=failed"));
+    await waitFor(() => expect(router.state.location.search).not.toContain("policy="));
   });
 
-  it("has quick chips for failed and running runs, and one to clear them", async () => {
-    const { router, reads } = mount(() => page([failed]));
-    await screen.findByText(failed.error!);
-    expect(screen.getByRole("button", { name: s.runs.chips.all }).getAttribute("aria-pressed")).toBe("true");
-    await userEvent.click(screen.getByRole("button", { name: s.runs.chips.failed }));
+  it("has quick chips for failed, running and waiting runs, and one to clear them", async () => {
+    const { router } = mount(() => page([failed]));
+    await screen.findByRole("button", { name: s.runs.rowLabel("deploy-web") });
+    const chip = (label: string) => screen.getByRole("button", { name: new RegExp(`^${label}`) });
+    expect(chip(s.runs.chips.all).getAttribute("aria-pressed")).toBe("true");
+    await userEvent.click(chip(s.runs.chips.failed));
     await waitFor(() => expect(router.state.location.search).toBe("?status=failed&status=interrupted"));
-    await waitFor(() => expect(reads.at(-1)?.getAll("status")).toEqual(["failed", "interrupted"]));
-    await userEvent.click(screen.getByRole("button", { name: s.runs.chips.running }));
-    await waitFor(() => expect(router.state.location.search).toBe("?status=queued&status=running&status=suspended"));
-    await userEvent.click(screen.getByRole("button", { name: s.runs.chips.all }));
+    await userEvent.click(chip(s.runs.chips.running));
+    await waitFor(() => expect(router.state.location.search).toBe("?status=running"));
+    await userEvent.click(chip(s.runs.chips.waiting));
+    await waitFor(() => expect(router.state.location.search).toBe("?status=queued&status=suspended"));
+    await userEvent.click(chip(s.runs.chips.all));
     await waitFor(() => expect(router.state.location.search).toBe(""));
   });
 
@@ -96,34 +114,29 @@ describe("run list filters", () => {
   });
 
   it("limits the list to a time range, loading older pages until the range is covered", async () => {
-    const day = (back: number) => {
-      const d = new Date();
-      d.setDate(d.getDate() - back);
-      d.setHours(12, 0, 0, 0);
-      return d.toISOString();
-    };
     const cursors: (string | null)[] = [];
     const { router } = mount(
       (url) => {
+        if (url.pathname !== "/api/v1/runs") return page([]);
         cursors.push(url.searchParams.get("cursor"));
-        return url.searchParams.get("cursor") ? page([ok("old", { createdAt: day(20) })]) : page([ok("new", { createdAt: day(0) })], "c1");
+        return url.searchParams.get("cursor") ? page([ok("old", { createdAt: todayAt(12, 20) })]) : page([ok("new", { createdAt: todayAt(0) })], "c1");
       },
       "/runs?range=7d",
     );
-    await waitFor(() => expect(cursors).toEqual([null, "c1"]));
-    await waitFor(() => expect(screen.getAllByRole("link", { name: "deploy-web" })).toHaveLength(1));
+    await waitFor(() => expect(cursors).toContain("c1"));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: s.runs.rowLabel("deploy-web") })).toHaveLength(1));
     expect(router.state.location.search).toBe("?range=7d");
     await openFilter();
-    expect((screen.getByLabelText(s.runs.filterRange) as HTMLSelectElement).value).toBe("7d");
+    expect((screen.getByRole("combobox", { name: s.runs.filterRange }) as HTMLSelectElement).value).toBe("7d");
   });
 });
 
 describe("run list rows", () => {
   it("shows a spinner while loading and the empty note when no run matches", async () => {
     mount(() => page([]));
-    expect(screen.getByRole("status")).toBeTruthy();
-    expect(await screen.findByText(s.runs.empty)).toBeTruthy();
-    expect(screen.queryByRole("list")).toBeNull();
+    expect(screen.getAllByRole("status").length).toBeGreaterThan(0);
+    expect(await screen.findByText(s.runs.emptyNone)).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
   });
 
   it("reports a failed read and loads again on retry", async () => {
@@ -132,50 +145,60 @@ describe("run list rows", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("Runs unavailable");
     failing = false;
     await userEvent.click(screen.getByRole("button", { name: s.common.retry }));
-    expect(await screen.findByText(failed.error!)).toBeTruthy();
+    expect(await screen.findByRole("button", { name: s.runs.rowLabel("deploy-web") })).toBeTruthy();
   });
 
   it("folds consecutive successes of a policy into one row with a count and keeps each failure apart", async () => {
     mount(() =>
       page([
-        ok("s3", { createdAt: "2026-11-05T05:00:00Z" }),
-        ok("s2", { createdAt: "2026-11-05T04:00:00Z" }),
-        ok("s1", { createdAt: "2026-11-05T03:00:00Z" }),
-        { ...failed, id: "f1", createdAt: "2026-11-05T02:00:00Z" },
-        ok("s0", { createdAt: "2026-11-05T01:00:00Z" }),
+        ok("s3", { createdAt: todayAt(5) }),
+        ok("s2", { createdAt: todayAt(4) }),
+        ok("s1", { createdAt: todayAt(3) }),
+        { ...failed, id: "f1", createdAt: todayAt(2) },
+        ok("s0", { createdAt: todayAt(1) }),
       ]),
     );
-    await screen.findByText(failed.error!);
-    const rows = [...document.querySelectorAll<HTMLElement>(".log-list > li:not(.log-head)")];
-    expect(rows).toHaveLength(3);
-    const folded = rows[0]!;
-    expect(folded.textContent).toContain(s.runs.succeededTimes(3));
-    expect(rows[1]!.textContent).toContain(s.runStatus.failed);
-    expect(within(rows[1]!).getByRole("link", { name: "deploy-web" }).getAttribute("href")).toBe("/automation/runs/f1");
+    await screen.findByText(s.runs.streak(3));
+    const body = document.querySelectorAll("tbody tr");
+    // One folded row, the failure and the older success.
+    expect(body).toHaveLength(3);
+    expect(body[0]!.textContent).toContain(s.runs.streak(3));
+    expect(body[1]!.textContent).toContain(s.runStatus.failed);
 
-    await userEvent.click(within(folded).getByText(s.runs.succeededTimes(3)));
-    const links = within(folded).getAllByRole("link").map((a) => a.getAttribute("href"));
-    expect(links).toEqual(["/automation/runs/s3", "/automation/runs/s2", "/automation/runs/s1"]);
+    await userEvent.click(within(body[0] as HTMLElement).getByRole("button", { name: s.runs.expand("deploy-web") }));
+    expect(document.querySelectorAll("tbody tr")).toHaveLength(6);
+    expect(document.querySelectorAll("tr.au-child")).toHaveLength(3);
   });
 
-  it("links each run, names its trigger in plain words and marks dry runs", async () => {
-    mount(() => page([failed, ok("dry-1", { mode: "dry", createdAt: "2026-11-05T02:00:00Z" })]));
-    await screen.findByText(failed.error!);
-    const live = screen.getAllByRole("link", { name: "deploy-web" }).map((a) => a.closest("li")!);
-    expect(live[0]!.textContent).toContain(s.automation.trigger.git);
-    expect(live[0]!.textContent).not.toContain(s.runMode["dry"]!);
-    expect(live[1]!.textContent).toContain(s.runMode["dry"]!);
+  it("names the trigger in plain words, marks dry runs and says how long a running run has been going", async () => {
+    const running: RunSummary = { ...failed, id: "live", status: "running", error: "", createdAt: todayAt(3), startedAt: new Date(Date.now() - 125_000).toISOString(), finishedAt: undefined };
+    mount(() => page([running, { ...failed, id: "dry-1", mode: "dry", createdAt: todayAt(2) }, ok("done", { createdAt: todayAt(0) })]));
+    await screen.findByText(s.runs.dry);
+    const rows = [...document.querySelectorAll<HTMLElement>("tbody tr")];
+    expect(rows[0]!.textContent).toContain(s.automation.trigger.git("main"));
+    expect(rows[0]!.textContent).toContain("已持續");
+    expect(rows[1]!.textContent).toContain(s.runs.dry);
+    // A finished run shows its duration.
+    expect(rows[2]!.textContent).toContain("5");
+    expect(rows[2]!.textContent).not.toContain("已持續");
+  });
+
+  it("opens a run in the drawer through ?run= and keeps the other filters", async () => {
+    const { router } = mount(() => page([failed]), "/runs?policy=deploy-web");
+    await userEvent.click(await screen.findByRole("button", { name: s.runs.rowLabel("deploy-web") }));
+    await waitFor(() => expect(router.state.location.search).toBe("?policy=deploy-web&run=run-0001-aaaa"));
+    expect(await screen.findByRole("complementary")).toBeTruthy();
+    expect(rowOf(s.runs.rowLabel("deploy-web")).className).toContain("sel");
   });
 
   it("pages with the cursor and keeps the loaded rows", async () => {
     const cursors: (string | null)[] = [];
     mount((url) => {
+      if (url.searchParams.has("status")) return page([]);
       cursors.push(url.searchParams.get("cursor"));
-      return url.searchParams.get("cursor") ? page([{ ...failed, id: "f2", policy: "backup-db", createdAt: "2026-11-04T01:00:00Z" }]) : page([failed], "c1");
+      return url.searchParams.get("cursor") ? page([{ ...failed, id: "f2", policy: "backup-db", createdAt: todayAt(0) }]) : page([failed], "c1");
     });
-    await userEvent.click(await screen.findByRole("button", { name: s.common.more }));
-    await waitFor(() => expect(screen.getAllByRole("link", { name: /deploy-web|backup-db/ })).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: /deploy-web|backup-db/ })).toHaveLength(2));
     expect(cursors).toEqual([null, "c1"]);
-    expect(screen.queryByRole("button", { name: s.common.more })).toBeNull();
   });
 });

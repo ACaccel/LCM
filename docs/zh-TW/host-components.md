@@ -419,7 +419,7 @@ sudo bin/lcm host allow site --external --route / --static /var/www/site/current
 - `host apply --check` 在會變更檔案時，會印出渲染出的檔案以及採用的連結。
 - LCM 把服務的路由選項送給 deploy helper（`ingress.apply`，見協定）。helper 把它們保存在 `/var/lib/lcm-ingress/routes/`，並在站台失敗時放回先前的選項。
 - 站台從未安裝、已被 revert 或未啟用，以及被採用的站台再次啟用時，helper 的 `ingress.apply` 都會拒絕（因此 cutover 仍是管理員的步驟）。它在取得鎖之後會再檢查一次，而且它所套用的服務選項必須符合。
-- `ingress.status` 回報設定所渲染出的站台的摘要、已安裝的站台與最近一次結果。以 root 執行的 `lcm host status` 也會比較它們；以其他使用者執行時，只檢查已安裝的站台是否為 LCM 的。機器上主控台的主機元件提示（[console.md](console.md#資源詳情)）與 `GET /api/v1/host/components` 會把渲染出的摘要與已安裝的摘要並列，並附上最近一次套用的結果，helper 可呼叫時透過 `ingress.status` 讀取。
+- `ingress.status` 回報設定所渲染出的站台的摘要、已安裝的站台與最近一次結果。以 root 執行的 `lcm host status` 也會比較它們；以其他使用者執行時，只檢查已安裝的站台是否為 LCM 的。本機上主控台的主機元件卡片與提示（[console.md](console.md#設定分頁)）與 `GET /api/v1/host/components` 會把渲染出的摘要與已安裝的摘要並列，並附上最近一次套用的結果，helper 可呼叫時透過 `ingress.status` 讀取。
 
 ### Certificates
 

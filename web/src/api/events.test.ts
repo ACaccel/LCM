@@ -11,6 +11,7 @@ function env(type: EventEnvelope["type"], data: unknown, extra: Partial<EventEnv
 }
 
 const svc = (name: string, over: Partial<ResourceSummary> = {}): ResourceSummary => ({
+  firingAlerts: 0,
   id: `id-${name}`,
   name,
   type: "service",
@@ -23,7 +24,6 @@ const svc = (name: string, over: Partial<ResourceSummary> = {}): ResourceSummary
   version: 1,
   updatedAt: "2026-10-28T09:00:00Z",
   deployedVersion: "",
-  managedBy: null,
   relations: [],
   ...over,
 });
@@ -191,13 +191,13 @@ describe("run and node events", () => {
 });
 
 describe("resource and observation events", () => {
-  it("refreshes lists, the detail by name and by id, archives and ownership after a phase change", async () => {
+  it("refreshes lists, the detail by name and by id, and archives after a phase change", async () => {
     const spy = vi.spyOn(qc, "invalidateQueries");
     const a = createEventApplier(qc);
     a.apply(env("resource", { id: "r-1", name: "web", type: "service", change: "unmanaged" }, { resource: "web", resourceId: "r-1" }));
     await vi.advanceTimersByTimeAsync(300);
     const keys = spy.mock.calls.map((c) => JSON.stringify(c[0]?.queryKey));
-    for (const k of [qk.resourcesAll(), qk.archivesAll(), qk.resourceAll("web"), qk.resourceAll("@r-1"), qk.ownership()]) expect(keys).toContain(JSON.stringify(k));
+    for (const k of [qk.resourcesAll(), qk.archivesAll(), qk.resourceAll("web"), qk.resourceAll("@r-1")]) expect(keys).toContain(JSON.stringify(k));
   });
 
   it("refreshes the observed resource and its observation lists, coalesced", async () => {

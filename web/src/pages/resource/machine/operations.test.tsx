@@ -4,10 +4,11 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MachineMaintenance, ResourceDetail } from "../../../api/types";
+import { ToastProvider } from "../../../components/toast";
 import { readAttempt } from "../../../lib/operation";
-import { OperationsList } from "../operations";
+import { OperationFacts, ResolveDialog } from "../operations";
 import { freshMachine, jsonResponse, maintenanceFixture, noImpact, operationFixture } from "../test-fixtures";
-import { MachineControls, useMachinePower } from "./controls";
+import { useMachinePower } from "./controls";
 import { MaintenanceDialog } from "./dialogs";
 
 interface Seen {
@@ -62,13 +63,29 @@ function setupServer(submit?: (n: number, request: Request) => Response | Promis
 }
 function wrap(children: ReactNode) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  return <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+  return (
+    <QueryClientProvider client={qc}>
+      <ToastProvider>{children}</ToastProvider>
+    </QueryClientProvider>
+  );
 }
+
+/** What the page header does with the power control: one button per action, the kept attempt's progress and the refusal in words. */
 function Controls({ machine, caps: available, maintenance }: { machine: ResourceDetail; caps: typeof caps; maintenance: MachineMaintenance | null }) {
   const power = useMachinePower(machine, { caps: available, maintenance });
   return (
     <>
-      <MachineControls resource={machine} power={power} maintenance={{ active: maintenance?.state === "active" ? maintenance : null, ready: true, loading: false, onToggle: () => undefined }} />
+      {power.offered.map((action) => (
+        <div key={action}>
+          <button type="button" disabled={power.disabled(action)} onClick={() => power.request(action)}>
+            {action}
+          </button>
+          <span data-testid={`refusal-${action}`}>{power.refusal(action)}</span>
+        </div>
+      ))}
+      <button type="button" onClick={power.showProgress}>
+        progress
+      </button>
       {power.dialog}
     </>
   );
@@ -76,17 +93,20 @@ function Controls({ machine, caps: available, maintenance }: { machine: Resource
 function controls(machine: ResourceDetail = freshMachine(), maintenance: MachineMaintenance | null = maintenanceFixture) {
   return <Controls machine={machine} caps={caps} maintenance={maintenance} />;
 }
+const refusal = (action: string) => screen.getByTestId(`refusal-${action}`).textContent;
+const requestButton = (action: string) => screen.getByRole("button", { name: action }) as HTMLButtonElement;
+
 async function fillConfirmation(name = "workstation") {
   const user = userEvent.setup();
-  const button = screen.getByRole("button", { name: "確認" }) as HTMLButtonElement;
+  const button = screen.getByRole("button", { name: /^確認重新開機/ }) as HTMLButtonElement;
   expect(button.disabled).toBe(true);
   await user.type(screen.getByLabelText("理由"), "Kernel update");
   expect(button.disabled).toBe(true);
-  await user.type(screen.getByLabelText(/輸入資源名稱/), name);
+  await user.type(screen.getByLabelText(/^輸入 .* 以確認$/), name);
   return button;
 }
 async function confirmReboot() {
-  await userEvent.click(screen.getByRole("button", { name: "重新開機" }));
+  await userEvent.click(requestButton("reboot"));
   const button = await fillConfirmation();
   await waitFor(() => expect(button.disabled).toBe(false));
   await userEvent.click(button);
@@ -97,16 +117,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("MachineControls", () => {
-  it("offers no power-on and says why in place of the button when reboot is unsupported, stale or the identity unknown", () => {
+describe("machine power requests", () => {
+  it("offers no power-on and says why a request is refused when reboot is unsupported, stale or the identity unknown", () => {
     setupServer();
     const machine = freshMachine();
     machine.machine!.status!.fresh = false;
     const view = render(wrap(controls(machine)));
     expect(screen.queryByRole("button", { name: "開機" })).toBeNull();
-    expect(screen.getByText(/沒有獨立開機管道/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "重新開機" })).toBeNull();
-    expect(screen.getAllByText(/需要新鮮、身分已驗證且健康的觀測/).length).toBeGreaterThan(0);
+    expect(requestButton("reboot").disabled).toBe(true);
+    expect(refusal("reboot")).toMatch(/需要新鮮、身分已驗證且健康的觀測/);
     view.rerender(
       wrap(
         <Controls
@@ -116,23 +135,13 @@ describe("MachineControls", () => {
         />,
       ),
     );
-    expect(screen.getByText("helper unavailable")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "重新開機" })).toBeNull();
+    expect(refusal("reboot")).toBe("helper unavailable");
+    expect(requestButton("reboot").disabled).toBe(true);
     const changed = freshMachine();
     changed.machine!.status!.identity = "changed";
     view.rerender(wrap(controls(changed)));
-    expect(screen.queryByRole("button", { name: "重新開機" })).toBeNull();
-    expect(screen.getAllByText(/需要新鮮、身分已驗證且健康的觀測/).length).toBeGreaterThan(0);
-    // The warning about power-on is said once, not under every refused line.
-    expect(screen.getAllByText(/沒有獨立開機管道/)).toHaveLength(1);
-  });
-  it("shows maintenance, reboot and shutdown as one line each with one button", () => {
-    setupServer();
-    render(wrap(controls(freshMachine(), null)));
-    const lines = [...document.querySelectorAll(".lines .line")].map((l) => l.querySelector("dt")?.textContent);
-    expect(lines).toEqual(["維護", "重新開機", "正常關機"]);
-    expect(screen.getByText("目前未進入維護。")).toBeTruthy();
-    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["進入維護", "重新開機", "正常關機"]);
+    expect(requestButton("reboot").disabled).toBe(true);
+    expect(refusal("reboot")).toMatch(/需要新鮮、身分已驗證且健康的觀測/);
   });
   it("enters maintenance with the request: one dialog lists the recorded workloads once and needs a reason and the typed name", async () => {
     const posts = setupServer();
@@ -143,15 +152,15 @@ describe("MachineControls", () => {
         : fetch(req),
     );
     render(wrap(controls(freshMachine(), null)));
-    await userEvent.click(screen.getByRole("button", { name: "重新開機" }));
+    await userEvent.click(requestButton("reboot"));
     const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByText(/自動進入維護/)).toBeTruthy();
+    expect(within(dialog).getByText(/進入維護，記錄目前的 1 個服務/)).toBeTruthy();
     expect(await within(dialog).findAllByText("cache")).toHaveLength(1);
     expect(screen.getAllByText(/此操作會讓同機 LCM 與主控台離線/)).toHaveLength(1);
     expect(within(dialog).queryAllByRole("checkbox")).toHaveLength(0);
     const button = await fillConfirmation("workstatio");
     expect(button.disabled).toBe(true);
-    await userEvent.type(screen.getByLabelText(/輸入資源名稱/), "n");
+    await userEvent.type(screen.getByLabelText(/^輸入 .* 以確認$/), "n");
     await waitFor(() => expect(button.disabled).toBe(false));
     await userEvent.click(button);
     await waitFor(() => expect(posts).toHaveLength(1));
@@ -165,9 +174,9 @@ describe("MachineControls", () => {
   it("keeps an active maintenance instead of listing a new one", async () => {
     setupServer();
     render(wrap(controls()));
-    await userEvent.click(screen.getByRole("button", { name: "重新開機" }));
+    await userEvent.click(requestButton("reboot"));
     expect(screen.getByText(/維護已啟用（Scheduled maintenance）/)).toBeTruthy();
-    expect(screen.queryByText(/自動進入維護/)).toBeNull();
+    expect(screen.queryByText(/進入維護，記錄目前的/)).toBeNull();
   });
   it("retains the same key/version after a lost response and refresh, and queries accepted operations", async () => {
     const posts = setupServer((n) => {
@@ -186,14 +195,16 @@ describe("MachineControls", () => {
     expect(readAttempt(machine.id)?.key).toBe(key);
     first.unmount();
     render(wrap(controls({ ...machine, version: 4 })));
-    await userEvent.click(screen.getByRole("button", { name: "以原 key 查詢／重試" }));
-    expect(await screen.findByText("觀測中")).toBeTruthy();
-    expect(posts).toHaveLength(2);
+    // The kept attempt blocks a new request and is reopened from its progress.
+    expect(requestButton("reboot").disabled).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "progress" }));
+    await userEvent.click(await screen.findByRole("button", { name: "以原 key 查詢／重試" }));
+    await waitFor(() => expect(posts).toHaveLength(2));
     expect(posts[1]).toMatchObject({ match: "3", body: { action: "reboot", idempotencyKey: key, reason: "Kernel update", confirm: "workstation" } });
     expect(posts.every((p) => p.path === "/api/v1/resources/workstation/operations")).toBe(true);
-    expect(readAttempt(machine.id)?.operationId).toBe("operation-1");
-    await userEvent.click(screen.getByRole("button", { name: "查詢操作" }));
-    expect(posts).toHaveLength(2);
+    await waitFor(() => expect(readAttempt(machine.id)?.operationId).toBe("operation-1"));
+    expect(await screen.findByRole("button", { name: "查詢操作" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "以原 key 查詢／重試" })).toBeNull();
     expect(screen.queryByRole("button", { name: "結束此嘗試" })).toBeNull();
   });
   it.each([408, 503])("retains the original key after HTTP %s and a later conflict", async (status) => {
@@ -209,7 +220,7 @@ describe("MachineControls", () => {
     const posts = setupServer();
     const machine = freshMachine();
     const view = render(wrap(controls(machine)));
-    await userEvent.click(screen.getByRole("button", { name: "重新開機" }));
+    await userEvent.click(requestButton("reboot"));
     view.rerender(wrap(controls({ ...machine, version: 4 })));
     const button = await fillConfirmation();
     await waitFor(() => expect(button.disabled).toBe(false));
@@ -222,6 +233,7 @@ describe("MachineControls", () => {
     render(wrap(controls()));
     await confirmReboot();
     await userEvent.click(await screen.findByRole("button", { name: "結束此嘗試" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
     await confirmReboot();
     await waitFor(() => expect(posts).toHaveLength(2));
     expect(posts[0]?.body.idempotencyKey).not.toBe(posts[1]?.body.idempotencyKey);
@@ -242,7 +254,7 @@ describe("maintenance and manual resolution", () => {
   it("enters maintenance with a reason and the reviewed preview's hash", async () => {
     const posts = setupServer();
     render(wrap(<MaintenanceDialog machine={freshMachine()} exit={false} onClose={() => undefined} />));
-    const button = screen.getByRole("button", { name: "確認" }) as HTMLButtonElement;
+    const button = screen.getByRole("button", { name: "確認進入維護" }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
     expect(await screen.findByText("沒有已知的服務。")).toBeTruthy();
     expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
@@ -260,37 +272,31 @@ describe("maintenance and manual resolution", () => {
     render(wrap(<MaintenanceDialog machine={freshMachine()} exit onClose={() => undefined} />));
     expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
     await userEvent.type(screen.getByRole("textbox"), "Workloads inspected and recovered");
-    await userEvent.click(screen.getByRole("button", { name: "確認" }));
+    await userEvent.click(screen.getByRole("button", { name: "確認退出維護" }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]).toEqual({ path: "/api/v1/resources/workstation/maintenance/exit", match: "3", body: { reason: "Workloads inspected and recovered" } });
   });
-  it("shows the operator's request reason and the translated state reason", async () => {
-    setupServer();
-    render(wrap(<OperationsList resource="workstation" />));
-    expect(await screen.findByText("請求理由")).toBeTruthy();
+  it("shows the operator's request reason and the translated state reason", () => {
+    render(<OperationFacts op={operationFixture} />);
+    expect(screen.getByText("請求理由")).toBeTruthy();
     expect(screen.getByText("Kernel update")).toBeTruthy();
     expect(screen.getByText("狀態說明")).toBeTruthy();
     // The state reason is the translation of its code, not the server's English text.
     expect(screen.getByText("操作缺少已驗證的完成證據")).toBeTruthy();
     expect(screen.queryByText("Awaiting new boot evidence")).toBeNull();
   });
-  it("requires explicit manual resolution and shows it as unverified with actor/reason", async () => {
+  it("requires explicit manual resolution with a reason and an acknowledgement that nothing was verified", async () => {
     const posts = setupServer();
-    render(wrap(<OperationsList resource="workstation" />));
-    await userEvent.click(await screen.findByRole("button", { name: "人工結案（未驗證）" }));
+    render(wrap(<ResolveDialog resource="workstation" id="operation-1" version={3} onClose={() => undefined} />));
     const dialog = screen.getByRole("dialog");
     expect(dialog.textContent).toContain("不等於已驗證成功");
-    const buttons = screen.getAllByRole("button", { name: "人工結案（未驗證）" });
-    const submit = buttons.at(-1) as HTMLButtonElement;
+    const submit = within(dialog).getByRole("button", { name: "人工結案（未驗證）" }) as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
     await userEvent.type(screen.getByRole("textbox"), "Manual inspection");
     expect(submit.disabled).toBe(true);
     await userEvent.click(screen.getByRole("checkbox"));
     await userEvent.click(submit);
-    expect(await screen.findByText("人工結案／結果未驗證")).toBeTruthy();
-    expect(screen.getByText("Manual inspection")).toBeTruthy();
-    expect(posts).toHaveLength(1);
-    expect(posts[0]).toMatchObject({ path: "/api/v1/resources/workstation/operations/operation-1/resolve", body: { reason: "Manual inspection" } });
-    expect(screen.queryByText("已驗證成功")).toBeNull();
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toMatchObject({ path: "/api/v1/resources/workstation/operations/operation-1/resolve", match: "3", body: { reason: "Manual inspection" } });
   });
 });

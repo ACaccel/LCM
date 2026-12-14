@@ -119,13 +119,10 @@ func (t routerType) Status(ctx context.Context, rec resource.Record) (resource.S
 // availability.
 func (t routerType) Actions(ctx context.Context, rec resource.Record) []resource.Action {
 	m := t.m
-	var unresolved, owned int
+	var unresolved int
 	var readErr error
 	db := m.db.Reader()
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM resource_operations WHERE resource_id = ? AND unresolved = 1`, rec.ID).Scan(&unresolved); err != nil {
-		readErr = err
-	}
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM config_ownership WHERE kind = ? AND name = ?`, string(model.KindResource), rec.Name).Scan(&owned); err != nil {
 		readErr = err
 	}
 	rebootReason := resource.RouterUnavailable
@@ -147,8 +144,6 @@ func (t routerType) Actions(ctx context.Context, rec resource.Record) []resource
 		reasons["unmanage"] = resource.RetireRouterFirst
 	} else if unresolved > 0 {
 		reasons["unmanage"] = resource.ResolveOperationFirst
-	} else if owned > 0 {
-		reasons["unmanage"] = resource.ReleaseOwnershipFirst
 	}
 	out := make([]resource.Action, 0, len(routerActions))
 	for _, a := range routerActions {

@@ -2,13 +2,13 @@ English | [繁體中文](zh-TW/policies.md)
 
 # Policies
 
-A policy is an automation that reacts to what happens to your resources. This page covers the policy document, how policies refer to resources, the built-in templates, and managing documents as code in a Git repository. Editor and run views are in [console.md](console.md#automation); how the engine executes a policy is in [architecture.md](architecture.md#engine-semantics).
+A policy is an automation that reacts to what happens to your resources. This page covers the policy document, how policies refer to resources, the built-in templates, and applying and exporting documents as code. Editor and run views are in [console.md](console.md#automation); how the engine executes a policy is in [architecture.md](architecture.md#engine-semantics).
 
 ## Overview
 
 A policy is an `lcm/v2` `Policy` document: a graph of nodes that one trigger starts.
 
-- Triggers watch signals (check, health, lifecycle, alert and config sync changes of any resource), Git branches, cron schedules and webhooks.
+- Triggers watch signals (check, health, lifecycle and alert changes of any resource), Git branches, cron schedules and webhooks.
 - Other nodes branch, wait, call HTTP and CI APIs, notify, keep state and locks, and run service lifecycle actions through the same manager as the console buttons.
 - Node types and their props come from the server (`GET /api/v1/node-types`); the editor's palette is built from it.
 - Policies are edited in the console's graph editor or as YAML, validated by the server, and take effect when deployed. Every run is recorded node by node and can be watched live ([console.md](console.md#automation)).
@@ -63,11 +63,17 @@ A Module (`kind: Module`) is a reusable subgraph with `spec.params` (a parameter
 
 The server resolves the `resource` prop of `lifecycle.*` nodes when it is a literal or uses `params` only (such as the templates' `{{ params.resource }}`, including static module parameters). A node whose target depends on the trigger event is shown as decided at run time ([console.md](console.md#resource-detail)).
 
+### What the policy list reports
+
+Besides triggers, targets and the last run, `GET /policies` reports two summaries that the console shows without opening each policy:
+
+- `notifications` lists the `notify` steps of the deployed version that can send. Each has the node id, the target (`discord`, `konata`, `webhook`, `ntfy`) and the name of the secret that holds the destination. The address itself is never reported. A step marked `optional` whose address is empty (a template parameter left blank) sends nothing and is left out. `GET /policies/{p}` carries the same list.
+- `recentRuns` counts the finished runs (succeeded, failed or interrupted) of each of the last seven days, today last. The days are cut in the time zone named by the `tz` query parameter (an IANA name such as `Asia/Taipei`), UTC when omitted.
+
 ## Resources in policies
 
 - `trigger.signal` filters on `kinds`, `resources` (names), `types` (`service`, `machine`, `router`), `labels`, `severities` and `statuses`.
 - Health changes of machines and routers are `health.changed` signals like those of services.
-- Config sync problems with resources are `resource.config.conflict` and `resource.config.invalid` signals, not `alert`. A signal filter receives them only when `kinds` names them.
 - `lifecycle.*` nodes (`start`, `stop`, `restart`, `deploy`, `rollback`, `backup`, `run-job`) name their target in the prop `resource`, a service. Their output and the action result carry `resource`.
 - `lifecycle.start`, `stop` and `restart` also take `instance`: one instance of a managed service. Empty acts on the service. An instance stopped this way stays stopped until started by name ([services.md](services.md#instances)).
 - Prop `acknowledgeImpact: true` allows a disruptive action on a service that other managed resources depend on or are controlled through. Without it the node fails permanently, also in dry runs ([resources.md](resources.md#relations-and-impact)).
@@ -76,7 +82,7 @@ The server resolves the `resource` prop of `lifecycle.*` nodes when it is a lite
 
 ## Templates
 
-Five built-in templates (`examples/templates/`, embedded in the binary) cover the common loops. Pick one from *Apply template* on a service's *Automation* tab or *Create from template* on the policy list ([console.md](console.md#automation), [console.md](console.md#resource-detail)), or use the API:
+Five built-in templates (`examples/templates/`, embedded in the binary) cover the common loops. Pick one from *Apply template* on the *Automation* panel of a service's overview or *Create from template* on the policy list ([console.md](console.md#automation), [console.md](console.md#resource-detail)), or use the API:
 
 ```sh
 curl -H "Authorization: Bearer $LCM_TOKEN" localhost:7800/api/v1/templates          # parameters of each template
@@ -138,56 +144,22 @@ Requirements and limits:
 
 ## Policy-as-code
 
-The console and API are the default way to configure LCM and take effect at once. Git management is opt-in per document: resources, policies and modules can live as YAML in a repository that LCM pulls and applies. Documents describe resources only. Command allowlists, the `systemctl` privilege prefix and the units LCM may touch stay in host configuration.
-
-Register a repository as a config source with `lcm source add`, the admin API, or *Settings > Config sources* in the console ([console.md](console.md#settings)):
-
-```sh
-lcm source add --name infra --repo git@host:me/infra.git --branch main --path lcm --interval 1m
-lcm source sync infra --wait   # sync now; `source delete <name>` removes it
-```
-
-| Field | Default | Meaning |
-|---|---|---|
-| `name` | required | 1-63 characters of `a-z`, `0-9`, `.`, `_` or `-`, starting with a letter or digit. |
-| `repo` | required | The repository URL (see below). |
-| `branch` | `main` | Branch to follow. |
-| `path` | `.` | Directory or file inside the repository that holds the documents. |
-| `interval` | `1m` | Sync interval, 10 seconds to 24 hours. |
-| `enabled` | `true` | Whether the source syncs periodically. |
-
-### Repository access
-
-- The repository URL (of a source or a `trigger.git` node) must not embed credentials: `https://token@host/...` is refused like `user:password@`. A URL with a scheme may only carry the ssh user `git` (`ssh://git@host/...`). The scp-like form `git@host:path` is accepted.
-- Use an SSH key without passphrase or a credential helper. Git runs with `BatchMode` and children get a short environment allowlist, so `SSH_AUTH_SOCK` is unavailable.
-- Git runs only through the bounded executor with a fixed environment, and LCM clones into its own directory `<data dir>/sources`.
-
-### Sync
-
-LCM fetches the branch into its own clone, reads every `*.yaml` and `*.yml` under `path` (recursively; several documents per file; `*.test.yaml` is skipped), validates them and applies modules, then resources, then policies.
-
-- Sync runs every `interval`, on `lcm source sync` (`POST /config/sources/{name}/sync` answers 202 at once; read `lastSyncAt`, `lastCommit`, `lastError` and `syncing`; concurrent requests join the running sync), and when a GitHub push webhook (`/hooks/github`) names the repository and branch.
-- A document that fails validation leaves its resource unchanged. The error is on the source (`lastError`), on the resource timeline (`config.invalid`) and published with source `configsync`: a `resource.config.invalid` signal for a Resource, a warning `alert` signal for a Policy or Module.
-- A source that holds any `lcm/v1` document is not synced at all: nothing is applied, and `lastError` names the files and `lcm convert`. Convert them first ([Converting lcm/v1 documents](#converting-lcmv1-documents)).
-- A policy undeployed in the console is not redeployed by a sync unless its document changes.
-- Opening a pull request from the console is not built; `lcm export` is the way back to Git ([roadmap.md](roadmap.md)).
-
-### Ownership, drift and conflicts
-
-- Documents applied from a source are owned by it: `managedBy` in resource and policy views, `GET /config/ownership` with the kinds `resource`, `policy` and `module`. A resource belongs to one source; a second claim is refused.
-- A source never overwrites a resource without an owner (one made in the console or API). If the document equals the resource, the source adopts it, which is how resources move under Git: `lcm export`, commit, register. If it differs, nothing is written and the claim is a conflict.
-- Editing an owned resource in the console or API works at once and makes it drifted: its content differs from what the repository last said. Nothing is overwritten silently.
-- When a new commit changes the document of a drifted resource, or defines a different document for an unowned one, the sync skips it, marks a conflict and notifies: a `config.conflict` timeline entry and a `resource.config.conflict` signal for resources, a warning `alert` signal for policies and modules. Documents unchanged in the repository never conflict.
-- `POST /config/ownership/{kind}/{name}/resolve` with `{"use":"git"}` writes the repository document and drops the local edits. `{"use":"current"}` keeps the current content, owns it and closes the conflict; it stays drifted, acknowledged. Drift clears by itself once the repository matches.
-- A sync or apply writes a document only if it is still at the version the sync read. When the console or API changes it in between, that write fails with a version conflict (the source's `lastError` and the apply result) and the next sync sees the edit as drift.
-- Documents that disappear from the repository mark their resource orphaned. It is kept, never deleted.
-- `lcm source release <resource|policy|module> <name>` (`DELETE /config/ownership/{kind}/{name}`) releases a document to the console. Deleting a source releases everything it owned.
+Resources, policies and modules are documents, and `lcm apply` and `lcm export` move them between LCM and files. Keep the exported files in a Git repository of your own to review or back up definitions; LCM never reads that repository itself. Documents describe resources only. Command allowlists, the `systemctl` privilege prefix and the units LCM may touch stay in host configuration.
 
 ### Apply and export
 
-- `lcm apply -f` works for unowned resources. For an owned resource it refuses (`skipped`, exit status 3) unless the document equals the current content or `--force` is given. A forced apply leaves the resource owned and drifted, so the repository stays the source of truth.
+- `lcm apply -f` (`POST /apply`) validates the documents and applies modules, then resources, then policies, whatever their order in the files. It is not transactional: every document gets its own result (`create`, `update`, `unchanged` or `failed`) and a failing one does not stop the others. Exit status 3 means at least one document failed.
+- A document equal to the current one changes nothing, so applying an export back is a no-op.
 - `--dry-run` only validates and diffs.
+- A document is written only if it is still at the version apply read. When the console or API changes it in between, that write fails with a version conflict.
+- A policy undeployed in the console is not redeployed by an apply unless its document changes.
 - `lcm export` prints canonical YAML in apply order, sorted by name, ready to commit. Applying the export back changes nothing.
+
+### Repository access
+
+- The repository URL of a `trigger.git` node must not embed credentials: `https://token@host/...` is refused like `user:password@`. A URL with a scheme may only carry the ssh user `git` (`ssh://git@host/...`). The scp-like form `git@host:path` is accepted.
+- Use an SSH key without passphrase or a credential helper. Git runs with `BatchMode` and children get a short environment allowlist, so `SSH_AUTH_SOCK` is unavailable.
+- Git runs only through the bounded executor with a fixed environment.
 
 ## Converting lcm/v1 documents
 

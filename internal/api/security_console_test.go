@@ -135,6 +135,12 @@ func TestSecurityTrafficSeriesHTTPFiltersAndGaps(t *testing.T) {
 	x.call("GET", v1+"/security/traffic/series?category=unknown", nil).wantError(422, "validation_failed")
 	x.call("GET", v1+"/security/traffic/series?bucketSeconds=1", nil).wantError(422, "validation_failed")
 	x.call("GET", v1+"/security/traffic?category=api&service=__unassigned__", nil).want(200)
+	by := x.call("GET", v1+"/security/traffic/services", nil).want(200)
+	if len(by.items()) != 1 || by.items()[0]["requests"] != float64(2) || by.items()[0]["averageMs"] != float64(50) {
+		t.Fatalf("per service: %s", by.Body)
+	}
+	x.call("GET", v1+"/security/traffic/services?service=website", nil).wantError(400, "bad_request")
+	x.call("GET", v1+"/security/traffic/services?category=unknown", nil).wantError(422, "validation_failed")
 }
 
 func TestSecurityHostStatusWithoutMachineIsNotAnOutage(t *testing.T) {

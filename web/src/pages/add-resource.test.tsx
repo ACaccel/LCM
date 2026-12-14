@@ -45,21 +45,20 @@ function setup(answer: OnboardingPlan, route?: (path: string, method: string) =>
     return jsonResponse({ items: [], nextCursor: null });
   });
   const onClose = vi.fn();
-  const onImportYaml = vi.fn();
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
       <ToastProvider>
         <MemoryRouter initialEntries={["/resources"]}>
           <Routes>
-            <Route path="/resources" element={<AddResourceDialog onClose={onClose} onImportYaml={onImportYaml} />} />
+            <Route path="/resources" element={<AddResourceDialog onClose={onClose} />} />
             <Route path="/resources/:name" element={<p>detail page</p>} />
-            <Route path="/resources/:name/manage" element={<p>manage tab</p>} />
+            <Route path="/resources/:name/config" element={<p>config tab</p>} />
           </Routes>
         </MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>,
   );
-  return { calls, onClose, onImportYaml };
+  return { calls, onClose };
 }
 
 const next = () => userEvent.click(screen.getByRole("button", { name: "下一步" }));
@@ -74,12 +73,13 @@ async function fillManaged() {
 }
 
 describe("AddResourceDialog", () => {
-  it("offers the resource types first and keeps the YAML import as another way", async () => {
-    const { onImportYaml } = setup(plan());
+  it("offers the resource types first, as the first of three steps", async () => {
+    setup(plan());
     const types = within(screen.getByRole("group", { name: "要加入哪一種資源？" })).getAllByRole("radio");
     expect(types.map((r) => r.closest("label")?.querySelector("b")?.textContent)).toEqual(["服務", "機器", "路由器"]);
-    await userEvent.click(screen.getByRole("button", { name: "匯入 YAML 文件" }));
-    expect(onImportYaml).toHaveBeenCalled();
+    expect([...document.querySelectorAll(".add-steps li")].map((x) => x.textContent)).toEqual(["1 類型", "2 設定", "3 確認"]);
+    // The YAML import moved to the header menu of the list.
+    expect(screen.queryByRole("button", { name: "匯入 YAML 文件" })).toBeNull();
   });
 
   it("starts the setup of a service with how LCM manages it and shows the fields of that choice", async () => {
@@ -122,7 +122,7 @@ describe("AddResourceDialog", () => {
     const { calls, onClose } = setup(plan());
     await fillManaged();
     await next();
-    expect(await screen.findByText("文件有效，可以建立。")).toBeTruthy();
+    expect(await screen.findByText("文件驗證通過")).toBeTruthy();
     // The plan request carries the typed draft and nothing else.
     const planCall = calls.find((c) => c.path.endsWith("/onboarding/plan"));
     expect(JSON.parse(planCall?.body ?? "{}")).toEqual({ kind: "managed", name: "blog", repository: "https://git.example/blog.git", branch: "main", build: "make", artifact: ".", start: "bin/blog", port: 8080 });
@@ -161,7 +161,7 @@ describe("AddResourceDialog", () => {
     setup(plan());
     await fillManaged();
     await next();
-    await screen.findByText("文件有效，可以建立。");
+    await screen.findByText("文件驗證通過");
     await userEvent.click(screen.getByRole("button", { name: "返回" }));
     expect((screen.getByLabelText("Git 網址") as HTMLInputElement).value).toBe("https://git.example/blog.git");
   });
@@ -212,7 +212,7 @@ describe("AddResourceDialog", () => {
       await addRemote();
       await userEvent.click(screen.getByRole("checkbox", { name: /安全防護/ }));
       await next();
-      await screen.findByText("文件有效，可以建立。");
+      await screen.findByText("文件驗證通過");
       await userEvent.click(screen.getByRole("button", { name: "建立" }));
       expect(await screen.findByText(enrollment.command)).toBeTruthy();
       expect(screen.getByText("在新機器上以 root 執行這一行。這台機器必須已加入 tailnet。")).toBeTruthy();
@@ -228,7 +228,7 @@ describe("AddResourceDialog", () => {
       expect(await screen.findByText("已連線", undefined, { timeout: 5000 })).toBeTruthy();
       await userEvent.click(screen.getByRole("button", { name: "前往機器頁" }));
       expect(onClose).toHaveBeenCalled();
-      expect(await screen.findByText("manage tab")).toBeTruthy();
+      expect(await screen.findByText("config tab")).toBeTruthy();
     });
   });
 });

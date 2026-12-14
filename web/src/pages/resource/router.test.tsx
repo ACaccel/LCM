@@ -5,14 +5,22 @@ import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ResourceSnapshot, RouterSnapshot } from "../../api/types";
 import { formatBytes } from "../../lib/format";
-import { RouterControls, RouterOverview, RouterPowerHost, RouterSnapshotView } from "./router";
+import { MemoryRouter } from "react-router";
+import { ToastProvider } from "../../components/toast";
+import { RouterOverview, RouterPowerHost } from "./router";
 import { jsonResponse, noImpact, operationFixture, routerFixture } from "./test-fixtures";
 
 const snapshot: RouterSnapshot = routerFixture.router!.status!.snapshot!;
 
 function wrap(children: ReactNode) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  return <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+  return (
+    <QueryClientProvider client={qc}>
+      <ToastProvider>
+        <MemoryRouter>{children}</MemoryRouter>
+      </ToastProvider>
+    </QueryClientProvider>
+  );
 }
 
 afterEach(() => {
@@ -20,28 +28,35 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** The overview of a router answering with the given snapshot; history is not asked for here. */
+function renderOverview(data: RouterSnapshot) {
+  vi.stubGlobal("fetch", async () => jsonResponse({ items: [], nextCursor: null }));
+  const resource = { ...routerFixture, router: { status: { ...routerFixture.router!.status!, snapshot: data } } };
+  return render(wrap(<RouterOverview resource={resource} selector="gateway" />));
+}
+
 describe("router snapshot", () => {
-  it("shows outcome, metrics, WAN and source coverage, leaving missing values unknown", () => {
-    render(<RouterSnapshotView snapshot={snapshot} />);
-    expect(screen.getByText("成功")).toBeTruthy();
+  it("shows the key figures, WAN and source coverage, leaving missing values unknown", () => {
+    renderOverview(snapshot);
     expect(screen.getByText("RA70")).toBeTruthy();
     expect(screen.getByText("1.0.168")).toBeTruthy();
-    expect(screen.getByText("12.5%")).toBeTruthy();
-    expect(screen.getByText("(4 核心)")).toBeTruthy();
+    expect(screen.getByText("CPU 使用率").closest(".ui-stat")!.textContent).toContain("13%");
+    expect(screen.getByText("CPU 使用率").closest(".ui-stat")!.textContent).toContain("4 核心");
     expect(screen.getByText("已連結")).toBeTruthy();
     expect(screen.getByText("↑ 2.0 KiB/s / ↓ 1.0 MiB/s")).toBeTruthy();
     expect(screen.getByText("↑ 1.0 GiB / ↓ 未知")).toBeTruthy();
-    // One line says how many sources answered; the one that failed is named with its reason, not hidden in a table.
-    expect(screen.getByText("1/2 個觀測來源可用")).toBeTruthy();
-    expect(screen.getByText("wan status request failed")).toBeTruthy();
+    // One note says how many sources answered; the one that failed is named with its reason, not hidden in a table.
+    const card = screen.getByRole("heading", { name: /觀測來源/ }).closest("section")!;
+    expect(within(card).getByText(/1 \/ 2 可用/)).toBeTruthy();
+    expect(within(card).getByText("wan status request failed")).toBeTruthy();
     expect(screen.queryAllByRole("row")).toHaveLength(0);
-    expect(screen.getByText("1 個可用來源").closest("details")!.open).toBe(false);
+    expect(within(card).getByText("1 個可用的來源").closest("details")!.open).toBe(false);
   });
 
   it("names a failed attempt instead of showing measurements as current", () => {
-    render(<RouterSnapshotView snapshot={{ ...snapshot, outcome: "auth-failed", reason: "login rejected", cpuPercent: null }} />);
-    expect(screen.getByText("登入失敗")).toBeTruthy();
+    renderOverview({ ...snapshot, outcome: "auth-failed", reason: "login rejected", cpuPercent: null });
     expect(screen.getByText("login rejected")).toBeTruthy();
+    expect(screen.getByText("CPU 使用率").closest(".ui-stat")!.textContent).toContain("—");
   });
 
   it("translates the reasons of the attempt and of each source", () => {
@@ -52,7 +67,7 @@ describe("router snapshot", () => {
       reasonMessage: { code: "health.unreachable", params: {}, message: "router unreachable" },
       sources: { wan: { state: "unavailable", reason: "code 3", reasonMessage: { code: "router.code", params: { code: "3" }, message: "code 3" } } },
     } satisfies RouterSnapshot;
-    render(<RouterSnapshotView snapshot={coded} />);
+    renderOverview(coded);
     expect(screen.getByText("路由器無法連線")).toBeTruthy();
     expect(screen.getAllByText("路由器回報錯誤碼 3").length).toBeGreaterThan(0);
     expect(screen.queryByText("router unreachable")).toBeNull();
@@ -93,8 +108,8 @@ describe("router overview", () => {
     expect(await screen.findByRole("group", { name: /CPU 與記憶體使用率趨勢，CPU 使用率 12.5%，記憶體使用率 40%/ })).toBeTruthy();
     // The unreachable attempt has no measurements and is not plotted as zero.
     expect(container.querySelectorAll("figure circle.chart-dot")).toHaveLength(2);
-    // The only disclosure is the list of sources that answered; samples are read from the chart.
-    expect([...container.querySelectorAll("summary")].map((x) => x.textContent)).toEqual(["1 個可用來源"]);
+    // Samples are read from the chart, not listed.
+    expect(screen.queryAllByRole("row")).toHaveLength(0);
   });
 
   it("asks for the range that is picked, thinned to fit one page", async () => {
@@ -116,7 +131,7 @@ describe("router overview", () => {
 
 describe("router reboot", () => {
   it.each([
-    { name: "without dependents", impact: noImpact("gateway", "reboot"), label: "確認", ack: undefined },
+    { name: "without dependents", impact: noImpact("gateway", "reboot"), label: /^確認重新開機$/, ack: undefined },
     {
       name: "with a control dependent",
       impact: { ...noImpact("gateway", "reboot"), controlDependents: [{ name: "nas", type: "service" as const, relation: "controlPath" as const, via: "gateway", depth: 1 }], acknowledgementRequired: true },
@@ -140,11 +155,15 @@ describe("router reboot", () => {
     render(
       wrap(
         <RouterPowerHost resource={routerFixture} selector="gateway">
-          {(power) => <RouterControls resource={routerFixture} selector="gateway" power={power} />}
+          {(power) => (
+            <button type="button" disabled={power.disabled("reboot")} onClick={() => power.request("reboot")}>
+              reboot
+            </button>
+          )}
         </RouterPowerHost>,
       ),
     );
-    const reboot = await screen.findByRole("button", { name: "重新開機" });
+    const reboot = await screen.findByRole("button", { name: "reboot" });
     await waitFor(() => expect((reboot as HTMLButtonElement).disabled).toBe(false));
     await user.click(reboot);
     const dialog = screen.getByRole("dialog");
@@ -155,9 +174,9 @@ describe("router reboot", () => {
     // The consequences are shown once, in the dialog.
     expect(screen.getAllByText(/重開路由器會中斷網路/)).toHaveLength(1);
     await user.type(within(dialog).getByLabelText("理由"), "Clear stuck WAN");
-    await user.type(within(dialog).getByLabelText(/輸入資源名稱/), "gateway ");
+    await user.type(within(dialog).getByLabelText("輸入 gateway 以確認"), "gateway ");
     expect(confirm.disabled).toBe(true);
-    await user.type(within(dialog).getByLabelText(/輸入資源名稱/), "{Backspace}");
+    await user.type(within(dialog).getByLabelText("輸入 gateway 以確認"), "{Backspace}");
     await waitFor(() => expect(confirm.disabled).toBe(false));
     await user.click(confirm);
     await waitFor(() => expect(posts).toHaveLength(1));

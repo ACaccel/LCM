@@ -64,6 +64,7 @@ Resource、Policy 與 Module 文件（`lcm/v2`）以 YAML（`application/yaml`�
 
 - `PUT` 需要 `If-Match: <version>`，加不加引號皆可。版本過期時回應 409 `version_conflict`，並在 `details.currentVersion` 帶有目前版本。
 - Policy 與 module 以不帶 `If-Match`（或帶 `*`）的 `PUT` 建立。資源以 `POST /resources` 建立。
+- Policy 與 module 保留舊版本：`GET /policies/{p}/versions` 與 `GET /modules/{m}/versions` 列出版本，`/versions/{v}` 讀取其中一版。
 - `GET /resource-types` 描述各型別、它們的 adapter 與動作；主控台用它建構表單。
 - `POST /validate` 檢查文件但不儲存。`POST /apply` 與 `GET /export` 是 `lcm apply` 與 `lcm export` 背後的 policy-as-code 端點（[policies.md](policies.md#policy-as-code)）。
 
@@ -87,14 +88,14 @@ Resource、Policy 與 Module 文件（`lcm/v2`）以 YAML（`application/yaml`�
 
 | 路徑 | 內容 |
 |---|---|
-| `/resources`, `/resources/{resource}` | 列出、建立、讀取與取代文件；`/versions` 列出並讀取較早的版本，`/restore` 還原其中一個。 |
+| `/resources`, `/resources/{resource}` | 列出、建立、讀取與取代文件（清單的每一列帶 `firingAlerts`，即該資源正在觸發的外部告警數）；`/versions` 列出並讀取較早的版本，`/restore` 還原其中一個。 |
 | `/resource-archives` | 已封存的 incarnation。 |
 | `/resources/{resource}/phase` | 退役、恢復或解除納管（[resources.md](resources.md#身分與階段)）。 |
 | `/resources/{resource}/impact` | 動作的 dependents 與 control dependents（[resources.md](resources.md#關聯與影響)）。 |
 | `/resources/{resource}/checks`, `/summary`, `/timeline`, `/deployments`, `/backups` | 服務的健康檢查、使用摘要、時間軸、部署與備份組。 |
-| `/timeline` | 跨資源的時間軸。 |
+| `/timeline` | 跨資源的時間軸。兩種時間軸都接受 `kinds` 與 `excludeKinds`（可重複或以逗號分隔）、`from` 與 `to`。 |
 | `/connections` | 主機連線，唯讀；絕不回傳位址或使用者名稱（[resources.md](resources.md#連線)）。 |
-| `/overview` | 一個回應就含主控台首頁所顯示的內容：各型別與健康的計數、需要注意的資源（最緊急的在前）、每個資源一天的每小時可用率、進行中的 run、自 `since`（預設 24 小時）以來的部署，以及正在觸發的 alert。 |
+| `/overview` | 一個回應就含主控台首頁所顯示的內容：各型別與健康的計數、需要注意的資源（最緊急的在前）、每個資源一天的每小時可用率與最新一筆時間軸紀錄、進行中的 run、自 `since`（預設 24 小時）以來的部署，以及正在觸發的 alert。 |
 | `/attention` | 跨元件、需要營運者處理事項的單一清單（[console.md](console.md#首頁)）。 |
 | `/host/components` | 與執行中執行檔比較的主機元件檔案；唯讀（[operations.md](operations.md#元件狀態)）。 |
 | `/onboarding/plan` | `POST` 草稿，取得文件、驗證結果、每個管理項目的狀態，以及補齊其餘授權的 root 指令；不儲存任何東西（[resources.md](resources.md#加入資源)）。 |
@@ -146,6 +147,7 @@ Resource、Policy 與 Module 文件（`lcm/v2`）以 YAML（`application/yaml`�
 | `action` | 確切的動作，或以點分隔的前綴，例如 `service`。 |
 | `target` | 確切的目標，例如資源名稱。 |
 | `routine` | `false` 會略過資安元件的例行條目（`security.ingest`、`security.observe`、`security.traffic`、`security.prune`）；預設 `true`。 |
+| `excludeAction` | 略過這些動作的條目（完全比對），可重複或以逗號分隔；`動作:結果`（例如 `auth.login:ok`）只略過該結果。 |
 
 `GET /alerts` 列出外部 alert，`state=firing`（預設）、`resolved` 或 `all`。
 

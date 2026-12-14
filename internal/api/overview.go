@@ -8,6 +8,7 @@ import (
 
 	"github.com/ACaccel/lcm/internal/catalog"
 	"github.com/ACaccel/lcm/internal/engine"
+	"github.com/ACaccel/lcm/internal/events"
 	"github.com/ACaccel/lcm/internal/message"
 	"github.com/ACaccel/lcm/internal/model"
 	"github.com/ACaccel/lcm/internal/monitor"
@@ -52,16 +53,20 @@ type overviewResourceDTO struct {
 	Type   string `json:"type"`
 	State  string `json:"state"`
 	Health string `json:"health"`
+	// FiringAlerts is the number of external alerts firing for the resource.
+	FiringAlerts int `json:"firingAlerts"`
 	// DeployedVersion and LastDeployedAt describe a service's last
 	// deployment; empty and null for other types and undeployed services.
-	DeployedVersion string        `json:"deployedVersion"`
-	LastDeployedAt  *time.Time    `json:"lastDeployedAt"`
-	ManagedBy       *managedByDTO `json:"managedBy"`
-	HasChecks       bool          `json:"hasChecks"`
+	DeployedVersion string     `json:"deployedVersion"`
+	LastDeployedAt  *time.Time `json:"lastDeployedAt"`
+	HasChecks       bool       `json:"hasChecks"`
 	// Uptime is the share of passing results over the window, null when no
 	// check ran.
 	Uptime  *float64                `json:"uptime"`
 	Buckets []availabilityBucketDTO `json:"buckets"`
+	// LastActivity is the newest timeline entry of the resource, null when
+	// it has none (or retention removed them).
+	LastActivity *events.TimelineEntry `json:"lastActivity"`
 }
 
 type overviewDeploysDTO struct {
@@ -136,7 +141,6 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	managed := s.managedIndex(r, model.KindResource)
 	items := make([]monitor.OverviewResource, 0, len(recs))
 	cards := make([]overviewResourceDTO, 0, len(recs))
 	for _, rec := range recs {
@@ -159,8 +163,8 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		card := overviewResourceDTO{
-			Name: rec.Name, Type: rec.Type, State: st.State, Health: string(health),
-			ManagedBy: managed[rec.Name], HasChecks: len(ms.Checks) > 0, Buckets: []availabilityBucketDTO{},
+			Name: rec.Name, Type: rec.Type, State: st.State, Health: string(health), FiringAlerts: firingBy[rec.Name],
+			HasChecks: len(ms.Checks) > 0, Buckets: []availabilityBucketDTO{},
 		}
 		if a, ok := avail[rec.Name]; ok {
 			card.Uptime = ratio(a.Count, a.Failures)
@@ -182,6 +186,21 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		cards = append(cards, card)
 	}
 	slices.SortFunc(cards, func(a, b overviewResourceDTO) int { return cmp.Compare(a.Name, b.Name) })
+	names := make([]string, len(cards))
+	for i, c := range cards {
+		names[i] = c.Name
+	}
+	latest, err := s.catalog.LatestTimeline(ctx, names)
+	if err != nil {
+		s.fail(w, r, err, nil)
+		return
+	}
+	for i := range cards {
+		if e, ok := latest[cards[i].Name]; ok {
+			entry := events.NewTimelineEntry(e)
+			cards[i].LastActivity = &entry
+		}
+	}
 
 	order := make([]string, 0, len(model.ResourceTypes()))
 	for _, t := range model.ResourceTypes() {

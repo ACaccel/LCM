@@ -5,6 +5,7 @@ import { useNavigate } from "react-router";
 import { client, unwrap } from "../api/client";
 import { policiesQuery, qk, resourceQuery, resourcesQuery, templatesQuery } from "../api/queries";
 import type { Template, TemplateInstance, TemplateParam } from "../api/types";
+import { Banner } from "../components/banner";
 import { Dialog, useDialogGuard } from "../components/dialog";
 import { ErrorBox, Field, Spinner } from "../components/ui";
 import { WEEKDAYS, buildParams, initialValues, isRequired, isVisible, prefillValues, suggestName } from "../lib/template-form";
@@ -133,9 +134,30 @@ function ParamField({ param, values, services, error, onChange }: FieldProps) {
   );
 }
 
+const STEPS = ["pick", "fill", "preview"] as const;
+type Step = (typeof STEPS)[number];
+
+/** The three steps as a row of numbered labels; the current one is marked for assistive technology. */
+function Stepper({ step }: { step: Step }) {
+  const at = STEPS.indexOf(step);
+  return (
+    <ol className="au-stepper" aria-label={s.templates.stepsLabel}>
+      {STEPS.map((id, i) => (
+        <li key={id} className={i < at ? "done" : i === at ? "now" : undefined} aria-current={i === at ? "step" : undefined}>
+          <span className="n" aria-hidden="true">
+            {i < at ? "✓" : i + 1}
+          </span>
+          {s.templates.steps[id]}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 function Form({ templates, services, resource, onClose }: { templates: Template[]; services: string[]; resource?: string; onClose: () => void }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const [step, setStep] = useState<Step>("pick");
   const [templateId, setTemplateId] = useState(templates[0]?.id ?? "");
   const template = templates.find((t) => t.id === templateId);
   const [entered, setEntered] = useState<FormValues>(() => (templates[0] ? initialValues(templates[0], resource) : {}));
@@ -156,7 +178,7 @@ function Form({ templates, services, resource, onClose }: { templates: Template[
   const [typedName, setTypedName] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
   const name = typedName ?? suggestName(templateId, service);
-  const [preview, setPreview] = useState<{ yaml: string; warnings: TemplateInstance["warnings"]; key: string } | null>(null);
+  const [preview, setPreview] = useState<{ yaml: string; warnings: TemplateInstance["warnings"] } | null>(null);
 
   // The server checks the name; the list only warns about a taken one early.
   const existing = useQuery(policiesQuery());
@@ -164,12 +186,11 @@ function Form({ templates, services, resource, onClose }: { templates: Template[
 
   const built = useMemo(() => (template ? buildParams(template, values, resource) : { params: {}, errors: {} }), [template, values, resource]);
   const nameProblem = taken.has(name) ? s.templates.exists : "";
-  const key = JSON.stringify([templateId, name, built.params]);
   const hasErrors = Object.keys(built.errors).length > 0 || name === "" || nameProblem !== "";
 
   function pick(id: string) {
     const t = templates.find((x) => x.id === id);
-    if (!t) return;
+    if (!t || id === templateId) return;
     setTemplateId(id);
     setEntered(initialValues(t, resource));
     setEdited(new Set());
@@ -180,7 +201,7 @@ function Form({ templates, services, resource, onClose }: { templates: Template[
     unwrap(client.POST("/templates/{t}/instantiate", { params: { path: { t: templateId } }, body: { name, params: built.params, dryRun } }));
   const previewM = useMutation({
     mutationFn: () => send(true),
-    onSuccess: (r) => setPreview({ yaml: r.yaml, warnings: r.warnings, key }),
+    onSuccess: (r) => setPreview({ yaml: r.yaml, warnings: r.warnings }),
   });
   const deployM = useMutation({
     mutationFn: () => send(false),
@@ -194,86 +215,120 @@ function Form({ templates, services, resource, onClose }: { templates: Template[
   const [initial] = useState(() => JSON.stringify([templateId, values]));
   useDialogGuard(typedName !== null || JSON.stringify([templateId, values]) !== initial || previewM.isPending || deployM.isPending);
 
-  const fresh = preview?.key === key;
-  function submit(e: FormEvent) {
-    e.preventDefault();
-    if (!hasErrors) previewM.mutate();
+  function next() {
+    if (step === "pick") {
+      setStep("fill");
+    } else if (step === "fill") {
+      setTouched(true);
+      if (hasErrors) return;
+      setPreview(null);
+      setStep("preview");
+      previewM.mutate();
+    }
+  }
+  function back() {
+    previewM.reset();
+    setPreview(null);
+    setStep(step === "preview" ? "fill" : "pick");
   }
 
   if (!template) return <ErrorBox error={new Error(s.templates.noService)} />;
   return (
-    <form className="stack" onSubmit={submit}>
-      <Field label={s.templates.pick} htmlFor="tpl-pick" hint={templateDescription(template)}>
-        <select id="tpl-pick" value={templateId} onChange={(e) => pick(e.target.value)} data-autofocus>
+    <form
+      id="tpl-form"
+      className="stack"
+      onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        if (step !== "preview") next();
+      }}
+    >
+      <Stepper step={step} />
+      {step === "pick" && (
+        <div className="au-tpl-list" role="radiogroup" aria-label={s.templates.pick}>
           {templates.map((t) => (
-            <option key={t.id} value={t.id}>
-              {templateTitle(t)}
-            </option>
+            <button key={t.id} type="button" role="radio" aria-checked={t.id === templateId} className={`au-tpl${t.id === templateId ? " sel" : ""}`} onClick={() => pick(t.id)} data-autofocus={t.id === templateId || undefined}>
+              <b>{templateTitle(t)}</b>
+              <span className="muted">{templateDescription(t)}</span>
+            </button>
           ))}
-        </select>
-      </Field>
-      <Field label={s.templates.policyName} htmlFor="tpl-name" hint={nameProblem || s.templates.policyNameHelp}>
-        <input
-          id="tpl-name"
-          type="text"
-          value={name}
-          maxLength={63}
-          onChange={(e) => {
-            setTouched(true);
-            setTypedName(e.target.value);
-          }}
-        />
-      </Field>
-      <div className="tpl-fields">
-        {template.params
-          .filter((p) => isVisible(p, values))
-          .map((p) => (
-            <ParamField
-              key={`${template.id}-${p.name}`}
-              param={p}
-              values={values}
-              services={services}
-              error={touched || preview || previewM.isError ? built.errors[p.name] : undefined}
-              onChange={(v) => {
-                setEntered((cur) => ({ ...cur, [p.name]: v }));
-                setEdited((cur) => new Set(cur).add(p.name));
-              }}
-            />
-          ))}
-      </div>
-      <ErrorBox error={previewM.error ?? deployM.error} />
-      {previewM.isPending && <Spinner label={s.templates.previewing} />}
-      {preview && (
-        <div>
-          <h3 className="flat-top">{s.templates.previewTitle}</h3>
-          {!fresh && <p className="meta">{s.templates.previewStale}</p>}
-          {preview.warnings.length > 0 && (
-            <div className="banner warn">
-              {s.templates.warnings}: {preview.warnings.map((w) => w.message).join("; ")}
-            </div>
-          )}
-          <pre className="block">{preview.yaml}</pre>
         </div>
       )}
-      <div className="row end">
+      {step === "fill" && (
+        <>
+          <Field label={s.templates.policyName} htmlFor="tpl-name" hint={nameProblem ? <span className="error-text">{nameProblem}</span> : s.templates.policyNameHelp}>
+            <input
+              id="tpl-name"
+              type="text"
+              value={name}
+              maxLength={63}
+              data-autofocus
+              onChange={(e) => {
+                setTouched(true);
+                setTypedName(e.target.value);
+              }}
+            />
+          </Field>
+          <div className="tpl-fields">
+            {template.params
+              .filter((p) => isVisible(p, values))
+              .map((p) => (
+                <ParamField
+                  key={`${template.id}-${p.name}`}
+                  param={p}
+                  values={values}
+                  services={services}
+                  error={touched ? built.errors[p.name] : undefined}
+                  onChange={(v) => {
+                    setEntered((cur) => ({ ...cur, [p.name]: v }));
+                    setEdited((cur) => new Set(cur).add(p.name));
+                  }}
+                />
+              ))}
+          </div>
+        </>
+      )}
+      {step === "preview" && (
+        <div className="stack">
+          <p className="muted">{s.templates.previewIntro}</p>
+          {previewM.isPending && <Spinner label={s.templates.previewing} />}
+          {preview && preview.warnings.length > 0 && (
+            <Banner tone="warn" status={s.templates.warnings}>
+              {preview.warnings.map((w) => w.message).join("; ")}
+            </Banner>
+          )}
+          {preview && <pre className="block">{preview.yaml}</pre>}
+        </div>
+      )}
+      <ErrorBox error={previewM.error ?? deployM.error} />
+      <div className="au-tpl-foot">
         <button type="button" className="btn" onClick={onClose}>
           {s.common.cancel}
         </button>
-        <button type="submit" className="btn" disabled={hasErrors || previewM.isPending} onClick={() => setTouched(true)}>
-          {previewM.isPending ? s.templates.previewing : s.templates.preview}
-        </button>
-        <button type="button" className="btn primary" disabled={!fresh || deployM.isPending} onClick={() => deployM.mutate()}>
-          {deployM.isPending ? s.templates.deploying : s.templates.deploy}
-        </button>
+        <span className="grow" />
+        {step !== "pick" && (
+          <button type="button" className="btn" disabled={deployM.isPending} onClick={back}>
+            {s.templates.back}
+          </button>
+        )}
+        {step !== "preview" ? (
+          <button type="submit" className="btn primary" disabled={step === "fill" && touched && hasErrors}>
+            {s.templates.next}
+          </button>
+        ) : (
+          <button type="button" className="btn primary" disabled={!preview || deployM.isPending} onClick={() => deployM.mutate()}>
+            {deployM.isPending ? s.templates.deploying : s.templates.deploy}
+          </button>
+        )}
       </div>
     </form>
   );
 }
 
 /**
- * Creates a policy from a built-in template: a form generated from the
- * parameter descriptors, a YAML preview from a dry run, then the deployment.
- * With `resource` the target service is preset; template targets are services.
+ * Creates a policy from a built-in template in three steps: choose the
+ * template, fill the parameters (a form generated from the server's
+ * descriptors), then check the dry-run result and create. With `resource` the
+ * target service is preset; template targets are services.
  */
 export function TemplateDialog({ resource, onClose }: { resource?: string; onClose: () => void }) {
   const templates = useQuery(templatesQuery());

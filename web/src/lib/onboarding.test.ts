@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canPlan, emptyForm, lines, toDraft } from "./onboarding";
+import { canPlan, emptyForm, lines, summaryFacts, toDraft } from "./onboarding";
 
 describe("toDraft", () => {
   it("sends only what the managed kind uses and lets the server default the rest", () => {
@@ -65,5 +65,34 @@ describe("canPlan", () => {
 describe("lines", () => {
   it("trims entries and drops blanks", () => {
     expect(lines(" a \n\n b\n")).toEqual(["a", "b"]);
+  });
+});
+
+describe("summaryFacts", () => {
+  const words = { kind: "Deploy", adapter: "systemd", scope: "system", delivery: "static", journal: "collected" };
+  const keys = (f: ReturnType<typeof emptyForm>) => summaryFacts(f, words).map((x) => x.key);
+
+  it("lists a deployed service in reading order and leaves empty fields out", () => {
+    const f = { ...emptyForm("managed"), name: " blog ", repository: "r.git", build: "make", artifact: "dist", start: "bin/blog", port: "8080", publish: true, routePrefix: "/blog/", backupPaths: "a\nb" };
+    expect(summaryFacts(f, words)).toEqual([
+      { key: "name", value: "blog" },
+      { key: "kind", value: "Deploy" },
+      { key: "source", value: "r.git (main)" },
+      { key: "build", value: "make → dist" },
+      { key: "run", value: "bin/blog" },
+      { key: "port", value: "8080" },
+      { key: "route", value: "/blog/" },
+      { key: "backup", value: "a, b" },
+    ]);
+  });
+
+  it("describes the runtime of an existing service and a monitored one", () => {
+    expect(summaryFacts({ ...emptyForm("existing"), name: "api", unit: "api.service" }, words)).toContainEqual({ key: "run", value: "systemd api.service (system)" });
+    expect(keys({ ...emptyForm("external"), name: "m", checkUrl: "http://x" })).toEqual(["name", "kind", "check"]);
+  });
+
+  it("lists what a machine observes and a router connects with", () => {
+    expect(keys({ ...emptyForm("machine"), name: "h", units: "nginx.service", journal: true })).toEqual(["name", "kind", "units", "journal"]);
+    expect(keys({ ...emptyForm("router"), name: "r", connection: "main", address: "192.0.2.1" })).toEqual(["name", "kind", "connection", "address"]);
   });
 });

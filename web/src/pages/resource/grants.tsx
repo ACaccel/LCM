@@ -1,7 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { resourceGrantsQuery } from "../../api/queries";
 import type { GrantCommand, GrantConnection, GrantItem, ResourceDetail, ResourceGrants } from "../../api/types";
-import { Disclosure } from "../../components/disclosure";
+import { Card as UiCard } from "../../components/card";
+import { Fold } from "../../components/fold";
+import { StatusBadge } from "../../components/status-badge";
 import { Card, CardGrid, StateLine } from "../../components/layout-blocks";
 import type { Tone } from "../../components/layout-blocks";
 import { useToast } from "../../components/toast";
@@ -120,7 +122,7 @@ export function GrantsView({ grants }: { grants: Pick<ResourceGrants, "host" | "
       )}
       {connection && <ConnectionBlock connection={connection} />}
       {revokes.length > 0 && (
-        <Disclosure summary={s.grants.revokeTitle}>
+        <Fold summary={s.grants.revokeTitle}>
           <div className="stack tight">
             {revokes.map((i) => (
               <div key={i.key} className="stack tight">
@@ -136,25 +138,80 @@ export function GrantsView({ grants }: { grants: Pick<ResourceGrants, "host" | "
               </div>
             ))}
           </div>
-        </Disclosure>
+        </Fold>
       )}
     </div>
   );
 }
 
+const BADGE: Record<GrantItem["state"], "ok" | "warn" | "off"> = {
+  granted: "ok",
+  waiting: "warn",
+  manual: "warn",
+  notRequired: "off",
+  off: "off",
+  unused: "off",
+  unknown: "off",
+};
+
 /**
- * The granted management items of a resource, first on its manage tab. Items the
- * operator waits for are read again every few seconds, so a command run in a
- * terminal shows up here without a reload.
+ * What the host grants LCM for this resource, as a card: each item with its
+ * state, the root command that opens what is missing (copyable) and, folded,
+ * how to take a grant back. Items the operator waits for are read again every
+ * few seconds, so a command run in a terminal shows up without a reload.
  */
-export function GrantsPanel({ detail, selector }: { detail: ResourceDetail; selector: string }) {
+export function GrantsCard({ detail, selector }: { detail: ResourceDetail; selector: string }) {
   const q = useQuery({ ...resourceGrantsQuery(selector), enabled: detail.phase === "managed" });
   if (detail.phase !== "managed") return null;
+  const grants = q.data;
+  const revokes = grants?.items.filter((i) => i.revoke) ?? [];
   return (
-    <section className="stack">
-      <h2>{s.grants.title}</h2>
-      <p className="meta">{s.grants.help}</p>
-      {q.error ? <ErrorBox error={q.error} onRetry={() => void q.refetch()} /> : q.data && <GrantsView grants={q.data} />}
-    </section>
+    <UiCard title={s.rd.grants.title} note={s.rd.grants.note} flush>
+      <ErrorBox error={q.error} onRetry={() => void q.refetch()} />
+      {grants && !grants.host.readable && grants.host.reason && <div className="rd-li muted small">{translate(grants.host.reason)}</div>}
+      {grants?.items.map((i) => (
+        <div key={i.key} className="rd-li" title={itemHelp(i.key)}>
+          <div className="what">
+            {itemName(i.key)}
+            {i.detail && <div className="sub">{translate(i.detail)}</div>}
+          </div>
+          <StatusBadge tone={BADGE[i.state]} label={s.grants.state[i.state]} />
+        </div>
+      ))}
+      {grants && grants.commands.length > 0 && (
+        <div className="ui-card-b stack">
+          {grants.commands.map((c) => (
+            <div key={c.id} className="stack tight">
+              <p className="muted small">{s.grants.commandOpens(c.items.map(itemName).join(s.punct.list))}</p>
+              <CommandLine text={c.line} />
+            </div>
+          ))}
+        </div>
+      )}
+      {grants?.connection && grants.connection.state !== "ok" && (
+        <div className="ui-card-b stack">
+          <ConnectionBlock connection={grants.connection} />
+        </div>
+      )}
+      {revokes.length > 0 && (
+        <Fold summary={s.rd.grants.revoke}>
+          <div className="stack tight">
+            {revokes.map((i) => (
+              <div key={i.key} className="stack tight">
+                <b>{itemName(i.key)}</b>
+                {i.revoke?.kind === "command" ? (
+                  <>
+                    <p className="muted small">{s.grants.revokeCommand}</p>
+                    <CommandLine text={i.revoke.command ?? ""} />
+                  </>
+                ) : (
+                  <p className="muted small">{s.grants.revokeEntry}</p>
+                )}
+              </div>
+            ))}
+          </div>
+        </Fold>
+      )}
+    </UiCard>
   );
 }

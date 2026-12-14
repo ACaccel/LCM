@@ -419,7 +419,7 @@ Documents carry no nginx syntax. Locations come from fixed templates, and every 
 - `host apply --check` prints the rendered file when it would change it, together with the adoption.
 - LCM sends a service's route options to the deploy helper (`ingress.apply`, see the protocol). The helper keeps them in `/var/lib/lcm-ingress/routes/` and puts the previous ones back when the site fails.
 - The helper's `ingress.apply` refuses while the site has never been installed, was reverted or is not enabled, and while the adopted site is enabled again (so cutover stays an administrator's step). It checks again after taking the locks, and the options of the service it applies must fit.
-- `ingress.status` reports the digest of the site the configuration renders, the installed one and the last result. `lcm host status` run as root compares them too; as another user it only checks that the installed site is LCM's. The console's host components notice on a machine ([console.md](console.md#resource-detail)) and `GET /api/v1/host/components` show the rendered digest next to the installed one with the last apply result, read through `ingress.status` when the helper is callable.
+- `ingress.status` reports the digest of the site the configuration renders, the installed one and the last result. `lcm host status` run as root compares them too; as another user it only checks that the installed site is LCM's. The console's host components card and notice on the local machine ([console.md](console.md#config-tab)) and `GET /api/v1/host/components` show the rendered digest next to the installed one with the last apply result, read through `ingress.status` when the helper is callable.
 
 ### Certificates
 

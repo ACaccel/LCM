@@ -34,30 +34,12 @@ type harness struct {
 	changes []resource.Change
 }
 
-// ownedGuard refuses to unmanage the names it lists, reading them from a
-// table inside the phase change transaction.
-type ownedGuard struct{}
-
-func (ownedGuard) CheckPhase(ctx context.Context, tx *sql.Tx, rec resource.Record, to string) error {
-	if to != resource.PhaseUnmanaged {
-		return nil
-	}
-	var owned int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM config_ownership WHERE kind = 'Resource' AND name = ?`, rec.Name).Scan(&owned); err != nil {
-		return err
-	}
-	if owned > 0 {
-		return fmt.Errorf("%w: %s is owned", resource.ErrPrecondition, rec.Name)
-	}
-	return nil
-}
-
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	h := &harness{db: storetest.Open(t), clk: clock.NewFake(time.UnixMilli(1_700_000_000_000)), ctx: auth.WithActor(context.Background(), alice)}
 	h.audit = audit.New(h.db)
 	s, err := resource.New(resource.Config{
-		DB: h.db, Gate: maintenance.New(h.db), Audit: h.audit, Clock: h.clk, Phases: ownedGuard{},
+		DB: h.db, Gate: maintenance.New(h.db), Audit: h.audit, Clock: h.clk,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -315,22 +297,6 @@ func TestPhaseLifecycleAndIncarnations(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The phase guard can refuse a change inside its transaction.
-	if err := h.db.Write(h.ctx, func(tx *sql.Tx) error {
-		_, err := tx.Exec(`INSERT INTO config_ownership (kind, name, source, path, commit_id, applied_version, document, applied_at) VALUES ('Resource', 'web', 'repo', 'web.yaml', 'c', 2, '{}', 1)`)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.store.SetPhase(h.ctx, "web", resource.PhaseUnmanaged, 2, ""); !errors.Is(err, resource.ErrPrecondition) || !strings.Contains(err.Error(), "web is owned") {
-		t.Fatalf("owned: %v", err)
-	}
-	if err := h.db.Write(h.ctx, func(tx *sql.Tx) error {
-		_, err := tx.Exec(`DELETE FROM config_ownership`)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
 	if err := h.store.SetPhase(h.ctx, "web", resource.PhaseUnmanaged, 2, ""); err != nil {
 		t.Fatal(err)
 	}

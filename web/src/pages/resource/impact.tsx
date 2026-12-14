@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 import { impactQuery } from "../../api/queries";
 import type { ResourceImpact } from "../../api/types";
+import type { ConfirmDialogProps } from "../../components/confirm-dialog";
 import { ErrorBox, Spinner } from "../../components/ui";
 import { s } from "../../strings";
 
@@ -48,19 +50,10 @@ export function useImpactAck(resource: string, action: string, enabled = true): 
   return useAck(q.data, q.isPending && enabled, q.error);
 }
 
-/**
- * The label of a confirm button: it names the verb and the number of
- * resources affected when the impact must be acknowledged, otherwise it is
- * the plain label.
- */
-export function confirmLabel(plain: string, verb: string, ack: Pick<ImpactAck, "required" | "count">): string {
-  return ack.required && ack.count > 0 ? s.impact.confirm(verb, ack.count) : plain;
-}
-
 /** The resources an impact reaches, as list items. */
 export function ImpactList({ impact }: { impact: Pick<ResourceImpact, "dependents" | "controlDependents"> }) {
   return (
-    <ul>
+    <ul className="plain-list">
       {impact.dependents.map((d) => (
         <li key={`d/${d.name}`}>{s.impact.dependent(d.name, s.relations.types[d.relation] ?? d.relation, d.via)}</li>
       ))}
@@ -71,17 +64,29 @@ export function ImpactList({ impact }: { impact: Pick<ResourceImpact, "dependent
   );
 }
 
-/** Who an action reaches. Confirming the dialog acknowledges it. */
-export function ImpactAcknowledgement({ state }: { state: ImpactAck }) {
-  if (state.loading) return <Spinner label={s.impact.loading} />;
-  if (state.error) return <ErrorBox error={new Error(s.impact.unavailable)} />;
-  const imp = state.impact;
-  if (!imp || !state.required) return null;
-  return (
-    <div className="banner warn stack" role="group" aria-label={s.impact.title}>
-      <strong>{s.impact.title}</strong>
-      <p>{s.impact.intro}</p>
-      <ImpactList impact={imp} />
-    </div>
-  );
+/**
+ * The `impact` of a confirmation dialog: the resources the action reaches,
+ * which only appear when the server requires acknowledging them. `extra` adds
+ * other consequences (the workloads of a maintenance) above that list.
+ */
+export function impactProp(ack: ImpactAck, extra?: ReactNode, extraCount = 0): ConfirmDialogProps["impact"] {
+  const reached = ack.required && ack.impact ? <ImpactList impact={ack.impact} /> : null;
+  if (!reached && !extra) return undefined;
+  return {
+    count: ack.count + extraCount,
+    tone: "warn",
+    content: (
+      <>
+        {extra}
+        {reached}
+      </>
+    ),
+  };
+}
+
+/** What the dialog shows in place of the impact while it is unknown or unreadable; the confirm button stays disabled. */
+export function ImpactStatus({ ack }: { ack: ImpactAck }) {
+  if (ack.loading) return <Spinner label={s.impact.loading} />;
+  if (ack.error) return <ErrorBox error={new Error(s.impact.unavailable)} />;
+  return null;
 }

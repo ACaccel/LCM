@@ -2,8 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { s as strings } from "../strings";
-import { ConfirmDialog, Dialog, useDialogGuard } from "./dialog";
+import { Dialog, useDialogGuard } from "./dialog";
 
 afterEach(cleanup);
 
@@ -36,6 +35,18 @@ describe("Dialog", () => {
     view.rerender(<Dialog title="T" onClose={onClose} pending>body</Dialog>);
     fireEvent.mouseDown(backdrop());
     expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps Escape inert while dirty or pending when it is locked", () => {
+    const onClose = vi.fn();
+    const view = render(<Dialog title="T" onClose={onClose} dirty lockEscape>body</Dialog>);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    view.rerender(<Dialog title="T" onClose={onClose} pending lockEscape>body</Dialog>);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+    view.rerender(<Dialog title="T" onClose={onClose} lockEscape>body</Dialog>);
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -138,39 +149,5 @@ describe("Dialog accessibility", () => {
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(first).not.toHaveBeenCalled();
     expect(second).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("ConfirmDialog", () => {
-  it("confirms and cancels through its two buttons", async () => {
-    const user = userEvent.setup();
-    const onConfirm = vi.fn();
-    const onClose = vi.fn();
-    render(<ConfirmDialog title="Remove" body="Remove the thing?" confirmLabel="Remove it" onConfirm={onConfirm} onClose={onClose} />);
-    expect(screen.getByText("Remove the thing?")).toBeTruthy();
-    // Cancel is focused first so a stray Enter cannot confirm.
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: strings.common.cancel }));
-    await user.click(screen.getByRole("button", { name: "Remove it" }));
-    expect(onConfirm).toHaveBeenCalledTimes(1);
-    await user.click(screen.getByRole("button", { name: strings.common.cancel }));
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it("disables confirming while busy or not yet allowed, and keeps the backdrop inert while busy", () => {
-    const onClose = vi.fn();
-    const view = render(<ConfirmDialog title="T" body="b" busy onConfirm={() => undefined} onClose={onClose} />);
-    expect((screen.getByRole("button", { name: strings.common.confirm }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.mouseDown(backdrop());
-    expect(onClose).not.toHaveBeenCalled();
-    view.rerender(<ConfirmDialog title="T" body="b" disabled onConfirm={() => undefined} onClose={onClose} />);
-    expect((screen.getByRole("button", { name: strings.common.confirm }) as HTMLButtonElement).disabled).toBe(true);
-    view.rerender(<ConfirmDialog title="T" body="b" onConfirm={() => undefined} onClose={onClose} />);
-    expect((screen.getByRole("button", { name: strings.common.confirm }) as HTMLButtonElement).disabled).toBe(false);
-  });
-
-  it("shows the failure of the confirmed step and styles dangerous confirmations", () => {
-    render(<ConfirmDialog title="T" body="b" danger error={new Error("Server said no")} onConfirm={() => undefined} onClose={() => undefined} />);
-    expect(screen.getByRole("alert").textContent).toContain("Server said no");
-    expect(screen.getByRole("button", { name: strings.common.confirm }).className).toContain("danger");
   });
 });

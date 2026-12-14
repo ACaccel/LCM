@@ -4,24 +4,20 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ResourceDetail } from "../../../api/types";
 import { freshMachine, jsonResponse } from "../test-fixtures";
-import { IdentityPanel } from "./controls";
+import { IdentityRebindDialog } from "./dialogs";
 
-function changedMachine(available = true): ResourceDetail {
+function changedMachine(): ResourceDetail {
   const machine = freshMachine();
   machine.machine!.status!.identity = "changed";
   machine.version = 4;
-  machine.actions = [
-    ...machine.actions,
-    { name: "rebind-identity", kind: "action", available, reason: available ? "" : "x", reasonMessage: { code: "action.identityNotChanged", params: {}, message: "x" }, risk: "reversible", policy: false },
-  ];
   return machine;
 }
 
-function renderPanel(machine: ResourceDetail) {
+function renderDialog(machine: ResourceDetail) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <IdentityPanel resource={machine} />
+      <IdentityRebindDialog machine={machine} onClose={() => undefined} />
     </QueryClientProvider>,
   );
 }
@@ -30,16 +26,18 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("IdentityPanel", () => {
-  it("shows nothing while the identity is not changed", () => {
-    renderPanel(freshMachine());
-    expect(screen.queryByRole("button", { name: "接受目前身分" })).toBeNull();
-  });
-
-  it("gives the reason instead of a button while the server does not offer the action", () => {
-    renderPanel(changedMachine(false));
-    expect(screen.queryByRole("button", { name: "接受目前身分" })).toBeNull();
-    expect(screen.getByText("設備身分與 LCM 記錄的不同")).toBeTruthy();
+describe("IdentityRebindDialog", () => {
+  it("states what accepting the identity does and needs a reason and the typed name", async () => {
+    renderDialog(changedMachine());
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).toContain("workstation");
+    expect(dialog.textContent).toContain("版本 4");
+    const confirm = screen.getByRole("button", { name: "確認接受目前設備身分" }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    await userEvent.type(screen.getByLabelText("理由"), "Host moved");
+    expect(confirm.disabled).toBe(true);
+    await userEvent.type(screen.getByLabelText("輸入 workstation 以確認"), "workstation");
+    expect(confirm.disabled).toBe(false);
   });
 
   it("sends the reason and the typed name at the version it was opened at", async () => {
@@ -52,15 +50,10 @@ describe("IdentityPanel", () => {
       }
       return jsonResponse({ error: { message: "Unexpected fixture request" } }, 404);
     });
-    renderPanel(changedMachine());
-    await userEvent.click(screen.getByRole("button", { name: "接受目前身分" }));
-    const confirm = screen.getByRole("button", { name: "確認" }) as HTMLButtonElement;
-    expect(confirm.disabled).toBe(true);
+    renderDialog(changedMachine());
     await userEvent.type(screen.getByLabelText("理由"), "Host moved");
-    expect(confirm.disabled).toBe(true);
-    await userEvent.type(screen.getByLabelText(/輸入資源名稱/), "workstation");
-    expect(confirm.disabled).toBe(false);
-    await userEvent.click(confirm);
+    await userEvent.type(screen.getByLabelText("輸入 workstation 以確認"), "workstation");
+    await userEvent.click(screen.getByRole("button", { name: "確認接受目前設備身分" }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]).toEqual({
       path: "/api/v1/resources/workstation/identity/rebind",

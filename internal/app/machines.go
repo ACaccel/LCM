@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,24 +24,24 @@ type machinePower struct {
 
 func (p machinePower) Preflight(ctx context.Context) error {
 	if !p.enabled {
-		return errors.New("machine power is disabled")
+		return machine.ErrPowerSwitchedOff
 	}
 	if _, err := os.Stat(p.pending); err == nil {
-		return errors.New("self-update verification is pending")
+		return machine.ErrPowerUpdatePending
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	info, err := os.Lstat(power.WrapperPath)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", machine.ErrPowerWrapperUntrusted, err)
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || stat.Uid != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 || info.Mode().Perm()&0o111 == 0 {
-		return errors.New("power wrapper is not trusted")
+		return machine.ErrPowerWrapperUntrusted
 	}
 	res, err := p.runner.Run(ctx, execx.Cmd{Argv: []string{"/usr/bin/systemctl", "--system", "is-enabled", "lcm.service"}, Timeout: 5 * time.Second, MaxOutput: 1024})
 	if err != nil || res.Truncated || strings.TrimSpace(res.Output) != "enabled" {
-		return errors.New("controller autostart is not verified")
+		return machine.ErrPowerAutostart
 	}
 	return nil
 }

@@ -46,6 +46,10 @@ export const qk = {
   policyVersion: (name: string, v: number) => ["policy", name, "version", v] as const,
   nodeTypes: () => ["node-types"] as const,
   modules: () => ["modules"] as const,
+  module: (name: string) => ["module", name] as const,
+  moduleVersions: (name: string) => ["module", name, "versions"] as const,
+  moduleVersion: (name: string, v: number) => ["module", name, "version", v] as const,
+  policyState: (name: string) => ["policy", name, "state"] as const,
   templates: () => ["templates"] as const,
   runs: (f: RunFilter = {}) => ["runs", f.policy ?? "", f.status ?? []] as const,
   runsAll: () => ["runs"] as const,
@@ -53,10 +57,8 @@ export const qk = {
   alerts: (resource?: string) => ["alerts", resource ?? ""] as const,
   /** Under the alerts prefix, so alert events refresh it. */
   alertList: (f: AlertFilter) => ["alerts", "list", f.state ?? "firing", f.resource ?? ""] as const,
-  audit: (f: AuditFilter) => ["audit", f.from ?? "", f.to ?? "", f.actor ?? "", f.action ?? "", f.target ?? "", f.hideRoutine ?? false] as const,
+  audit: (f: AuditFilter) => ["audit", f.from ?? "", f.to ?? "", f.actor ?? "", f.action ?? "", f.target ?? "", f.excludeActions ?? [], f.limit ?? 0] as const,
   tokens: () => ["tokens"] as const,
-  sources: () => ["sources"] as const,
-  ownership: () => ["ownership"] as const,
   locks: () => ["locks"] as const,
   connections: () => ["connections"] as const,
   hostComponents: () => ["host-components"] as const,
@@ -92,8 +94,10 @@ export interface AuditFilter {
   action?: string;
   /** Exactly this target, such as a resource name. */
   target?: string;
-  /** Leaves out the security component's routine collection entries. */
-  hideRoutine?: boolean;
+  /** Actions to leave out, each matched exactly. */
+  excludeActions?: readonly string[];
+  /** The most entries one page holds; the server's default when unset. */
+  limit?: number;
 }
 
 export interface RunFilter {
@@ -149,12 +153,6 @@ export const impactQuery = (ref: string, action = "") =>
     queryFn: () => unwrap(client.GET("/resources/{resource}/impact", { params: { path: { resource: ref }, query: action ? { action } : {} } })),
   });
 
-export const checksQuery = (ref: string) =>
-  queryOptions({
-    queryKey: qk.resourceChecks(ref),
-    queryFn: () => unwrap(client.GET("/resources/{resource}/checks", { params: { path: { resource: ref } } })),
-  });
-
 export const summaryQuery = (ref: string, window: "24h" | "7d" | "30d") =>
   queryOptions({
     queryKey: qk.resourceSummary(ref, window),
@@ -181,18 +179,6 @@ export const deploymentsQuery = (ref: string) =>
   queryOptions({
     queryKey: qk.resourceDeployments(ref),
     queryFn: () => unwrap(client.GET("/resources/{resource}/deployments", { params: { path: { resource: ref }, query: { limit: 100 } } })),
-  });
-
-export const BACKUPS_PAGE = 50;
-
-/** Backup records of a service page by page, newest first; under the backups key so the same events refresh it. */
-export const backupPagesQuery = (ref: string) =>
-  infiniteQueryOptions({
-    queryKey: [...qk.resourceBackups(ref), "pages"] as const,
-    initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) =>
-      unwrap(client.GET("/resources/{resource}/backups", { params: { path: { resource: ref }, query: { limit: BACKUPS_PAGE, cursor: pageParam } } })),
-    getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
 
 export const backupsQuery = (ref: string) =>
@@ -260,10 +246,19 @@ export const attentionQuery = () =>
     refetchInterval: 30_000,
   });
 
+/** The time zone of the browser; the server cuts the days of `recentRuns` in it. */
+const localTimeZone = (): string | undefined => {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 export const policiesQuery = () =>
   queryOptions({
     queryKey: qk.policies(),
-    queryFn: () => fetchAll((cursor) => unwrap(client.GET("/policies", { params: { query: { limit: 500, cursor } } }))),
+    queryFn: () => fetchAll((cursor) => unwrap(client.GET("/policies", { params: { query: { limit: 500, cursor, tz: localTimeZone() } } }))),
   });
 
 /** Deployed policies that act on or listen to a resource, each with its `relation`. */
@@ -313,6 +308,32 @@ export const modulesQuery = () =>
     queryFn: () => fetchAll((cursor) => unwrap(client.GET("/modules", { params: { query: { limit: 500, cursor } } }))),
   });
 
+export const moduleQuery = (name: string) =>
+  queryOptions({
+    queryKey: qk.module(name),
+    queryFn: () => unwrap(client.GET("/modules/{m}", { params: { path: { m: name } } })),
+  });
+
+export const moduleVersionsQuery = (name: string) =>
+  queryOptions({
+    queryKey: qk.moduleVersions(name),
+    queryFn: () => unwrap(client.GET("/modules/{m}/versions", { params: { path: { m: name }, query: { limit: 100 } } })),
+  });
+
+export const moduleVersionQuery = (name: string, v: number) =>
+  queryOptions({
+    queryKey: qk.moduleVersion(name, v),
+    queryFn: () => unwrap(client.GET("/modules/{m}/versions/{v}", { params: { path: { m: name, v } } })),
+    staleTime: Infinity,
+  });
+
+/** The values a policy remembers between runs. */
+export const policyStateQuery = (name: string) =>
+  queryOptions({
+    queryKey: qk.policyState(name),
+    queryFn: () => fetchAll((cursor) => unwrap(client.GET("/policies/{p}/state", { params: { path: { p: name }, query: { limit: 500, cursor } } }))),
+  });
+
 export const RUN_PAGE = 50;
 
 export const runsQuery = (f: RunFilter = {}) =>
@@ -332,12 +353,6 @@ export const runQuery = (id: string) =>
   queryOptions({
     queryKey: qk.run(id),
     queryFn: () => unwrap(client.GET("/runs/{id}", { params: { path: { id } } })),
-  });
-
-export const alertsQuery = (resource?: string) =>
-  queryOptions({
-    queryKey: qk.alerts(resource),
-    queryFn: () => fetchAll((cursor) => unwrap(client.GET("/alerts", { params: { query: { limit: 500, cursor, resource } } }))),
   });
 
 /** Alerts in a state, firing first; pages by cursor. */
@@ -360,7 +375,18 @@ export const auditQuery = (f: AuditFilter = {}) =>
     queryFn: ({ pageParam }) =>
       unwrap(
         client.GET("/audit", {
-          params: { query: { limit: AUDIT_PAGE, before: pageParam, from: f.from || undefined, to: f.to || undefined, actor: f.actor || undefined, action: f.action || undefined, target: f.target || undefined, routine: f.hideRoutine ? false : undefined } },
+          params: {
+            query: {
+              limit: f.limit ?? AUDIT_PAGE,
+              before: pageParam,
+              from: f.from || undefined,
+              to: f.to || undefined,
+              actor: f.actor || undefined,
+              action: f.action || undefined,
+              target: f.target || undefined,
+              excludeAction: f.excludeActions?.length ? [...f.excludeActions] : undefined,
+            },
+          },
         }),
       ),
     getNextPageParam: (last) => last.nextBefore ?? undefined,
@@ -368,18 +394,6 @@ export const auditQuery = (f: AuditFilter = {}) =>
 
 export const tokensQuery = () =>
   queryOptions({ queryKey: qk.tokens(), queryFn: async () => (await unwrap(client.GET("/tokens"))).items });
-
-export const sourcesQuery = () =>
-  queryOptions({
-    queryKey: qk.sources(),
-    queryFn: () => fetchAll((cursor) => unwrap(client.GET("/config/sources", { params: { query: { limit: 500, cursor } } }))),
-  });
-
-export const ownershipQuery = () =>
-  queryOptions({
-    queryKey: qk.ownership(),
-    queryFn: () => fetchAll((cursor) => unwrap(client.GET("/config/ownership", { params: { query: { limit: 500, cursor } } }))),
-  });
 
 export const locksQuery = () =>
   queryOptions({

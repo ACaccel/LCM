@@ -36,14 +36,14 @@ type securityGroup struct {
 }
 
 func (s *Server) handleSecurityGroups(w http.ResponseWriter, r *http.Request) {
-	if !s.securityAvailable(w) || !validSecurityQuery(w, r, "machineId|tier|from|to") {
+	if !s.securityAvailable(w) || !validSecurityQuery(w, r, "machineId|service|tier|from|to") {
 		return
 	}
 	from, to, ok := securityTimes(w, r)
 	if !ok {
 		return
 	}
-	groups, err := s.security.Groups(r.Context(), from, to, r.URL.Query().Get("tier"), r.URL.Query().Get("machineId"))
+	groups, err := s.security.Groups(r.Context(), from, to, r.URL.Query().Get("tier"), r.URL.Query().Get("machineId"), r.URL.Query().Get("service"))
 	if err != nil {
 		s.fail(w, r, err, nil)
 		return
@@ -237,6 +237,33 @@ func (s *Server) handleSecuritySeries(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"items": items, "from": from, "to": to, "bucketSeconds": bucket})
 }
+
+func (s *Server) handleSecurityTrafficServices(w http.ResponseWriter, r *http.Request) {
+	if !s.securityAvailable(w) {
+		return
+	}
+	if !validSecurityQuery(w, r, "machineId|category|from|to") {
+		return
+	}
+	from, to, ok := securityTimes(w, r)
+	if !ok {
+		return
+	}
+	if to.IsZero() {
+		to = s.now().UTC()
+	}
+	if from.IsZero() {
+		from = to.Add(-24 * time.Hour)
+	}
+	q := r.URL.Query()
+	items, err := s.security.TrafficServices(r.Context(), security.TrafficFilter{MachineID: q.Get("machineId"), Category: q.Get("category"), From: from, To: to})
+	if err != nil {
+		s.securityFail(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"items": items, "from": from, "to": to})
+}
+
 func validSecurityQuery(w http.ResponseWriter, r *http.Request, allowed string) bool {
 	for key, values := range r.URL.Query() {
 		if !strings.Contains("|"+allowed+"|", "|"+key+"|") || len(values) != 1 {

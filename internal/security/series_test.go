@@ -1,6 +1,7 @@
 package security
 
 import (
+	"database/sql"
 	"errors"
 	"testing"
 	"time"
@@ -98,5 +99,54 @@ func TestTrafficSeriesValidationBoundsAndAlignedBucketCount(t *testing.T) {
 		if _, err := f.m.TrafficSeries(f.ctx, TrafficFilter{From: start, To: test.to}, test.bucket); err != nil {
 			t.Fatalf("valid boundary rejected: %+v %v", test, err)
 		}
+	}
+}
+
+func TestTrafficServicesSumsPerServiceBusiestFirst(t *testing.T) {
+	f := setup(t)
+	queryService(t, f)
+	if err := f.cfg.DB.Write(f.ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(f.ctx, `INSERT INTO resources(id,name,type,adapter,phase,version,created_at,updated_at) VALUES('service-docs','docs','service','external','managed',1,0,0)`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(f.ctx, `INSERT INTO service_states(resource_id,state,state_since) VALUES('service-docs','running',0)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	start := f.clk.Now().Add(-time.Hour)
+	for _, observation := range []Traffic{
+		{MachineID: "machine-a", Service: "website", Category: "api", WindowStart: start, WindowEnd: start.Add(time.Minute), Requests: 10, Status5xx: 1, RequestTimeSumMs: 100, RequestTimeMaxMs: 30, RequestBytes: 5, ResponseBytes: 50},
+		{MachineID: "machine-a", Service: "website", Category: "auth", WindowStart: start, WindowEnd: start.Add(time.Minute), Requests: 10, RequestTimeSumMs: 300, RequestTimeMaxMs: 90, RequestBytes: 5, ResponseBytes: 50},
+		{MachineID: "machine-a", Service: "docs", Category: "api", WindowStart: start, WindowEnd: start.Add(time.Minute), Requests: 40, Status429: 2, DryRunHits: 3},
+		{MachineID: "machine-a", Category: "api", WindowStart: start, WindowEnd: start.Add(time.Minute), Requests: 1},
+	} {
+		if _, err := f.m.IngestTraffic(f.ctx, observation); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items, err := f.m.TrafficServices(f.ctx, TrafficFilter{From: start, To: start.Add(time.Hour)})
+	if err != nil || len(items) != 3 {
+		t.Fatalf("one entry per service: %+v %v", items, err)
+	}
+	if items[0].Service != "docs" || items[0].Requests != 40 || items[0].Status429 != 2 || items[0].DryRunHits != 3 || items[0].AverageMs != 0 {
+		t.Fatalf("busiest first: %+v", items[0])
+	}
+	w := items[1]
+	if w.Service != "website" || w.Requests != 20 || w.Status5xx != 1 || w.AverageMs != 20 || w.RequestTimeMaxMs != 90 || w.RequestBytes != 10 || w.ResponseBytes != 100 {
+		t.Fatalf("summed across categories: %+v", w)
+	}
+	if items[2].Service != "" || items[2].Requests != 1 {
+		t.Fatalf("traffic without a service stays visible: %+v", items[2])
+	}
+	api, err := f.m.TrafficServices(f.ctx, TrafficFilter{Category: "api", From: start, To: start.Add(time.Hour)})
+	if err != nil || len(api) != 3 || api[1].Requests != 10 {
+		t.Fatalf("category filter applies before the sum: %+v %v", api, err)
+	}
+	if _, err := f.m.TrafficServices(f.ctx, TrafficFilter{From: start}); err == nil {
+		t.Fatal("a range without an end is refused")
+	}
+	if _, err := f.m.TrafficServices(f.ctx, TrafficFilter{From: start.Add(-8 * 24 * time.Hour), To: start}); err == nil {
+		t.Fatal("more than seven days is refused")
 	}
 }

@@ -69,8 +69,31 @@ func TestOverview(t *testing.T) {
 	if c := cards[1].(map[string]any); c["hasChecks"] != true || c["health"] != "down" {
 		t.Errorf("web card = %v", c)
 	}
-	if c := cards[0].(map[string]any); c["hasChecks"] != false || len(c["buckets"].([]any)) != 0 || c["uptime"] != nil {
+	if c := cards[0].(map[string]any); c["hasChecks"] != false || len(c["buckets"].([]any)) != 0 || c["uptime"] != nil || c["firingAlerts"] != float64(1) {
 		t.Errorf("api card = %v", c)
+	}
+	if c := cards[1].(map[string]any); c["firingAlerts"] != float64(0) {
+		t.Errorf("web card = %v", c)
+	}
+
+	// Every card carries its newest timeline entry; creating a resource
+	// writes one, so neither is empty.
+	for _, c := range cards {
+		card := c.(map[string]any)
+		last, ok := card["lastActivity"].(map[string]any)
+		if !ok || last["resource"] != card["name"] || last["kind"] == "" {
+			t.Errorf("%v lastActivity = %v", card["name"], card["lastActivity"])
+		}
+	}
+
+	// The list counts the same alerts, so both pages can tell the same story.
+	list := x.call("GET", v1+"/resources", nil).want(http.StatusOK).items()
+	counts := map[string]any{}
+	for _, it := range list {
+		counts[it["name"].(string)] = it["firingAlerts"]
+	}
+	if counts["api"] != float64(1) || counts["web"] != float64(0) || counts["old"] != float64(0) {
+		t.Errorf("list firingAlerts = %v", counts)
 	}
 
 	x.call("GET", v1+"/overview?since=yesterday", nil).wantError(http.StatusBadRequest, "bad_request")

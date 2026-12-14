@@ -2,7 +2,7 @@
 
 # 資源
 
-LCM 管理的一切都是 `Resource`：軟體服務、本機機器或網路路由器。身分、labels、版本化文件、管理階段、檢查、健康狀態、關聯、Git 擁有權、稽核與歷史對每種類型的運作方式都相同，本頁說明這套共用模型。各類型專屬的欄位與行為見 [services.md](services.md)、[machines.md](machines.md) 與 [routers.md](routers.md)。主控台的操作見 [console.md](console.md#資源) 與 [console.md](console.md#資源詳情)。
+LCM 管理的一切都是 `Resource`：軟體服務、本機機器或網路路由器。身分、labels、版本化文件、管理階段、檢查、健康狀態、關聯、稽核與歷史對每種類型的運作方式都相同，本頁說明這套共用模型。各類型專屬的欄位與行為見 [services.md](services.md)、[machines.md](machines.md) 與 [routers.md](routers.md)。主控台的操作見 [console.md](console.md#資源) 與 [console.md](console.md#資源詳情)。
 
 ## 文件
 
@@ -104,9 +104,9 @@ LCM 以自己的非特權帳號執行，並以 root helper 使用的檢查讀取
 
 文件有版本。`PUT` 需要帶有目前版本的 `If-Match`，不符時回應 409。還原舊版本會建立新版本。
 
-- 舊版本依 incarnation 以 `LCM_VERSION_RETENTION_KEEP` 清理（[operations.md](operations.md#設定)）。目前版本與設定同步最後套用的版本不會被清理。
+- 舊版本依 incarnation 以 `LCM_VERSION_RETENTION_KEEP` 清理（[operations.md](operations.md#設定)）。目前版本不會被清理。
 - 已被清理的版本無法再讀取或還原。
-- 套用、驗證、匯出與 Git 擁有權依照 [policy-as-code](policies.md#policy-as-code)。
+- 套用、驗證與匯出依照 [policy-as-code](policies.md#policy-as-code)。
 
 ## 身分與階段
 
@@ -119,7 +119,7 @@ LCM 以自己的非特權帳號執行，並以 root helper 使用的檢查讀取
 | `unmanaged` | 已封存且唯讀。名稱可再使用。 | 無 |
 
 - 以 `POST /api/v1/resources/{resource}/phase`（`{phase, version, reason}`）或 `lcm resource retire|resume|unmanage <name>` 變更階段。
-- Unmanage 需要資源已 retired，且沒有設定來源擁有它。各類型另有條件：有未結束的 operation 會擋下，執行中的服務也會（[services.md](services.md#階段)）。
+- Unmanage 需要資源已 retired。各類型另有條件：有未結束的 operation 會擋下，執行中的服務也會（[services.md](services.md#階段)）。
 - 封存的資源以 `GET /api/v1/resource-archives?type=` 列出。
 
 ### Incarnation
@@ -167,7 +167,7 @@ Monitor 會把資源的檢查與該類型的原生健康（機器門檻、路由
 | `phase` | `POST /resources/{r}/phase` | `retire`、`resume`、`unmanage` |
 
 - 資源的類型不支援的路由會回應 409 `unsupported`。
-- 無法使用的動作會說明原因。當設定來源擁有該資源時，所有類型的 `unmanage` 都無法使用，原因為 `release Git ownership first`（代號 `action.releaseOwnershipFirst`）。
+- 無法使用的動作會說明原因，並附上供用戶端翻譯的訊息代號。
 - 服務動作在背景執行，並回傳冪等的結果（[services.md](services.md#生命週期狀態與動作)）。
 
 ## Operation
@@ -250,7 +250,6 @@ Signal 帶有 `resource` 與 `resourceType`，因此 policy 可以用這兩者�
 | `health.changed` | 資源的合併健康狀態改變。 |
 | `lifecycle.changed` | 服務的生命週期狀態改變。 |
 | `alert` | 來自其他 monitor 的告警（[services.md](services.md#來自其他-monitor-的告警)）。 |
-| `resource.config.conflict`、`resource.config.invalid` | 設定同步發現衝突或無效的文件（[policies.md](policies.md#policy-as-code)）。 |
 
 ## 連線
 

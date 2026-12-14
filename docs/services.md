@@ -15,7 +15,7 @@ metadata:
   name: web
   labels: { tier: frontend }       # matched by trigger.signal label filters and group actions
   annotations:
-    lcm.dev/dashboard-url: https://grafana.example/d/web   # link in the console header
+    lcm.dev/dashboard-url: https://grafana.example/d/web   # link in the console
 spec:
   type: service
   adapter: systemd
@@ -37,7 +37,7 @@ spec:
     - { type: dependsOn, target: db }
 ```
 
-The shared fields (`metadata`, `spec.checks`, `spec.relations`) are in [resources.md](resources.md#document). The annotation `lcm.dev/dashboard-url` is shown as a link in the console header. `relations` feed the impact preview and the order of group actions ([resources.md](resources.md#relations-and-impact)).
+The shared fields (`metadata`, `spec.checks`, `spec.relations`) are in [resources.md](resources.md#document). The annotation `lcm.dev/dashboard-url` links an external dashboard: a plain `http` or `https` address, on any resource type. The console shows it as *External dashboard* on the resource's overview ([Console](console.md#overview-tab)). `relations` feed the impact preview and the order of group actions ([resources.md](resources.md#relations-and-impact)).
 
 `spec.adapter` is one of `systemd`, `docker`, `compose`, `command`, `external` or `managed`. The fields of `spec.config`:
 
@@ -258,7 +258,7 @@ MongoDB details:
 
 ### Retention
 
-After every successful backup LCM asks the helper to apply `keep`: the newest set of each of the last `daily` days and `weekly` weeks (UTC) stays, the newest set always stays, and the rest is removed. Unreadable sets are never removed. Backup records (`GET /api/v1/resources/{name}/backups`, console tab *Manage*) stay for `LCM_TIMELINE_RETENTION` after their set is removed ([console.md](console.md#resource-detail)).
+After every successful backup LCM asks the helper to apply `keep`: the newest set of each of the last `daily` days and `weekly` weeks (UTC) stays, the newest set always stays, and the rest is removed. Unreadable sets are never removed. Backup records (`GET /api/v1/resources/{name}/backups`, console tab *Records*) stay for `LCM_TIMELINE_RETENTION` after their set is removed ([console.md](console.md#resource-detail)).
 
 ### Restore
 
@@ -390,7 +390,7 @@ Run an action with `lcm resource action <service> <action> [--version <commit>] 
 - The action renews its lock every third of `LCM_LOCK_TTL` while it runs, so the TTL only bounds a lock left by a crashed process, not the length of an action.
 - Once the runtime has done the work, the new state is recorded even if the request is cancelled.
 - A `start`, `stop` or `restart` of a managed service that the helper refuses before changing anything (`refused`, `not_found`, `busy`; for example before the first deployment, when no unit exists: "deploy the service first") leaves the state alone.
-- `?dryRun=true` (console: *Preview*) returns the steps and the impact without locking or changing anything.
+- `?dryRun=true` (the console runs it when an action dialog opens) returns the steps and the impact without locking or changing anything.
 - `stop`, `restart`, `deploy`, `rollback`, `restore` and `run-job` on a service that others depend on or are controlled through need `acknowledgeImpact` ([resources.md](resources.md#relations-and-impact)).
 - Build, install, backup and job commands run with `sh -c`. Step timeouts default to 15 minutes (`source.timeout`) and 30 minutes (`timeout` of backup and jobs).
 
@@ -530,6 +530,5 @@ Each resource name has a timeline, written by the component that made the change
 - `config.changed`: document versions and phase changes.
 - `lifecycle.changed`, `deployment`, `action`, `backup`, `job`.
 - `check.changed`, `health.changed`, `alert`.
-- `config.conflict` and `config.invalid` entries from config sync.
 
 The timeline is keyed by name, so it continues across incarnations ([resources.md](resources.md#identity-and-phases)). It is a log for people and is kept for `LCM_TIMELINE_RETENTION`; the audit log is the record of who did what. Where the console shows it: [console.md](console.md#history).

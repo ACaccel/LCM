@@ -1,14 +1,10 @@
-import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router";
-import { deploymentsQuery } from "../../api/queries";
 import type { Deployment } from "../../api/types";
-import { BarSeries, CategoryAxis, ChartFrame, ChartKey, TipRow, UsageBar, fmtMs } from "../../components/chart";
-import { Async, Empty, Pill, Tag } from "../../components/ui";
-import { formatDateTime, formatDuration, formatTime, shortVersion, spanMs } from "../../lib/format";
-import { deploymentOutcomeView } from "../../lib/status";
+import { BarSeries, CategoryAxis, ChartFrame, ChartKey, TipRow, fmtMs } from "../../components/chart";
+import { Card } from "../../components/card";
+import { formatDateTime, formatTime, shortVersion, spanMs } from "../../lib/format";
 import { s } from "../../strings";
 
-const OUTCOME_COLOR: Record<Deployment["outcome"], string> = { succeeded: "var(--success)", failed: "var(--destructive)", interrupted: "var(--destructive)", running: "var(--info)" };
+const OUTCOME_COLOR: Record<Deployment["outcome"], string> = { succeeded: "var(--ok)", failed: "var(--bad)", interrupted: "var(--bad)", running: "var(--info)" };
 const MAX_BARS = 30;
 
 /** The deployments to chart: the latest ones, oldest first. */
@@ -53,91 +49,17 @@ export function DeploymentChart({ items }: { items: readonly Deployment[] }) {
 }
 
 
-/** Deployment history of a service, with rollback to an earlier successful commit. */
-export function DeploymentsTab({ resource, deployedVersion, hasSource, onDeploy }: { resource: string; deployedVersion: string; hasSource: boolean; onDeploy: (version: string) => void }) {
-  const q = useQuery(deploymentsQuery(resource));
+/**
+ * The deployments of a service as a small summary above the records: how
+ * many of the finished ones succeeded and how long each took, newest on the
+ * right.
+ */
+export function DeploymentSummary({ items }: { items: readonly Deployment[] }) {
+  const done = items.filter((d) => d.outcome !== "running");
+  const ok = done.filter((d) => d.outcome === "succeeded").length;
   return (
-    <Async q={q}>
-      {(data) => {
-        const items: Deployment[] = data.items;
-        if (items.length === 0) return <Empty>{s.deployments.empty}</Empty>;
-        const done = items.filter((d) => d.outcome !== "running");
-        const ok = done.filter((d) => d.outcome === "succeeded").length;
-        const canRollback = (d: Deployment) => hasSource && d.outcome === "succeeded" && !!d.version && d.version !== deployedVersion;
-        // A column of buttons that are never offered (no source, nothing older that succeeded) is left out.
-        const rollbackColumn = items.some((d) => canRollback(d) || d.runId);
-        return (
-          <div className="stack">
-            {done.length > 0 && (
-              <div className="row">
-                <span className="meta">{s.deployments.successRate}</span>
-                <UsageBar value={(ok / done.length) * 100} label={s.deployments.successRate} tone="neutral" text={`${Math.round((ok / done.length) * 100)}% (${ok}/${done.length})`} />
-              </div>
-            )}
-            <DeploymentChart items={items} />
-            <div className="table-wrap">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>{s.deployments.commit}</th>
-                    <th>{s.deployments.started}</th>
-                    <th>{s.common.duration}</th>
-                    <th>{s.deployments.outcome}</th>
-                    {rollbackColumn && <th>{s.common.actions}</th>}
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((d) => {
-                    return (
-                      <tr key={d.id}>
-                        <td>
-                          <code title={d.version}>{shortVersion(d.version)}</code>
-                          {d.action === "rollback" && <Tag>{s.actionName["rollback"]}</Tag>}
-                          {d.previousVersion && (
-                            <div className="meta">
-                              {s.deployments.previous} <code>{shortVersion(d.previousVersion)}</code>
-                            </div>
-                          )}
-                        </td>
-                        <td title={formatDateTime(d.startedAt)}>
-                          {formatTime(d.startedAt)}
-                          {d.actor.name && <div className="meta">{d.actor.name}</div>}
-                        </td>
-                        <td>{formatDuration(spanMs(d.startedAt, d.finishedAt))}</td>
-                        <td>
-                          <Pill view={deploymentOutcomeView(d.outcome)} />
-                          {d.error && <div className="meta">{d.error}</div>}
-                          {d.logExcerpt && (
-                            <details>
-                              <summary className="meta">{s.deployments.log}</summary>
-                              <pre className="block">{d.logExcerpt}</pre>
-                            </details>
-                          )}
-                        </td>
-                        {rollbackColumn && (
-                          <td>
-                            {canRollback(d) && (
-                              <button type="button" className="btn small" onClick={() => onDeploy(d.version)}>
-                                {s.deployments.rollbackTo}
-                              </button>
-                            )}
-                            {d.runId && (
-                              <>
-                                {" "}
-                                <Link to={`/automation/runs/${encodeURIComponent(d.runId)}`}>{s.common.run}</Link>
-                              </>
-                            )}
-                          </td>
-                        )}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        );
-      }}
-    </Async>
+    <Card title={s.deployments.title} right={done.length > 0 ? <span className="muted small">{s.deployments.successRate} {Math.round((ok / done.length) * 100)}% ({ok}/{done.length})</span> : undefined}>
+      <DeploymentChart items={items} />
+    </Card>
   );
 }

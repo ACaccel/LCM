@@ -3,7 +3,6 @@ package trigger
 import (
 	"context"
 	"slices"
-	"strings"
 
 	"github.com/ACaccel/lcm/internal/signal"
 )
@@ -45,12 +44,6 @@ func (w *signalWatcher) run(ctx context.Context) {
 
 // matchSignal reports whether sig passes every configured filter.
 func matchSignal(p SignalProps, sig signal.Signal) bool {
-	// Config sync notifications (resource.<conflict>) are not part of the
-	// signal kinds a filter can name, so filters without kinds must not
-	// start receiving them.
-	if strings.HasPrefix(string(sig.Kind), "resource.") && !slices.Contains(p.Kinds, string(sig.Kind)) {
-		return false
-	}
 	if len(p.Kinds) > 0 && !slices.Contains(p.Kinds, string(sig.Kind)) {
 		return false
 	}

@@ -1,30 +1,47 @@
 import { createContext, useCallback, useContext, useMemo, useState } from "react";
 import type { ReactNode } from "react";
+import { s } from "../strings";
+import { StatusBadge } from "./status-badge";
 
 interface Toast {
   id: number;
   tone: "ok" | "error";
   text: string;
+  action?: ToastAction;
+}
+
+/** A link-like button at the end of a toast, such as "View". */
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
 }
 
 interface ToastApi {
-  success: (text: string) => void;
-  error: (text: string) => void;
+  success: (text: string, action?: ToastAction) => void;
+  error: (text: string, action?: ToastAction) => void;
 }
 
 const Ctx = createContext<ToastApi | null>(null);
 let nextId = 1;
 
+/**
+ * Result messages at the bottom right: a status word and a sentence, gone
+ * after a few seconds (errors stay longer) or when dismissed.
+ */
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
 
-  const push = useCallback((tone: Toast["tone"], text: string) => {
-    const id = nextId++;
-    setToasts((t) => [...t, { id, tone, text }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), tone === "error" ? 9000 : 4500);
-  }, []);
+  const dismiss = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
+  const push = useCallback(
+    (tone: Toast["tone"], text: string, action?: ToastAction) => {
+      const id = nextId++;
+      setToasts((t) => [...t, { id, tone, text, action }]);
+      setTimeout(() => dismiss(id), tone === "error" ? 9000 : 5000);
+    },
+    [dismiss],
+  );
 
-  const api = useMemo<ToastApi>(() => ({ success: (t) => push("ok", t), error: (t) => push("error", t) }), [push]);
+  const api = useMemo<ToastApi>(() => ({ success: (t, a) => push("ok", t, a), error: (t, a) => push("error", t, a) }), [push]);
 
   return (
     <Ctx.Provider value={api}>
@@ -32,7 +49,23 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       <div className="toasts" role="status" aria-live="polite">
         {toasts.map((t) => (
           <div key={t.id} className={`toast ${t.tone}`}>
-            {t.text}
+            <StatusBadge outcome={t.tone === "ok" ? "succeeded" : "failed"} />
+            <span className="grow">{t.text}</span>
+            {t.action && (
+              <button
+                type="button"
+                className="btn link"
+                onClick={() => {
+                  t.action?.onClick();
+                  dismiss(t.id);
+                }}
+              >
+                {t.action.label}
+              </button>
+            )}
+            <button type="button" className="toast-x" aria-label={s.ui.toast.dismiss} onClick={() => dismiss(t.id)}>
+              ✕
+            </button>
           </div>
         ))}
       </div>

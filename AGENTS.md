@@ -61,7 +61,7 @@ Opt-in end-to-end scenarios (a real throwaway user-scope systemd unit, git repos
 | `internal/upgrademarker/` | Format of `<data dir>/host-upgrade.json`, the dependency-free file `lcm host upgrade` leaves and the server consumes at start (`internal/app/hostupgrade.go`, `catalog.RecordHostUpgrade`) to record the upgrade as a deployment |
 | `internal/ingress/` | Route presentation options and the deterministic renderer of LCM's nginx site (standard library only; shared by the model, host setup and the deploy helper); locations set `$lcm_service`/`$lcm_category` and include the security component's hooks |
 | `internal/connection/` | Host connections file (`LCM_CONNECTIONS_FILE`): strict loading, validation, secret references; documents can name but not widen a connection |
-| `internal/maintenance/` | Common local write gate held across resource/service/config-sync writes and persisted across machine maintenance; shared by all components in the controller |
+| `internal/maintenance/` | Common local write gate held across resource/service/document writes and persisted across machine maintenance; shared by all components in the controller |
 | `internal/trigger/` | `trigger.*` nodes and the manager running signal, git, cron and webhook watchers |
 | `internal/lock/` | Durable named locks with expiry |
 | `internal/retention/` | Cross-component retention as bounded SQL batches: document versions and their references, finished operations, failed-login audit entries |
@@ -71,7 +71,7 @@ Opt-in end-to-end scenarios (a real throwaway user-scope systemd unit, git repos
 | `internal/events/` | In-process event hub behind SSE: bounded, filtered subscriptions fed by the bus, engine/catalog hooks, resource changes and machine/router observations |
 | `internal/modules/` | Versioned module store; also the engine's module resolver |
 | `internal/api/` | HTTP handlers (one file per resource), middleware chain, error envelope, `openapi.yaml` |
-| `internal/configsync/` | Policy-as-code: apply/export of Resource, Policy and Module documents, config sources (LCM's own git clones), ownership, drift and conflicts, sync loop; semantics in `configsync.go` |
+| `internal/docapply/` | Apply and export of Resource, Policy and Module documents (`lcm apply`, `lcm export`): splitting, validation, diff, dependency order; semantics in `docapply.go` |
 | `internal/client/` | HTTP client of the API behind the `lcm` client commands; sends the token to the configured server only |
 | `internal/webui/` | Embeds `dist/` (built console) and serves it with SPA fallback, caching and CSP; `dist/.gitkeep` is the only committed file there |
 | `web/` | React 19 + TypeScript + Vite console; `src/api` (generated types, client, SSE), `src/policy` (YAML/graph logic), `src/pages`, `src/i18n` (UI text dictionaries; `src/strings.ts` exports the active one) |
@@ -80,7 +80,7 @@ Opt-in end-to-end scenarios (a real throwaway user-scope systemd unit, git repos
 | `deploy/` | Host installation files, embedded through the data-only `deploy.go` and installed by `lcm host apply`: `bootstrap.sh` (root wrapper of `lcm host init`/`apply`), `seed.sh`, `uninstall.sh`, `self-install` (the only sudo command of the `lcm` account), unit, env, sudoers, the self-deploy documents and `security/` (the optional security component's installer, collector and helper); tested by `internal/app/deploy_test.go`, opt-in end-to-end `LCM_IT_SELFDEPLOY=1 go test ./internal/app -run TestRealSelfDeploy` |
 | `docs/` | English user docs: `install.md`, `operations.md`, `host-components.md`, `migration.md` (operators); `console.md`; `resources.md`, `services.md`, `machines.md`, `routers.md`, `policies.md`, `security.md` (behavior and documents); `cli.md`, `api.md` (reference); `architecture.md` (components, security model, key decisions); `roadmap.md`. `zh-TW/` mirrors README and every page in Traditional Chinese |
 
-See the README status for planned capabilities; export is currently the way back to git.
+See the README status for planned capabilities.
 
 ## Repo rules
 
@@ -95,7 +95,7 @@ See the README status for planned capabilities; export is currently the way back
 - Routes are registered in `internal/api/routes.go` and every one must be described in `internal/api/openapi.yaml` (tests enforce both directions and check responses against the schemas). Handlers stay thin: parse, call a component, map errors.
 - Documents (Resource, Policy, Module) are versioned; `PUT` takes `If-Match` and a mismatch is 409. Lists page with `limit` and an opaque `cursor`.
 - API tokens carry a scope (`admin` or `ingest`); routes use `requireAdmin` unless they are ingest endpoints (`requireAny`) or session-only (`requireSession`).
-- Config sync never overwrites a drifted resource and never deletes one; documents carry no privileges (allowlists and unit scopes stay in host config). Git runs only through `execx` with a fixed environment and the repository after `--`.
+- Documents carry no privileges (allowlists and unit scopes stay in host config). Git runs only through `execx` with a fixed environment and the repository after `--`.
 - Token and user management stays session-only: an API token must never be able to mint or revoke tokens.
 - LCM never records a state change it did not make: an action the runtime cannot perform is refused (`catalog.ErrUnsupported`), never configured as a no-op command.
 - Behavior visible to users is documented in exactly one page of `docs/` (the README holds only purpose, status, quick start and the page list); update the page that owns a fact and link to it elsewhere. English is the source: a change to `README.md` or `docs/*.md` updates its `docs/zh-TW/` translation in the same commit. Docs describe the present for other readers: no change history, dates or operator-specific names. `internal/docscheck` enforces structure; code that cites a doc anchor is checked too.

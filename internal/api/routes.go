@@ -113,6 +113,7 @@ func (s *Server) routes() http.Handler {
 	handle("GET", v1+"/security/incidents/{id}", admin(s.handleSecurityIncident))
 	handle("PUT", v1+"/security/incidents/{id}/handling", admin(s.handleSecurityHandling))
 	handle("GET", v1+"/security/traffic/series", admin(s.handleSecuritySeries))
+	handle("GET", v1+"/security/traffic/services", admin(s.handleSecurityTrafficServices))
 	handle("GET", v1+"/security/settings", admin(s.handleSecuritySettings))
 	handle("GET", v1+"/security/settings/history", admin(s.handleSecuritySettingsHistory))
 	handle("PUT", v1+"/security/settings", admin(s.handleSecurityPutSettings))
@@ -148,22 +149,14 @@ func (s *Server) routes() http.Handler {
 	handle("GET", v1+"/modules/{m}", admin(s.handleGetModule))
 	handle("PUT", v1+"/modules/{m}", admin(s.handlePutModule))
 	handle("GET", v1+"/modules/{m}/versions", admin(s.handleModuleVersions))
+	handle("GET", v1+"/modules/{m}/versions/{v}", admin(s.handleGetModuleVersion))
 	handle("GET", v1+"/node-types", admin(s.handleNodeTypes))
 	handle("GET", v1+"/templates", admin(s.handleListTemplates))
 	handle("POST", v1+"/templates/{t}/instantiate", admin(s.handleInstantiateTemplate))
 
-	// Policy-as-code.
+	// Applying and exporting documents.
 	handle("POST", v1+"/apply", admin(s.handleApply))
 	handle("GET", v1+"/export", admin(s.handleExport))
-	handle("GET", v1+"/config/sources", admin(s.handleListSources))
-	handle("POST", v1+"/config/sources", admin(s.handleCreateSource))
-	handle("GET", v1+"/config/sources/{name}", admin(s.handleGetSource))
-	handle("PUT", v1+"/config/sources/{name}", admin(s.handlePutSource))
-	handle("DELETE", v1+"/config/sources/{name}", admin(s.handleDeleteSource))
-	handle("POST", v1+"/config/sources/{name}/sync", admin(s.handleSyncSource))
-	handle("GET", v1+"/config/ownership", admin(s.handleListOwnership))
-	handle("POST", v1+"/config/ownership/{kind}/{name}/resolve", admin(s.handleResolveOwnership))
-	handle("DELETE", v1+"/config/ownership/{kind}/{name}", admin(s.handleReleaseOwnership))
 
 	// Runs and locks.
 	handle("GET", v1+"/runs", admin(s.handleListRuns))

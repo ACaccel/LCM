@@ -1,304 +1,387 @@
-import { triggersText } from "../../lib/automation";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import { resourcePoliciesQuery, seriesQuery, summaryQuery } from "../../api/queries";
-import type { Health, ResourceDetail, ServiceInstance } from "../../api/types";
-import { ManagedBadges } from "../../components/badges";
-import { ActionMenu } from "../../components/action-menu";
-import { RANGE_MS } from "../../components/chart";
-import { STRIP_CELLS, UptimeStrip } from "../../components/charts";
-import { Disclosure } from "../../components/disclosure";
-import { Facts } from "../../components/layout-blocks";
-import { Pill, Tag } from "../../components/ui";
-import { formatDateTime, formatTime, formatUptime, shortVersion } from "../../lib/format";
-import { isRemote } from "../../lib/machine";
-import { bucketUptime, mergeSeries } from "../../lib/series";
-import { severityView } from "../../lib/status";
+import {
+  backupsQuery,
+  resourcePoliciesQuery,
+  seriesQuery,
+  summaryQuery,
+} from "../../api/queries";
+import type { ResourceDetail, ServiceInstance } from "../../api/types";
+import { Card } from "../../components/card";
+import { MoreMenu } from "../../components/more-menu";
+import { StatusBadge } from "../../components/status-badge";
+import { Stat } from "../../components/stat";
+import { Tag } from "../../components/ui";
+import { triggersText } from "../../lib/automation";
+import { formatBytes, shortVersion } from "../../lib/format";
+import { mergeSeries, latencyStats } from "../../lib/series";
+import { formatWhen } from "../../lib/time";
 import { s } from "../../strings";
+import { ServiceTrafficCard } from "../security/traffic-card";
+import { TemplateDialog } from "../template-dialog";
 import { ActionDialog } from "./action-dialog";
-import { ChecksTab } from "./checks";
-import { HostDriftNotice } from "./machine/host-drift";
+import { LatencyCard, ChecksCard } from "./checks";
+import { TechnicalDetails } from "./facts";
+import { FactList, dashboardRows } from "./facts";
 import { MachineOverview } from "./machine/monitoring";
-import { OperationCard } from "./operations";
-import { RouterOverview } from "./router";
+import { HEALTH_DOT, RelationsCard } from "./relations";
 import { RoutePanel } from "./route";
-import { whenText } from "./summary";
+import { RouterOverview } from "./router";
 
 /** The adapter in words: how LCM reaches the service's process. */
 function runtimeLabel(adapter: string): string {
   return s.adapter[adapter] ?? adapter;
 }
 
-/** Where the checks look: the URL or address of each http and tcp check. */
-function checkTargets(detail: ResourceDetail): string[] {
-  const targets = (detail.document.spec.checks ?? []).flatMap((c) => {
-    const props = (c.props ?? {}) as Record<string, unknown>;
-    const target = typeof props["url"] === "string" ? props["url"] : typeof props["address"] === "string" ? props["address"] : "";
-    return target ? [target] : [];
-  });
-  return [...new Set(targets)];
-}
-
-/**
- * What the service is at a glance: how it runs, where it answers, which
- * version is current, the latest deployment and its availability over the
- * last day. Facts that do not apply (a monitored service has no deployments)
- * are left out rather than shown empty.
- */
-function ServiceSummary({ detail, selector }: { detail: ResourceDetail; selector: string }) {
-  const day = useQuery({ ...summaryQuery(selector, "24h"), enabled: detail.checks.length > 0 });
-  const svc = detail.service;
-  const last = svc?.lastDeployment;
-  const targets = checkTargets(detail);
-  const items: { key: string; label: string; value: ReactNode }[] = [{ key: "runtime", label: s.resource.runtime, value: runtimeLabel(detail.adapter) }];
-  if (targets.length > 0) items.push({ key: "address", label: s.resource.address, value: targets.map((x) => <div key={x}><code>{x}</code></div>) });
-  if (svc?.deployedVersion) items.push({ key: "version", label: s.resource.currentVersion, value: <code title={svc.deployedVersion}>{shortVersion(svc.deployedVersion)}</code> });
-  if (last) {
-    items.push({
-      key: "deployment",
-      label: s.resource.lastDeployment,
-      value: (
-        <>
-          {s.deployments.outcomes[last.outcome]} · <code title={last.version}>{shortVersion(last.version)}</code>
-          <span className="meta block">
-            {whenText(last.finishedAt ?? last.startedAt, formatTime)}
-            {last.actor.name ? ` · ${last.actor.name}` : ""}
-          </span>
-        </>
-      ),
-    });
-  }
-  if (day.data && day.data.count > 0) items.push({ key: "uptime", label: s.resource.health.uptime, value: formatUptime(day.data.uptime, day.data.count) });
-  if (detail.stateSince) items.push({ key: "since", label: s.resource.stateSince, value: <span title={formatDateTime(detail.stateSince)}>{formatTime(detail.stateSince)}</span> });
-  return (
-    <section className="panel">
-      <Facts items={items} />
-    </section>
-  );
-}
-
-/**
- * The health section: for a service with several checks their combined
- * 24-hour availability as a strip, then every check open as a card with its
- * result, last run, message and latency chart. A single check's card already
- * carries the same strip.
- */
-function HealthCard({ detail, selector, strip: service }: { detail: ResourceDetail; selector: string; strip: boolean }) {
-  const checks = detail.checks;
-  const strip = service && checks.length > 1;
-  const series = useQueries({ queries: strip ? checks.map((c) => seriesQuery(selector, c.name, RANGE_MS["24h"], 96)) : [] });
-  const loaded = series.flatMap((q) => (q.data ? [q.data] : []));
-  const first = loaded[0];
-  const points = mergeSeries(loaded);
-  return (
-    <section className="stack">
-      <h2>{s.resource.health.title}</h2>
-      {checks.length === 0 ? (
-        <p className="meta">{s.checks.none}</p>
-      ) : (
-        <>
-          {strip && first && (
-            <div className="panel stack">
-              <span className="meta">{s.resource.health.uptime}</span>
-              <UptimeStrip buckets={bucketUptime(points, Date.parse(first.from), Date.parse(first.to), STRIP_CELLS)} from={Date.parse(first.from)} to={Date.parse(first.to)} />
-            </div>
-          )}
-          <ChecksTab resource={selector} checks={checks} />
-        </>
-      )}
-    </section>
-  );
-}
-
 type InstanceAction = "start" | "stop" | "restart";
-
-const INSTANCE_DOT: Record<Health, string> = { healthy: "d-ok", degraded: "d-warn", down: "d-bad", unknown: "d-neutral" };
 
 /**
  * The instances of a managed service, one row each: its health, name and
  * port. Restart, stop and start of that instance alone are in the row's menu
  * and go through the action dialog.
  */
-export function InstancesPanel({ detail, instances }: { detail: ResourceDetail; instances: ServiceInstance[] }) {
-  const [open, setOpen] = useState<{ action: InstanceAction; instance: string } | null>(null);
+export function InstancesPanel({
+  detail,
+  instances,
+}: {
+  detail: ResourceDetail;
+  instances: ServiceInstance[];
+}) {
+  const [open, setOpen] = useState<{
+    action: InstanceAction;
+    instance: string;
+  } | null>(null);
   return (
-    <section className="panel stack">
-      <h2>
-        {s.instances.title} <span className="count">{instances.length}</span>
-      </h2>
-      <ul className="instance-list">
+    <Card title={s.instances.title} note={String(instances.length)} flush>
+      <div role="list">
         {instances.map((i) => (
-          <li key={i.name}>
-            <span className={`dot ${INSTANCE_DOT[i.health]}`} title={i.checks.join(s.punct.list)} aria-hidden="true" />
-            <code>{i.name}</code>
-            {i.port !== null && <span className="meta">:{i.port}</span>}
-            {i.state !== "active" && <span className="meta">{s.instances.states[i.state] ?? i.state}</span>}
-            {i.stopped && <Tag title={s.instances.disabledHint}>{s.instances.disabled}</Tag>}
-            <ActionMenu
+          <div key={i.name} className="rd-li" role="listitem">
+            <span
+              className={`rd-dot ${HEALTH_DOT[i.health]}`}
+              title={i.checks.join(s.punct.list)}
+              aria-hidden="true"
+            />
+            <div className="what">
+              <code>{i.name}</code>
+              {i.port !== null && (
+                <span className="muted small"> :{i.port}</span>
+              )}
+              {i.state !== "active" && (
+                <span className="muted small">
+                  {" "}
+                  {s.instances.states[i.state] ?? i.state}
+                </span>
+              )}
+            </div>
+            {i.stopped && (
+              <Tag title={s.instances.disabledHint}>{s.instances.disabled}</Tag>
+            )}
+            <MoreMenu
               compact
               label={s.instances.rowActions(i.name)}
               items={i.actions.map((a) => ({
                 key: a.name,
                 label: s.actionName[a.name] ?? a.name,
                 onSelect: () => setOpen({ action: a.name, instance: i.name }),
-                disabledReason: a.available ? undefined : (s.instances.unavailable[a.reason] ?? (a.reason || s.action.unavailable.notOffered)),
+                disabledReason: a.available
+                  ? undefined
+                  : (s.instances.unavailable[a.reason] ??
+                    (a.reason || s.action.unavailable.notOffered)),
               }))}
             />
-          </li>
+          </div>
         ))}
-      </ul>
-      {open && <ActionDialog resource={detail.name} action={open.action} instance={open.instance} onClose={() => setOpen(null)} />}
-    </section>
+      </div>
+      {open && (
+        <ActionDialog
+          resource={detail.name}
+          action={open.action}
+          instance={open.instance}
+          onClose={() => setOpen(null)}
+        />
+      )}
+    </Card>
   );
 }
 
-/** Whether a policy deploys or backs up the resource decides which label it gets in the related line. */
-function policyRole(types: readonly string[]): "autoDeploy" | "backup" | "policy" {
+/** Whether a policy deploys or backs up the resource decides which word it gets. */
+function policyRole(
+  types: readonly string[],
+): "autoDeploy" | "backup" | "policy" {
   if (types.includes("lifecycle.deploy")) return "autoDeploy";
   if (types.includes("lifecycle.backup")) return "backup";
   return "policy";
 }
 
-/**
- * One line of what is connected to the resource: the policies that deploy,
- * back up or watch it with their triggers, and what it depends on. The full
- * lists are in the history tab.
- */
-function RelatedLine({ detail }: { detail: ResourceDetail }) {
+/** The policies that deploy, back up or watch the resource, and the template dialog that adds one. */
+export function AutomationCard({ detail }: { detail: ResourceDetail }) {
   const q = useQuery(resourcePoliciesQuery(detail.name));
-  const link = (to: string, name: string) => <Link to={to}>{name}</Link>;
-  const entries: { key: string; label: string; body: ReactNode }[] = [];
-  for (const p of q.data ?? []) {
-    if (!p.relation) continue;
-    const role = p.relation.kind === "acts" ? policyRole(p.relation.types) : p.relation.kind === "watches" ? "watches" : "policy";
-    const triggers = triggersText(p.triggers);
-    entries.push({
-      key: `policy/${p.name}`,
-      label: s.resource.related[role],
-      body: (
-        <>
-          {link(`/automation/policies/${encodeURIComponent(p.name)}`, p.name)}
-          {triggers && <span className="meta"> ({triggers})</span>}
-        </>
-      ),
-    });
-  }
-  const deps = (detail.document.spec.relations ?? []).filter((r) => r.type === "dependsOn");
-  if (deps.length > 0) {
-    entries.push({
-      key: "dependsOn",
-      label: s.resource.related.dependsOn,
-      body: deps.map((d, i) => (
-        <span key={d.target}>
-          {i > 0 && s.punct.list}
-          {link(`/resources/${encodeURIComponent(d.target)}`, d.target)}
-        </span>
-      )),
-    });
-  }
-  if (entries.length === 0) return null;
+  const [applying, setApplying] = useState(false);
+  const matched = (q.data ?? []).filter((p) => p.relation);
+  const canApply = detail.type === "service" && detail.phase === "managed";
   return (
-    <p className="related-line">
-      <b>{s.resource.related.title}</b>
-      {entries.map((e) => (
-        <span key={e.key} className="entry">
-          <span className="meta">{e.label}</span>
-          {s.punct.colon}
-          {e.body}
-        </span>
-      ))}
-    </p>
+    <Card
+      title={s.rd.automation.title}
+      right={
+        canApply ? (
+          <button
+            type="button"
+            className="btn link small"
+            onClick={() => setApplying(true)}
+          >
+            {s.resourcePolicies.applyTemplate}
+          </button>
+        ) : undefined
+      }
+      flush
+    >
+      {matched.length === 0 && (
+        <div className="rd-li muted">{s.resourcePolicies.empty}</div>
+      )}
+      {matched.map((p) => {
+        const rel = p.relation;
+        const role = rel
+          ? rel.kind === "acts"
+            ? policyRole(rel.types)
+            : rel.kind === "watches"
+              ? "watches"
+              : "policy"
+          : "policy";
+        const triggers = triggersText(p.triggers);
+        const failed =
+          p.lastRun &&
+          (p.lastRun.status === "interrupted" ||
+            p.lastRun.status === "dropped");
+        return (
+          <div key={p.name} className="rd-li">
+            <div className="what">
+              <Link to={`/automation/policies/${encodeURIComponent(p.name)}`}>
+                <b>{p.name}</b>
+              </Link>
+              <div className="sub">
+                {s.resource.related[role]}
+                {triggers && `${s.punct.list}${triggers}`}
+                {p.paused && `${s.punct.list}${s.policies.paused}`}
+              </div>
+            </div>
+            {failed && (
+              <StatusBadge state="warn" label={s.rd.automation.lastFailed} />
+            )}
+          </div>
+        );
+      })}
+      {applying && (
+        <TemplateDialog
+          resource={detail.name}
+          onClose={() => setApplying(false)}
+        />
+      )}
+    </Card>
   );
 }
 
-/** Identity and bookkeeping of the resource: what an operator rarely needs and an engineer sometimes does. */
-function TechnicalDetails({ detail }: { detail: ResourceDetail }) {
-  const labels = Object.entries(detail.labels);
-  const items: { key: string; label: string; value: ReactNode }[] = [
-    { key: "id", label: s.resource.id, value: <code>{detail.id}</code> },
-    ...(detail.connection ? [{ key: "connection", label: s.resource.connection, value: <code>{detail.connection}</code> }] : []),
-    ...(labels.length > 0
+/** How the service runs and where its document comes from. */
+function RuntimeCard({ detail }: { detail: ResourceDetail }) {
+  const config = detail.document.spec.config ?? {};
+  const source = config["source"] as
+    { url?: string; branch?: string } | undefined;
+  const host = typeof config["host"] === "string" ? config["host"] : "";
+  const unit =
+    typeof config["unit"] === "string"
+      ? config["unit"]
+      : typeof config["container"] === "string"
+        ? config["container"]
+        : "";
+  const rows: { label: ReactNode; value: ReactNode }[] = [
+    {
+      label: s.rd.runtime.run,
+      value: unit
+        ? `${runtimeLabel(detail.adapter)}${s.punct.list}${unit}`
+        : runtimeLabel(detail.adapter),
+    },
+    ...(host
       ? [
           {
-            key: "labels",
-            label: s.resource.labels,
+            label: s.rd.runtime.host,
             value: (
-              <div className="row tight">
-                {labels.map(([k, v]) => (
-                  <Tag key={k}>{`${k}=${v}`}</Tag>
-                ))}
-              </div>
+              <Link to={`/resources/${encodeURIComponent(host)}`}>{host}</Link>
             ),
           },
         ]
       : []),
-    {
-      key: "config",
-      label: s.resource.configVersion,
-      value: `${s.config.version(detail.version)} · ${formatDateTime(detail.updatedAt)} · ${detail.updatedBy.name}`,
-    },
-    { key: "created", label: s.resource.created, value: formatDateTime(detail.createdAt) },
-    {
-      key: "managed",
-      label: s.resource.managedBy,
-      value: (
-        <div className="row tight">
-          <ManagedBadges managedBy={detail.managedBy} />
-        </div>
-      ),
-    },
-    ...(detail.service?.route?.siteSha256 ? [{ key: "site", label: s.resource.siteSha256, value: <code>{detail.service.route.siteSha256}</code> }] : []),
+    ...(source?.url
+      ? [
+          {
+            label: s.rd.runtime.source,
+            value: source.branch
+              ? s.rd.runtime.git(source.branch)
+              : s.rd.runtime.gitOnly,
+          },
+        ]
+      : []),
+    ...dashboardRows(detail),
   ];
   return (
-    <Disclosure summary={s.common.technicalDetails}>
-      <Facts items={items} />
-    </Disclosure>
+    <Card title={s.rd.runtime.title}>
+      <FactList rows={rows} />
+    </Card>
+  );
+}
+
+function ServiceOverview({
+  detail,
+  selector,
+  base,
+}: {
+  detail: ResourceDetail;
+  selector: string;
+  base: string;
+}) {
+  const day = useQuery({
+    ...summaryQuery(selector, "24h"),
+    enabled: detail.checks.length > 0,
+  });
+  const recent = useQueries({
+    queries: detail.checks.map((c) =>
+      seriesQuery(selector, c.name, 3_600_000, 12),
+    ),
+  });
+  const backups = useQuery({
+    ...backupsQuery(selector),
+    enabled: detail.actions.some(
+      (a) => a.name === "backup" && a.reason !== "notConfigured",
+    ),
+  });
+  const svc = detail.service;
+  const last = svc?.lastDeployment;
+  const latency = latencyStats(
+    mergeSeries(recent.flatMap((q) => (q.data ? [q.data] : []))),
+  );
+  const uptime = day.data && day.data.count > 0 ? day.data.uptime : null;
+  const backup = (backups.data?.items ?? []).find(
+    (b) => b.kind === "backup" && b.outcome === "succeeded" && !b.prunedAt,
+  );
+  const configured = detail.actions.some(
+    (a) => a.name === "backup" && a.reason !== "notConfigured",
+  );
+  const props: Record<string, Record<string, unknown> | undefined> = {};
+  for (const c of detail.document.spec.checks ?? [])
+    props[c.name] = c.props as Record<string, unknown> | undefined;
+
+  return (
+    <div className="grid g-main">
+      <div className="rd-main">
+        <div className="grid g4">
+          <Stat
+            label={s.rd.stats.availability}
+            value={uptime === null ? "—" : (uptime * 100).toFixed(1)}
+            unit={uptime === null ? undefined : "%"}
+            tone={
+              uptime === null
+                ? undefined
+                : uptime >= 0.99
+                  ? "ok"
+                  : uptime >= 0.95
+                    ? "warn"
+                    : "bad"
+            }
+            detail={s.rd.stats.availabilityNote}
+          />
+          <Stat
+            label={s.rd.stats.latency}
+            value={latency ? Math.round(latency.avg) : "—"}
+            unit={latency ? "ms" : undefined}
+            detail={s.rd.stats.latencyNote}
+          />
+          <Stat
+            label={s.rd.stats.version}
+            value={
+              svc?.deployedVersion ? shortVersion(svc.deployedVersion) : "—"
+            }
+            detail={
+              last && last.version === svc?.deployedVersion
+                ? s.rd.stats.deployedAgo(
+                    formatWhen(last.finishedAt ?? last.startedAt),
+                  )
+                : undefined
+            }
+          />
+          {configured ? (
+            <Stat
+              label={s.rd.stats.backup}
+              value={
+                backup ? formatWhen(backup.startedAt) : s.rd.stats.noBackup
+              }
+              detail={backup ? formatBytes(backup.size) : undefined}
+            />
+          ) : (
+            <Stat
+              label={s.rd.stats.backup}
+              value={s.rd.stats.backupNone}
+              detail={
+                <Link to={`${base}/config`}>{s.rd.stats.setupBackup}</Link>
+              }
+            />
+          )}
+        </div>
+        {detail.checks.length > 0 ? (
+          <>
+            <ChecksCard
+              resource={selector}
+              checks={detail.checks}
+              props={props}
+            />
+            <LatencyCard resource={selector} checks={detail.checks} />
+          </>
+        ) : (
+          <Card title={s.rd.checks.title}>
+            <p className="muted">{s.checks.none}</p>
+          </Card>
+        )}
+        <ServiceTrafficCard detail={detail} />
+        {svc?.instances && (
+          <InstancesPanel detail={detail} instances={svc.instances} />
+        )}
+        <RoutePanel detail={detail} />
+      </div>
+      <div className="rd-side">
+        <RuntimeCard detail={detail} />
+        <RelationsCard detail={detail} />
+        <AutomationCard detail={detail} />
+        <TechnicalDetails detail={detail} />
+      </div>
+    </div>
   );
 }
 
 /**
- * The overview of a resource. The status line already says the state, so
- * this holds what the reader checks next: health, the service's instances or
- * the machine's or router's usage, what is related, and the technical
- * details closed.
+ * The overview of a resource: key figures first, then what the type has to
+ * watch (checks, usage, observations) in the wide column, and what it runs on,
+ * depends on and is automated by in the narrow one.
  */
-export function OverviewTab({ detail, selector }: { detail: ResourceDetail; selector: string }) {
-  const firing = detail.alerts.filter((a) => !a.resolvedAt);
-  const service = detail.type === "service";
+export function OverviewTab({
+  detail,
+  selector,
+  base,
+  securityCount,
+}: {
+  detail: ResourceDetail;
+  selector: string;
+  base: string;
+  securityCount: number;
+}) {
+  if (detail.type === "service")
+    return <ServiceOverview detail={detail} selector={selector} base={base} />;
+  if (detail.type === "router")
+    return <RouterOverview resource={detail} selector={selector} />;
   return (
-    <div className="stack">
-      {detail.operation && (
-        <section className="stack">
-          <h2>{s.resource.openOperation}</h2>
-          <OperationCard resource={selector} op={detail.operation} />
-        </section>
-      )}
-      {detail.type === "machine" && !isRemote(detail) && <HostDriftNotice />}
-      {service && <ServiceSummary detail={detail} selector={selector} />}
-      {(service || detail.checks.length > 0) && <HealthCard detail={detail} selector={selector} strip={service} />}
-      {detail.service?.instances && <InstancesPanel detail={detail} instances={detail.service.instances} />}
-      {detail.type === "machine" && <MachineOverview resource={detail} selector={selector} />}
-      {detail.type === "router" && <RouterOverview resource={detail} selector={selector} />}
-      {service && <RoutePanel detail={detail} />}
-      {firing.length > 0 && (
-        <section className="panel stack">
-          <h2>
-            {s.resource.alerts} {firing.length}
-          </h2>
-          <ul>
-            {firing.map((a) => (
-              <li key={`${a.source}/${a.fingerprint}`}>
-                <b>{a.name}</b> <Pill view={severityView(a.severity)} />
-                {a.message && <div className="meta">{a.message}</div>}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-      <RelatedLine detail={detail} />
-      <TechnicalDetails detail={detail} />
-    </div>
+    <MachineOverview
+      resource={detail}
+      selector={selector}
+      base={base}
+      securityCount={securityCount}
+    />
   );
 }

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/ACaccel/lcm/internal/auth"
 	"github.com/ACaccel/lcm/internal/securityhost"
 )
 
@@ -27,6 +28,12 @@ func (s *Server) handleSecurityHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, status)
+}
+
+// namedHostOperation adds the operator's display name to a host operation.
+func (s *Server) namedHostOperation(r *http.Request, op securityhost.Operation) securityhost.Operation {
+	op.ActorName = auth.ActorName(r.Context(), s.db.Reader(), op.Actor)
+	return op
 }
 func (s *Server) handleSecurityHostPreview(w http.ResponseWriter, r *http.Request) {
 	if !s.hostAvailable(w) {
@@ -56,7 +63,7 @@ func (s *Server) handleSecurityHostApply(w http.ResponseWriter, r *http.Request)
 		s.fail(w, r, err, nil)
 		return
 	}
-	writeJSON(w, 202, op)
+	writeJSON(w, 202, s.namedHostOperation(r, op))
 }
 func (s *Server) handleSecurityHostOperations(w http.ResponseWriter, r *http.Request) {
 	if !s.hostAvailable(w) {
@@ -80,6 +87,9 @@ func (s *Server) handleSecurityHostOperations(w http.ResponseWriter, r *http.Req
 		operations = operations[:p.limit]
 		next = encodeCursor(strconv.FormatInt(operations[len(operations)-1].Seq, 10))
 	}
+	for i := range operations {
+		operations[i] = s.namedHostOperation(r, operations[i])
+	}
 	writeList(w, operations, next)
 }
 func (s *Server) handleSecurityHostOperation(w http.ResponseWriter, r *http.Request) {
@@ -91,5 +101,5 @@ func (s *Server) handleSecurityHostOperation(w http.ResponseWriter, r *http.Requ
 		s.fail(w, r, err, nil)
 		return
 	}
-	writeJSON(w, 200, op)
+	writeJSON(w, 200, s.namedHostOperation(r, op))
 }

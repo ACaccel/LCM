@@ -22,7 +22,7 @@ Secrets are never configured here: the admin password is set through the CLI onl
 | `LCM_SESSION_TTL` / `--session-ttl` | `168h` | Login session lifetime |
 | `LCM_TRUSTED_PROXIES` / `--trusted-proxies` | empty | Comma-separated CIDR prefixes (or single addresses) of reverse proxies. Only when the peer is one of them, failed logins are counted against the rightmost `X-Forwarded-For` address that is not a trusted proxy; empty uses the peer address. Invalid entries stop startup |
 | `LCM_ENGINE_WORKERS` / `--engine-workers` | `0` | Policy engine worker pool size; `0` selects `max(GOMAXPROCS*2, 4)` (at most 1024) |
-| `LCM_AUTOMATION` / `--automation` | `on` | `off` starts the controller without resuming interrupted policy runs and without policy triggers or config sync (so no self-deploy either); the API, observation and retention still run. `lcm host upgrade` sets it for its validation start and refuses a `lcm.env` that sets it ([Upgrade](#lcm-host-upgrade)) |
+| `LCM_AUTOMATION` / `--automation` | `on` | `off` starts the controller without resuming interrupted policy runs and without policy triggers (so no self-deploy either); the API, observation and retention still run. `lcm host upgrade` sets it for its validation start and refuses a `lcm.env` that sets it ([Upgrade](#lcm-host-upgrade)) |
 | `LCM_GITHUB_WEBHOOK_SECRET` / `--github-webhook-secret` | empty | Name (not value) of the secret that verifies GitHub push webhooks on `POST /api/v1/hooks/github`; when empty that endpoint needs an API token ([api.md](api.md#inbound-endpoints)) |
 
 ### Files, secrets and programs
@@ -63,7 +63,7 @@ The retention jobs run every `LCM_PRUNE_INTERVAL` (see [Resource use](#resource-
 | `LCM_RUN_RETENTION_KEEP` / `--run-retention-keep` | `200` | Finished runs kept per policy regardless of age |
 | `LCM_RUN_RETENTION_AGE` / `--run-retention-age` | `720h` | Finished runs younger than this are kept; older ones beyond the newest N are deleted |
 | `LCM_DEPLOYMENT_RETENTION_KEEP` / `--deployment-retention-keep` | `100` | Deployment records kept per service. Idempotency records of finished actions follow the run retention age |
-| `LCM_VERSION_RETENTION_KEEP` / `--version-retention-keep` | `50` | Versions kept per Resource, Policy and Module document. Older versions are deleted unless still in use: the current or deployed version, a version a stored run uses, the version config sync last applied |
+| `LCM_VERSION_RETENTION_KEEP` / `--version-retention-keep` | `50` | Versions kept per Resource, Policy and Module document. Older versions are deleted unless still in use: the current or deployed version, a version a stored run uses |
 | `LCM_OPERATION_RETENTION` / `--operation-retention` | `2160h` | How long finished machine/router operations, security host operations and notification test episodes are kept after their last update, and the routine security entries in the audit log (collection, intake and pruning, from this host and from remote machines). Unresolved, running and indeterminate ones are kept until they finish |
 | `LCM_FAILED_LOGIN_RETENTION_KEEP` / `--failed-login-retention-keep` | `10000` | Failed-login audit entries kept, oldest removed first. Every other audit entry is kept forever, except the routine security entries (see `LCM_OPERATION_RETENTION`) |
 | `LCM_SELF_BACKUP_KEEP` / `--self-backup-keep` | `7` | Days of backups of LCM's own database and secrets kept in `<data dir>/backups`, one per day (0 to 366); `0` turns them off ([Backup and restore](#backup-and-restore)) |
@@ -91,7 +91,7 @@ The retention jobs run every `LCM_PRUNE_INTERVAL` (see [Resource use](#resource-
 
 The pinned machine and deploy helpers have no embedded version. Status checks only their owner and mode and shows their digest, and `host apply` replaces them with the reviewed build it runs from.
 
-LCM never changes root files itself. When a self-deployed commit changes a host file, `lcm host status` shows `outdated`. Review the change, then run `make build && sudo bin/lcm host apply` in the updated reviewed checkout ([install.md](install.md#rerun-and-check)). The security component upgrades the same way ([host-components.md](host-components.md#security-component)).
+LCM never changes root files itself. When a self-deployed commit changes a host file, `lcm host status` shows `outdated`. Review the change, then run `make build && sudo bin/lcm host apply` in the updated reviewed checkout ([install.md](install.md#rerun-and-check)). The security component upgrades the same way ([host-components.md](host-components.md#security-component)). The console shows the same comparison on the *Config* tab of the local machine, with a notice on its other tabs ([Console](console.md#config-tab)).
 
 The upgrade command installs only the binary. When the build also changes embedded host files (for example the `self-install` script), `core` shows `outdated` until `sudo bin/lcm host apply` installs them.
 
@@ -105,7 +105,6 @@ The upgrade command installs only the binary. When the build also changes embedd
 | `controller.lock` | Exclusive file lock held by `serve`. A second controller using this directory is refused. Never delete or replace it to bypass the lock |
 | `secrets/` | Secret files, unless `LCM_SECRETS_DIR` moves them |
 | `calendars/` | Calendar files for `trigger.cron` |
-| `sources/` | LCM's own clones of config-source repositories. Safe to delete; they are fetched again |
 | `work/<name>` | Build checkout of each service with a source. Cloned again by the next deploy when deleted; backups and jobs run in it, so delete one only when its build output is disposable |
 | `backups/` (mode 0700) | LCM's own backups, one directory per backup with `lcm.db`, `secrets/` and `manifest.json` |
 
@@ -149,7 +148,7 @@ LCM never restores itself. For a normal same-version restore:
 Afterwards:
 
 - Reconcile Machine operations and maintenance before restoring automation. A database backup can predate an accepted OS request.
-- Resources and policies kept in git config sources can be rebuilt, but Git cannot reconstruct runtime state or power receipts.
+- Definitions exported with `lcm export` and kept in Git can be applied again with `lcm apply`, but Git cannot reconstruct runtime state or power receipts.
 - The root helper ledger is independent: preserve its current state and never roll it back with a controller backup.
 - For a schema rollback follow [Upgrade](#upgrade).
 
@@ -213,7 +212,7 @@ Details of the steps:
 - Backup safety: each backup file is opened below its directory and its size, mode and owner come from the opened descriptor, which must be the file first looked at; copies are checked against what was read. The database files must belong to `lcm` and the binary to root, in the preflight and again on the opened descriptor; anything else is refused, not copied. A set of the same name that already exists (two runs in one second) is refused and left alone; only a set this run created is ever removed.
 - Backup limits: the copy stops, removing the partial set, when less than 8 MiB would stay free before any file, or when `/etc/lcm` or the secrets grew by more than 1 MiB since the preflight sized them. `etc-lcm/` and `secrets/` keep modes but not owners (a manual restore sets them: `lcm` owns secrets); entries of other owners than root and `lcm` are refused.
 - Health: it counts only while systemd reports the unit `active` with a main process in the unit's control group that holds every IPv4 socket listening on port 7800 (found through `/proc/net/tcp` and `/proc/<MainPID>/fd`), with the same process and restart count (`NRestarts`) across the answer and across a settle delay of the unit's `RestartSec` plus one second. Another process on the health port, or a process that exits right after answering, cannot pass.
-- Automation off: a runtime drop-in `/run/systemd/system/lcm.service.d/zz-lcm-upgrade.conf` sets `LCM_AUTOMATION=off` for this start only, so interrupted runs, policy triggers, config sync and self-deploy stay idle while the migration is checked. The command checks that the effective (last) `LCM_AUTOMATION` systemd loaded is `off` before starting. Admin-initiated actions through the API (manual runs, config sync, lifecycle actions) still work during that start, so nobody should use the console meanwhile.
+- Automation off: a runtime drop-in `/run/systemd/system/lcm.service.d/zz-lcm-upgrade.conf` sets `LCM_AUTOMATION=off` for this start only, so interrupted runs, policy triggers and self-deploy stay idle while the migration is checked. The command checks that the effective (last) `LCM_AUTOMATION` systemd loaded is `off` before starting. Admin-initiated actions through the API (manual runs, lifecycle actions) still work during that start, so nobody should use the console meanwhile.
 - Marker: it is created exclusively next to its name, owned and moded through its descriptor and renamed over the name, so a link or file `lcm` left there is replaced, never followed. It is bookkeeping: if it cannot be written the upgrade still succeeds, a warning names the command that records the deployment by hand (`lcm resource action lcm deploy --version <commit>`), and a rollback removes the marker.
 - Recording: the restart in step 7 reads the marker. When it names the commit this server runs, the server adds a successful deployment of the `lcm` service attributed to the system actor `host-upgrade` (action `deploy`, log naming both builds, previous version taken from the catalog) and removes the marker. Nothing is added when the newest successful deployment already is that commit; a marker for another build, or an unreadable one, is left alone and logged. The `version` check then agrees with the catalog again.
 
@@ -233,7 +232,7 @@ A killed `host upgrade` (power loss, `SIGKILL`) can leave LCM stopped or the dro
 
 Use it when `lcm host upgrade` cannot run (no `host.json`, an unusual layout, a failed rollback), and for a schema-changing or unknown-version upgrade.
 
-1. Prepare an independent recovery path and disable old and new automation, including self-deploy, deployed policy triggers and config sync. Review and preserve unresolved Machine operations and gates, because an old binary may not recognize them. Do not rely solely on a new-version gate to constrain an older controller.
+1. Prepare an independent recovery path and disable old and new automation, including self-deploy, deployed policy triggers. Review and preserve unresolved Machine operations and gates, because an old binary may not recognize them. Do not rely solely on a new-version gate to constrain an older controller.
 2. Stop LCM and take a consistent pre-migration database backup using the WAL-aware procedure ([Manual backup](#manual-backup)), paired with the exact old binary, configuration and secrets. Preserve independent root helper receipts in place and do not restore an earlier ledger as part of this set.
 3. Install the candidate manually, keeping the recovery set. Start one `serve` process for the data directory with automation disabled and validate migration, data integrity, API health, observations, operation evidence and maintenance gates before enabling automation.
 4. If validation fails, stop the new controller and restore the matched pre-migration database, binary and configuration set.

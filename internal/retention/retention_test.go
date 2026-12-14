@@ -77,15 +77,10 @@ func TestVersionsKeepNewestAndReferenced(t *testing.T) {
 			e.exec(t, `INSERT INTO `+table+`(name,version,document,created_at,created_by_kind,created_by_id,created_by_name) VALUES(?,?,'{}',0,'user','1','a')`, name, v)
 		}
 	}
-	own := func(kind, name string, version int) {
-		e.exec(t, `INSERT INTO config_ownership(kind,name,source,path,commit_id,applied_version,document,applied_at) VALUES(?,?,'git','f.yaml','c',?,'{}',0)`, kind, name, version)
-	}
 	addVersions("policy_versions", "p", 10)
 	e.exec(t, `INSERT INTO policy_deployments(name,version,deployed_at) VALUES('p',2,0)`)
 	e.exec(t, `INSERT INTO runs(id,policy,version,status,trigger_node,event,mode,created_at) VALUES('r1','p',4,'succeeded','t','{}','live',0)`)
-	own("Policy", "p", 6)
 	addVersions("module_versions", "m", 6)
-	own("Module", "m", 1)
 	for _, r := range []struct {
 		id, name, phase string
 		versions        int
@@ -95,7 +90,6 @@ func TestVersionsKeepNewestAndReferenced(t *testing.T) {
 			e.exec(t, `INSERT INTO resource_versions(resource_id,version,document,created_at,actor_kind,actor_id,actor_name) VALUES(?,?,'{}',0,'user','1','a')`, r.id, v)
 		}
 	}
-	own("Resource", "r", 2)
 	// A short history is untouched.
 	addVersions("policy_versions", "short", 2)
 
@@ -103,14 +97,14 @@ func TestVersionsKeepNewestAndReferenced(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 10 {
-		t.Errorf("deleted %d, want 10", n)
+	if n != 13 {
+		t.Errorf("deleted %d, want 13", n)
 	}
 	for query, want := range map[string]string{
-		`SELECT version FROM policy_versions WHERE name='p' ORDER BY version`:               "2,4,6,8,9,10",
+		`SELECT version FROM policy_versions WHERE name='p' ORDER BY version`:               "2,4,8,9,10",
 		`SELECT version FROM policy_versions WHERE name='short' ORDER BY version`:           "1,2",
-		`SELECT version FROM module_versions WHERE name='m' ORDER BY version`:               "1,4,5,6",
-		`SELECT version FROM resource_versions WHERE resource_id='id-r' ORDER BY version`:   "2,4,5,6",
+		`SELECT version FROM module_versions WHERE name='m' ORDER BY version`:               "4,5,6",
+		`SELECT version FROM resource_versions WHERE resource_id='id-r' ORDER BY version`:   "4,5,6",
 		`SELECT version FROM resource_versions WHERE resource_id='id-old' ORDER BY version`: "3,4,5",
 	} {
 		if got := e.list(t, query); got != want {

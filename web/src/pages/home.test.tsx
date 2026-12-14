@@ -11,16 +11,17 @@ import { jsonResponse } from "./resource/test-fixtures";
 type Card = Overview["resources"][number];
 
 const card = (name: string, over: Partial<Card> = {}): Card => ({
+  firingAlerts: 0,
   name,
   type: "service",
   state: "running",
   health: "healthy",
   deployedVersion: "a41c9e2f0b7d",
   lastDeployedAt: "2026-11-01T00:00:00Z",
-  managedBy: null,
   hasChecks: true,
   uptime: 1,
   buckets: [],
+  lastActivity: null,
   ...over,
 });
 
@@ -81,16 +82,17 @@ const deployEntry = (time: string, version: string): TimelineEntry => ({
   data: { action: "deploy", outcome: "succeeded", version },
 });
 
-function setup(data: Overview, attention: Attention, timeline: TimelineEntry[] = []) {
+function setup(data: Overview, attention: Attention, timeline: TimelineEntry[] = [], host: { components?: unknown[]; machines?: unknown[] } = {}) {
   const requests: { method: string; path: string; body?: unknown }[] = [];
   vi.stubGlobal("fetch", async (req: Request) => {
     const url = new URL(req.url);
-    requests.push({ method: req.method, path: url.pathname, body: req.method === "PUT" ? await req.json() : undefined });
+    requests.push({ method: req.method, path: url.pathname, body: undefined });
     if (url.pathname === "/api/v1/overview") return jsonResponse(data);
     if (url.pathname === "/api/v1/attention") return jsonResponse(attention);
     if (url.pathname === "/api/v1/timeline") return jsonResponse({ items: timeline, nextCursor: null });
-    if (url.pathname === "/api/v1/security/incidents/i1") return jsonResponse({ incident: { id: "i1", handling: { version: 4 } }, history: [] });
-    if (url.pathname === "/api/v1/security/incidents/i1/handling") return jsonResponse({ version: 5, acknowledged: true });
+    if (url.pathname === "/api/v1/policies") return jsonResponse({ items: [], nextCursor: null });
+    if (url.pathname === "/api/v1/host/components" && host.components) return jsonResponse({ items: host.components, nextCursor: null });
+    if (url.pathname === "/api/v1/resources" && host.machines) return jsonResponse({ items: host.machines, nextCursor: null });
     return jsonResponse({ error: { code: "not_found", message: `unexpected ${url.pathname}`, details: {} } }, 404);
   });
   render(
@@ -111,69 +113,107 @@ afterEach(() => {
 describe("home page", () => {
   it("says in one line how things stand and lists what needs attention", async () => {
     setup(overview(), { generatedAt: "2026-11-01T12:00:00Z", items: [item({}), runItem], truncated: false });
-    const status = await screen.findByRole("status");
-    expect(status.textContent).toContain(s.overview.status.needs(2));
-    expect(status.textContent).toContain(s.overview.status.resources(3, 1));
-    expect(status.textContent).toContain(s.overview.status.deploys(2));
+    // The failed resource, the security incident and the failed run.
+    const status = await screen.findByText(s.overview.head.open(3));
+    expect(status.closest("[role=status]")?.textContent).toContain(s.overview.head.resources(3, 2));
 
     const list = await screen.findByRole("list", { name: s.overview.attention.title });
     const rows = within(list).getAllByRole("listitem");
-    expect(rows).toHaveLength(2);
-    expect(rows[0]?.textContent).toContain("檔案完整性有變更（AIDE）");
-    expect(rows[0]?.textContent).toContain(s.overview.attention.times(3));
-    expect(within(rows[0] as HTMLElement).getByRole("link", { name: s.overview.attention.view }).getAttribute("href")).toBe(
+    expect(rows).toHaveLength(3);
+    // Red before amber: the unavailable resource leads, then the older incident.
+    expect(rows[0]?.textContent).toContain(s.overview.attention.resource.down("web"));
+    expect(rows[0]?.textContent).toContain("檢查 http 失敗");
+    expect(within(rows[0] as HTMLElement).getByRole("link", { name: s.overview.attention.view }).getAttribute("href")).toBe("/resources/web");
+    expect(rows[1]?.textContent).toContain("檔案完整性有變更（AIDE）");
+    expect(within(rows[1] as HTMLElement).getByRole("link", { name: s.overview.attention.handle }).getAttribute("href")).toBe(
       "/security/incidents?incident=i1",
     );
-    expect(rows[1]?.textContent).toContain("deploy-web 最近一次執行失敗");
+    expect(rows[2]?.textContent).toContain("deploy-web 最近一次執行失敗");
+    expect(within(rows[2] as HTMLElement).getByRole("link", { name: s.overview.attention.viewRun }).getAttribute("href")).toBe(
+      "/automation/runs?run=r1",
+    );
+  });
+
+  it("lists host components that are behind this build as a row that leads to the local machine's config tab, and counts it among the resources", async () => {
+    const machine = { id: "m1", name: "workstation", type: "machine", adapter: "local", phase: "managed", labels: {}, state: "online", health: "healthy", version: 1, relations: [] };
+    setup(overview({ attention: [], resources: [card("api")] }), { generatedAt: "2026-11-01T12:00:00Z", items: [], truncated: false }, [], { components: [{ name: "deploy", state: "outdated", files: [] }], machines: [machine] });
+    const list = await screen.findByRole("list", { name: s.overview.attention.title });
+    const row = within(list).getByText(s.overview.attention.hostComponents).closest("li") as HTMLElement;
+    expect(row.textContent).toContain(s.settings.host.names["deploy"]!);
+    expect(within(row).getByRole("link", { name: s.overview.attention.view }).getAttribute("href")).toBe("/resources/workstation/config");
+    const resources = [...document.querySelectorAll<HTMLAnchorElement>("a.ui-stat")].find((a) => a.getAttribute("href") === "/resources");
+    await vi.waitFor(() => expect(resources?.querySelector(".v")?.textContent).toContain("1"));
+  });
+
+  it("shows the open count of each area as the navigation does", async () => {
+    setup(overview(), { generatedAt: "2026-11-01T12:00:00Z", items: [item({}), item({ id: "security:i2", ref: "i2" })], truncated: false });
+    await screen.findByRole("list", { name: s.overview.attention.title });
+    const cards = [...document.querySelectorAll<HTMLAnchorElement>("a.ui-stat")];
+    const security = cards.find((a) => a.getAttribute("href") === "/security");
+    await vi.waitFor(() => expect(security?.querySelector(".v")?.textContent).toContain("2"));
+    const resources = cards.find((a) => a.getAttribute("href") === "/resources");
+    expect(resources?.querySelector(".v")?.textContent).toContain("1");
   });
 
   it("says all clear when nothing needs attention and every resource is healthy", async () => {
     setup(overview({ attention: [], resources: [card("api")] }), { generatedAt: "2026-11-01T12:00:00Z", items: [], truncated: false });
-    expect((await screen.findByRole("status")).textContent).toContain(s.overview.status.allClear);
+    expect(await screen.findByText(s.overview.head.allClear)).toBeTruthy();
     expect(await screen.findByText(s.overview.attention.empty)).toBeTruthy();
   });
 
-  it("shows unhealthy resources with their reasons and the rest as chips", async () => {
+  it("merges an external alert about a failing resource into its row", async () => {
+    const alert = item({
+      id: "alert:a1",
+      kind: "alert",
+      ref: "a1",
+      subject: "web",
+      title: { code: "", params: {}, message: "Alert HighLatency" },
+      detail: { code: "", params: {}, message: "" },
+      count: 1,
+    });
+    setup(overview(), { generatedAt: "2026-11-01T12:00:00Z", items: [alert], truncated: false });
+    const list = await screen.findByRole("list", { name: s.overview.attention.title });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.textContent).toContain(s.overview.attention.resource.alsoAlerts(1));
+  });
+
+  it("shows unhealthy resources as tiles and the rest as chips", async () => {
     setup(overview({ resources: [card("api"), card("db", { health: "unknown" }), card("web", { health: "down" })] }), {
       generatedAt: "2026-11-01T12:00:00Z",
       items: [],
       truncated: false,
     });
-    const unhealthy = await screen.findByLabelText(s.overview.resources.unhealthyFirst);
-    expect(within(unhealthy).getByText("檢查 http 失敗")).toBeTruthy();
-    // A dot alone does not say what a warning color means, so only healthy chips go without a word.
-    const chips = document.querySelectorAll(".resource-chips a");
-    expect([...chips].map((a) => a.textContent)).toEqual(["api", `db ${s.health.unknown}`]);
+    const title = await screen.findByText(s.overview.resources.title);
+    const panel = title.closest(".ui-card") as HTMLElement;
+    const tiles = panel.querySelectorAll(".home-tile");
+    expect([...tiles].map((a) => a.querySelector(".name")?.textContent)).toEqual(["web"]);
+    const chips = panel.querySelectorAll(".home-chip");
+    expect([...chips].map((a) => a.textContent?.trim())).toEqual(expect.arrayContaining(["api"]));
+    expect(chips).toHaveLength(2);
   });
 
-  it("acknowledges a security incident with a reason and the current version", async () => {
-    const requests = setup(overview(), { generatedAt: "2026-11-01T12:00:00Z", items: [item({})], truncated: false });
-    await userEvent.click(await screen.findByRole("button", { name: s.overview.attention.acknowledge }));
-    const dialog = await screen.findByRole("dialog");
-    const confirm = within(dialog).getByRole("button", { name: s.overview.attention.acknowledge });
-    expect((confirm as HTMLButtonElement).disabled).toBe(true);
-    await userEvent.type(within(dialog).getByLabelText(s.overview.attention.ackReason), "Expected deploy");
-    await vi.waitFor(() => expect((confirm as HTMLButtonElement).disabled).toBe(false));
-    await userEvent.click(confirm);
-    await vi.waitFor(() => expect(requests.some((r) => r.method === "PUT")).toBe(true));
-    const put = requests.find((r) => r.method === "PUT");
-    expect(put?.body).toEqual({ action: "acknowledge", reason: "Expected deploy" });
-  });
-
-  it("dismisses a failed run in this browser and keeps it hidden", async () => {
-    setup(overview(), { generatedAt: "2026-11-01T12:00:00Z", items: [runItem], truncated: false });
-    await userEvent.click(await screen.findByRole("button", { name: s.overview.attention.dismiss }));
+  it("dismisses a failed run from the row menu and keeps it hidden", async () => {
+    setup(overview({ attention: [], resources: [card("api")] }), { generatedAt: "2026-11-01T12:00:00Z", items: [runItem], truncated: false });
+    await userEvent.click(await screen.findByRole("button", { name: s.overview.attention.rowMenu("deploy-web 最近一次執行失敗") }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: s.overview.attention.dismiss }));
     expect(await screen.findByText(s.overview.attention.empty)).toBeTruthy();
     expect(window.localStorage.getItem("lcm.dismissed")).toContain("run:r1");
   });
 
-  it("shows the first five items and the rest on request", async () => {
-    const many = Array.from({ length: 7 }, (_, i) => item({ id: `security:i${i}`, ref: `i${i}` }));
-    setup(overview(), { generatedAt: "2026-11-01T12:00:00Z", items: many, truncated: false });
+  it("does not offer to hide a security incident", async () => {
+    setup(overview({ attention: [], resources: [card("api")] }), { generatedAt: "2026-11-01T12:00:00Z", items: [item({})], truncated: false });
+    await screen.findByRole("list", { name: s.overview.attention.title });
+    expect(screen.queryByRole("button", { name: s.overview.attention.rowMenu("檔案完整性有變更（AIDE）") })).toBeNull();
+  });
+
+  it("shows the first eight items and the rest on request", async () => {
+    const many = Array.from({ length: 11 }, (_, i) => item({ id: `security:i${i}`, ref: `i${i}` }));
+    setup(overview({ attention: [], resources: [card("api")] }), { generatedAt: "2026-11-01T12:00:00Z", items: many, truncated: false });
     const list = await screen.findByRole("list", { name: s.overview.attention.title });
-    expect(within(list).getAllByRole("listitem")).toHaveLength(5);
-    await userEvent.click(screen.getByRole("button", { name: s.overview.attention.more(2) }));
-    expect(within(list).getAllByRole("listitem")).toHaveLength(7);
+    expect(within(list).getAllByRole("listitem")).toHaveLength(8);
+    await userEvent.click(screen.getByRole("button", { name: s.overview.attention.more(3) }));
+    expect(within(list).getAllByRole("listitem")).toHaveLength(11);
   });
 
   it("folds today's deployments of a resource into one line", async () => {
@@ -192,10 +232,8 @@ describe("home page", () => {
 
 describe("attention links", () => {
   it("leads each kind to the page that handles it", () => {
-    expect(attentionHref(runItem)).toBe("/automation/runs/r1");
+    expect(attentionHref(runItem)).toBe("/automation/runs?run=r1");
     expect(attentionHref(item({ kind: "alert", subject: "api" }))).toBe("/resources/api");
-    expect(attentionHref(item({ kind: "alert", subject: "" }))).toBe("/history/alerts");
-    expect(attentionHref(item({ kind: "conflict" }))).toBe("/settings/ownership");
-    expect(attentionHref(item({ kind: "sync" }))).toBe("/settings/sources");
+    expect(attentionHref(item({ kind: "alert", subject: "" }))).toBe("/history/activity?kind=alert");
   });
 });

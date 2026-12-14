@@ -20,14 +20,14 @@
 
 不複製的內容：
 
-- `/var/lib/lcm/{sources,work,cache,backups}`：設定來源的 clone 與建置 checkout 會重新 fetch，快取會重新填滿。自動備份留在舊主機上。
+- `/var/lib/lcm/{work,cache,backups}`：建置 checkout 會重新 fetch，快取會重新填滿。自動備份留在舊主機上。
 - `/var/lib/lcm-deploy`、`/var/lib/lcm-machine-power`、`/var/lib/workstation-security`、`/var/lib/lcm-ingress` 與 `/opt/<svc>` 不可搬移。Helper 的 ledger、收據與安全基準屬於單一主機，絕不複製。Release 來自部署，路由選項來自 `apply-route`。
 
 ## 開始之前
 
 - 從舊主機執行的同一個 commit 安裝新主機，讓儲存結構相同（[operations.md](operations.md#升級)）。
 - 選擇一個安靜的時段，並事先調低網域的 DNS TTL。
-- 服務與設定來源的儲存庫，必須能由新主機的 `lcm` 帳號以相同的 URL 存取。本機的開發儲存庫會被複製，並由 `lcm` 擁有（[services.md](services.md#來源)）。
+- 服務的儲存庫，必須能由新主機的 `lcm` 帳號以相同的 URL 存取。本機的開發儲存庫會被複製，並由 `lcm` 擁有（[services.md](services.md#來源)）。
 - 在新主機上規劃一個只有 root 能用的暫存目錄，例如 `/root/move`，以及一個可信任的複製管道。
 - 絕不要讓兩個開啟自動化的 controller 同時對同一批服務、儲存庫或網域運作。
 
@@ -65,7 +65,7 @@
    - 不用 `host init`，而是建立 `/etc/lcm`（root:root 0755），並以 root:root 0644 把複製來的 `host.json` 安裝到那裡，然後檢查它。`host init` 絕不會取代既有的檔案。它的 `services` 授權由 `host apply` 套用。
    - 從舊主機執行的 commit 建置。暫時讓 `components.security` 保持 `null`。
    - 如果檔案啟用了 `components.ingress`，請在這次 `apply` 之前複製 `/etc/letsencrypt`（步驟 10），讓它重複使用該憑證。
-   - `host apply` 只在 `/etc/lcm/lcm.env` 不存在時才寫入它。加入你手動修改過的設定（與複製來的檔案比對），並在那裡設定 `LCM_AUTOMATION=off`，然後執行 `sudo systemctl restart lcm.service`。在步驟 12 之前不會執行任何 policy、trigger 或設定同步；API 與 CLI 動作仍可運作。
+   - `host apply` 只在 `/etc/lcm/lcm.env` 不存在時才寫入它。加入你手動修改過的設定（與複製來的檔案比對），並在那裡設定 `LCM_AUTOMATION=off`，然後執行 `sudo systemctl restart lcm.service`。在步驟 12 之前不會執行任何 policy 或 trigger；API 與 CLI 動作仍可運作。
    - `apply` 期間詢問的管理員密碼，會被步驟 7 的還原取代。
 
 ### 新主機：還原狀態
@@ -94,7 +94,7 @@
 
       這個指令會顯示計畫並詢問；沒有終端機時請加上 `--yes`。
 
-   重新綁定後的資源保留它的 ID、歷史與 Git 擁有權，所以 `components.security.machineId` 與 helper 的 `controllerID` 仍然有效。從舊主機留下、仍未結束的操作，在它們無法再執行動作時，會以未驗證的狀態關閉；如果其中還有可以執行動作的操作，rebind 指令會被拒絕。
+   重新綁定後的資源保留它的 ID 與歷史，所以 `components.security.machineId` 與 helper 的 `controllerID` 仍然有效。從舊主機留下、仍未結束的操作，在它們無法再執行動作時，會以未驗證的狀態關閉；如果其中還有可以執行動作的操作，rebind 指令會被拒絕。
 
 ### 新主機：還原服務
 
@@ -126,7 +126,7 @@
     - 每個服務的新備份：`lcm resource action <svc> backup --wait`。保留設定只保留每個 UTC 日期最新的一份備份集，所以新的備份會移除同一天複製過來的備份集；舊主機會保留它的副本，直到步驟 13。
     - 管理員登入。
 
-    然後從 `lcm.env` 移除 `LCM_AUTOMATION=off`，重新啟動 LCM，恢復 policy（`lcm policy resume <policy>`），並確認設定同步執行時沒有衝突。
+    然後從 `lcm.env` 移除 `LCM_AUTOMATION=off`，重新啟動 LCM，恢復 policy（`lcm policy resume <policy>`），並確認 policy 的執行與先前一致。
 
 ### 除役舊主機
 

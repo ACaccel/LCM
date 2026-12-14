@@ -1,13 +1,9 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
-import { useEffect, useMemo } from "react";
-import { runsQuery } from "../api/queries";
-import type { RunNode, RunSummary, Trigger } from "../api/types";
-import { intlLocale } from "../i18n/locale";
+import type { PolicyNotification, PolicySummary, RunNode, RunStatus, Trigger } from "../api/types";
+import type { RecordOutcome } from "../components/status-badge";
+import type { ObjectState } from "./state";
+import type { StepState } from "../components/step-list";
 import { s } from "../strings";
 import { formatTime, shortVersion, startOfDay } from "./format";
-
-/** Run pages loaded for the week overview at most: 6 x 50 runs. */
-const RECENT_PAGES = 6;
 
 /** Local midnight `days` days before the day containing `now`. */
 export function daysAgo(days: number, now: Date = new Date()): Date {
@@ -24,50 +20,88 @@ export function whenLabel(iso: string, now: Date = new Date()): string {
   return startOfDay(d).getTime() === startOfDay(now).getTime() ? `${s.resource.today} ${time}` : time;
 }
 
-function cronText(schedule: string): string {
-  const daily = /^(\d{1,2}) (\d{1,2}) \* \* \*$/.exec(schedule.trim());
-  if (daily) return s.automation.trigger.daily(`${daily[2]!.padStart(2, "0")}:${daily[1]!.padStart(2, "0")}`);
-  const weekly = /^(\d{1,2}) (\d{1,2}) \* \* ([0-6])$/.exec(schedule.trim());
-  if (weekly) {
-    // 2023-01-01 was a Sunday, so day 0 is Sunday as in cron.
-    const day = new Intl.DateTimeFormat(intlLocale, { weekday: "long" }).format(new Date(2023, 0, 1 + Number(weekly[3])));
-    return s.automation.trigger.weekly(day, `${weekly[2]!.padStart(2, "0")}:${weekly[1]!.padStart(2, "0")}`);
-  }
-  return s.automation.trigger.cron(schedule.trim());
+const t = () => s.automation.trigger;
+
+function strings(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x !== "") : [];
 }
 
-const SIGNAL_KINDS: Record<string, string> = {
-  "health.changed": s.automation.trigger.signals.health,
-  "check.changed": s.automation.trigger.signals.check,
-  "lifecycle.changed": s.automation.trigger.signals.lifecycle,
-  alert: s.automation.trigger.signals.alert,
-};
+function cronText(schedule: string): string {
+  const expr = schedule.trim();
+  const daily = /^(\d{1,2}) (\d{1,2}) \* \* \*$/.exec(expr);
+  if (daily) return t().daily(`${daily[2]!.padStart(2, "0")}:${daily[1]!.padStart(2, "0")}`);
+  const weekly = /^(\d{1,2}) (\d{1,2}) \* \* ([0-6])$/.exec(expr);
+  if (weekly) return t().weekly(t().weekdays[Number(weekly[3])] ?? weekly[3]!, `${weekly[2]!.padStart(2, "0")}:${weekly[1]!.padStart(2, "0")}`);
+  const minutes = /^\*\/(\d{1,2}) \* \* \* \*$/.exec(expr);
+  if (minutes) return t().everyMinutes(Number(minutes[1]));
+  if (expr === "* * * * *") return t().everyMinutes(1);
+  const hours = /^0 \*\/(\d{1,2}) \* \* \*$/.exec(expr);
+  if (hours) return t().everyHours(Number(hours[1]));
+  if (/^(\d{1,2}|\*) \* \* \* \*$/.test(expr)) return t().hourly;
+  return t().cron(expr);
+}
+
+/** Who a signal trigger watches, in words: named resources, a type, labels or any resource. */
+function signalSubject(props: Record<string, unknown>): string {
+  const subject = t().subject;
+  const names = strings(props["resources"]);
+  if (names.length > 2) return subject.more(names.slice(0, 2).join(s.punct.list), names.length - 2);
+  if (names.length > 0) return names.join(s.punct.list);
+  const types = strings(props["types"]);
+  if (types.length === 1 && subject.types[types[0]!]) return subject.types[types[0]!]!;
+  const labels = props["labels"];
+  if (typeof labels === "object" && labels !== null && Object.keys(labels).length > 0) {
+    return subject.labels(Object.entries(labels as Record<string, unknown>).map(([k, v]) => `${k}=${String(v)}`).join(s.punct.list));
+  }
+  return subject.any;
+}
+
+const within = (statuses: string[], allowed: readonly string[]) => statuses.length > 0 && statuses.every((x) => allowed.includes(x));
+
+function signalText(props: Record<string, unknown>): string {
+  const subject = signalSubject(props);
+  const statuses = strings(props["statuses"]);
+  const g = t().signals;
+  const phrases = strings(props["kinds"]).map((kind) => {
+    switch (kind) {
+      case "health.changed":
+        return within(statuses, ["down", "degraded"]) ? g.healthWorse(subject) : g.health(subject);
+      case "check.changed":
+        return within(statuses, ["down"]) ? g.checkFailed(subject) : g.check(subject);
+      case "lifecycle.changed":
+        return within(statuses, ["running"]) ? g.lifecycleRunning(subject) : g.lifecycle(subject);
+      case "alert":
+        return g.alert(subject);
+      default:
+        return g.any(subject);
+    }
+  });
+  return phrases.length > 0 ? [...new Set(phrases)].join(s.punct.list) : g.any(subject);
+}
 
 /** What starts a policy, in plain words. */
-export function triggerText(t: Pick<Trigger, "type" | "props">): string {
-  switch (t.type) {
+export function triggerText(trigger: Pick<Trigger, "type" | "props">): string {
+  const props = trigger.props as Record<string, unknown>;
+  switch (trigger.type) {
     case "trigger.git":
-      return s.automation.trigger.git;
+      return t().git(typeof props["branch"] === "string" && props["branch"] ? props["branch"] : "main");
     case "trigger.cron":
-      return typeof t.props["schedule"] === "string" ? cronText(t.props["schedule"]) : s.automation.trigger.cron("");
-    case "trigger.signal": {
-      const kinds = Array.isArray(t.props["kinds"]) ? t.props["kinds"].filter((k): k is string => typeof k === "string") : [];
-      const named = [...new Set(kinds.map((k) => SIGNAL_KINDS[k]).filter((x): x is string => !!x))];
-      return named.length > 0 ? named.join(s.punct.list) : s.automation.trigger.signals.any;
-    }
+      return typeof props["schedule"] === "string" ? cronText(props["schedule"]) : t().cron("");
+    case "trigger.signal":
+      return signalText(props);
     case "trigger.webhook":
-      return s.automation.trigger.webhook;
+      return t().webhook;
     case "trigger.manual":
-      return s.automation.trigger.manual;
+      return t().manual;
     default:
-      return t.type;
+      return trigger.type;
   }
 }
 
 /** All triggers of a policy as one phrase; a policy without triggers is started by hand. */
 export function triggersText(triggers: readonly Pick<Trigger, "type" | "props">[]): string {
   const texts = [...new Set(triggers.map(triggerText))];
-  return texts.length > 0 ? texts.join(s.punct.list) : s.automation.trigger.manual;
+  return texts.length > 0 ? texts.join(s.punct.list) : t().manual;
 }
 
 /** Who or what started a run, from the trigger node's type and the trigger event. */
@@ -91,61 +125,82 @@ export function triggeredBy(type: string | undefined, event: unknown): string {
   }
 }
 
-export interface DayCell {
-  /** Local day, YYYY-MM-DD. */
-  day: string;
-  succeeded: number;
-  failed: number;
-}
-
 const FAILED: ReadonlySet<string> = new Set(["failed", "interrupted"]);
 
-export function isFailedRun(status: RunSummary["status"]): boolean {
+export function isFailedRun(status: RunStatus): boolean {
   return FAILED.has(status);
 }
 
-function dayKey(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
-/** The last 7 local days, oldest first, with the outcome counts of the runs created on each. */
-export function weekCells(runs: readonly RunSummary[], now: Date = new Date()): DayCell[] {
-  const cells = Array.from({ length: 7 }, (_, i): DayCell => ({ day: dayKey(daysAgo(6 - i, now)), succeeded: 0, failed: 0 }));
-  const byDay = new Map(cells.map((c) => [c.day, c]));
-  for (const r of runs) {
-    const cell = byDay.get(dayKey(new Date(r.createdAt)));
-    if (!cell) continue;
-    if (r.status === "succeeded") cell.succeeded += 1;
-    else if (isFailedRun(r.status)) cell.failed += 1;
+/** The record outcome a run status is shown as: queued and suspended runs both wait. */
+export function runOutcome(status: RunStatus): RecordOutcome {
+  switch (status) {
+    case "succeeded":
+      return "succeeded";
+    case "failed":
+    case "interrupted":
+      return "failed";
+    case "running":
+      return "running";
+    case "queued":
+    case "suspended":
+      return "waiting";
+    case "cancelled":
+      return "cancelled";
+    default:
+      return "ended";
   }
-  return cells;
 }
 
-/**
- * The newest runs, enough of them to cover the last `days` days (or the
- * page cap), loaded page by page. `complete` is false when the cap was
- * reached before the window was covered.
- */
-export function useRecentRuns(days = 7) {
-  const q = useInfiniteQuery(runsQuery({}));
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = q;
-  const pageCount = q.data?.pages.length ?? 0;
-  const runs = useMemo(() => q.data?.pages.flatMap((p) => p.items) ?? [], [q.data]);
-  const since = daysAgo(days - 1).getTime();
-  const oldest = runs.at(-1);
-  const covered = !!oldest && Date.parse(oldest.createdAt) < since;
-  const capped = pageCount >= RECENT_PAGES;
-  useEffect(() => {
-    if (hasNextPage && !isFetchingNextPage && !covered && !capped) void fetchNextPage();
-  }, [hasNextPage, isFetchingNextPage, covered, capped, fetchNextPage]);
-  const windowRuns = useMemo(() => runs.filter((r) => Date.parse(r.createdAt) >= since), [runs, since]);
-  return {
-    runs: windowRuns,
-    isPending: q.isPending,
-    error: q.error,
-    refetch: () => void q.refetch(),
-    complete: !hasNextPage || covered,
-  };
+/** Where a policy stands, from what the list reports: a failed last run warns; paused and not deployed are grey. */
+export type PolicyStanding = "failed" | "paused" | "draft" | "ok";
+
+export function policyStanding(p: Pick<PolicySummary, "deployed" | "paused" | "lastRun">): PolicyStanding {
+  if (!p.deployed) return "draft";
+  if (p.paused) return "paused";
+  return p.lastRun && isFailedRun(p.lastRun.status) ? "failed" : "ok";
+}
+
+export const STANDING_STATE: Record<PolicyStanding, ObjectState> = { failed: "warn", paused: "off", draft: "off", ok: "ok" };
+
+const STANDING_RANK: Record<PolicyStanding, number> = { failed: 0, ok: 1, paused: 2, draft: 3 };
+
+/** Problems first, then the ones that ran most recently, then A to Z; paused and not enabled policies last. */
+export function byAttention(a: PolicySummary, b: PolicySummary): number {
+  const r = STANDING_RANK[policyStanding(a)] - STANDING_RANK[policyStanding(b)];
+  if (r !== 0) return r;
+  const ta = a.lastRun ? Date.parse(a.lastRun.createdAt) : -Infinity;
+  const tb = b.lastRun ? Date.parse(b.lastRun.createdAt) : -Infinity;
+  return tb - ta || a.name.localeCompare(b.name);
+}
+
+/** The resources a policy acts on, as the server resolved them; with none, the ones its signal triggers watch. */
+export function policyTargets(p: PolicySummary): { names: string[]; dynamic: boolean } {
+  const acted = [...new Set(p.targets.flatMap((x) => (x.resource ? [x.resource] : [])))];
+  const dynamic = p.targets.some((x) => x.resource === null);
+  if (acted.length > 0 || dynamic) return { names: acted, dynamic };
+  const watched = p.triggers.filter((x) => x.type === "trigger.signal").flatMap((x) => strings((x.props as Record<string, unknown>)["resources"]));
+  return { names: [...new Set(watched)], dynamic: false };
+}
+
+/** Where a policy's notify steps send, one entry per distinct kind and destination. */
+export function notificationTargets(list: readonly PolicyNotification[]): { kind: string; destination: string; label: string }[] {
+  const seen = new Set<string>();
+  const out: { kind: string; destination: string; label: string }[] = [];
+  for (const n of list) {
+    const key = `${n.kind}\u0000${n.destination}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const label = s.automation.notify[n.kind] ?? s.automation.notify["other"]!;
+    out.push({ kind: n.kind, destination: n.destination, label });
+  }
+  return out;
+}
+
+/** "Discord (ops-hook), Konata" for the head sentence of a policy. */
+export function notificationText(list: readonly PolicyNotification[]): string {
+  return notificationTargets(list)
+    .map((x) => s.editor.summary.notifyItem(x.label, x.destination))
+    .join(s.punct.list);
 }
 
 /**
@@ -154,4 +209,26 @@ export function useRecentRuns(days = 7) {
  */
 export function splitSteps(nodes: readonly RunNode[]): { steps: RunNode[]; skipped: RunNode[] } {
   return { steps: nodes.filter((n) => n.status !== "dead"), skipped: nodes.filter((n) => n.status === "dead") };
+}
+
+/** The glyph state of a step in the step list. A step that waits is pending. */
+export function stepState(status: RunNode["status"]): StepState {
+  switch (status) {
+    case "completed":
+      return "done";
+    case "failed":
+      return "failed";
+    case "running":
+    case "retrying":
+      return "running";
+    case "dead":
+      return "skipped";
+    default:
+      return "pending";
+  }
+}
+
+/** The first node, in run order, that is waiting for input. */
+export function firstWaitingNode(nodes: readonly RunNode[]): RunNode | undefined {
+  return nodes.find((n) => n.status === "suspended" && !!n.suspendKey);
 }

@@ -10,6 +10,24 @@ spec:
 `;
 }
 
+/** The starting document of a new module: its one input handed straight to one output. */
+export function moduleTemplate(name: string): string {
+  return `apiVersion: lcm/v2
+kind: Module
+metadata:
+  name: ${name}
+spec:
+  params: []
+  nodes:
+    - id: input
+      type: module.input
+      next: { out: [done] }
+    - id: done
+      type: module.output
+      props: { port: ok }
+`;
+}
+
 /**
  * The starting document of a new resource. It only carries what the chosen
  * type descriptor says (type, adapter, whether a connection is named); the

@@ -169,3 +169,49 @@ export function canPlan(f: Form): boolean {
       return true;
   }
 }
+
+/** The facts the review lists for a form; the page words each key. */
+export type FactKey = "name" | "kind" | "source" | "build" | "run" | "port" | "check" | "route" | "backup" | "units" | "journal" | "connection" | "address";
+
+export interface Fact {
+  key: FactKey;
+  value: string;
+}
+
+/** The typed fields a form's review summarizes, in reading order; fields left empty are left out. */
+export function summaryFacts(f: Form, words: { kind: string; adapter: string; scope: string; delivery: string; journal: string }): Fact[] {
+  const out: Fact[] = [{ key: "name", value: f.name.trim() }, { key: "kind", value: words.kind }];
+  const add = (key: FactKey, value: string) => {
+    if (value.trim() !== "") out.push({ key, value: value.trim() });
+  };
+  const route = f.publish ? f.routePrefix.trim() : "";
+  switch (f.kind) {
+    case "managed":
+      add("source", f.branch.trim() ? `${f.repository.trim()} (${f.branch.trim()})` : f.repository);
+      add("build", f.artifact.trim() && f.artifact.trim() !== "." ? `${f.build.trim()} → ${f.artifact.trim()}` : f.build);
+      add("run", f.delivery === "program" ? f.start : `${words.delivery} ${f.publishDir.trim()}`);
+      add("port", f.port);
+      add("route", route);
+      add("backup", lines(f.backupPaths).join(", "));
+      break;
+    case "existing":
+      add("run", f.adapter === "systemd" ? `${words.adapter} ${f.unit.trim()} (${words.scope})` : `${words.adapter} ${f.container.trim()}`);
+      add("port", f.port);
+      add("check", f.checkUrl);
+      add("route", route);
+      break;
+    case "external":
+      add("check", f.checkUrl);
+      add("address", f.checkAddress);
+      break;
+    case "machine":
+      add("units", lines(f.units).join(", "));
+      if (f.journal) add("journal", words.journal);
+      break;
+    case "router":
+      add("connection", f.connection);
+      add("address", f.address);
+      break;
+  }
+  return out;
+}

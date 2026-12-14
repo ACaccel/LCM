@@ -27,6 +27,8 @@
 3. 在 `/etc/lcm/lcm.env` 設定 `LCM_CONNECTIONS_FILE=/etc/lcm/connections.yaml`，然後重新啟動 LCM。
 4. 套用路由器文件（[文件](#文件)）。
 
+主控台在路由器的「設定」分頁顯示它使用的連線，以及連線允許的動作與資源（[主控台](console.md#設定分頁)）。
+
 錯誤的連線檔案或無法解析的 secret 會讓啟動中止，因此 LCM 沒有恢復時請檢查 `journalctl -u lcm`。兩個指令可以找出常見原因：
 
 - `namei -l /etc/lcm/connections.yaml` 顯示檔案以及它上層每個目錄的擁有者與模式。

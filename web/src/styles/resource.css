@@ -1,0 +1,333 @@
+/* Resource detail page: lists, facts, tiles and the notices that sit beside the shared ui.css blocks. */
+
+.rd-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.rd-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.rd-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.rd-banners {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* One row of a list card: a lead, the text and a trailing status or action. */
+.rd-li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 9px 14px;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+
+.rd-li:first-child {
+  border-top: none;
+}
+
+.rd-li .what {
+  flex: 1;
+  min-width: 0;
+}
+
+.rd-li .sub {
+  color: var(--muted);
+  font-size: var(--fs-small);
+}
+
+.rd-li .lead {
+  flex: none;
+  min-width: 52px;
+  color: var(--muted);
+  font-size: var(--fs-small);
+}
+
+.rd-li.sel {
+  background: var(--accent-weak);
+}
+
+.rd-li-button {
+  width: 100%;
+  background: none;
+  border: none;
+  border-top: 1px solid var(--border);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rd-li-button:hover {
+  background: var(--raised);
+}
+
+.rd-li-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.rd-li .time {
+  flex: none;
+  width: 44px;
+  color: var(--muted);
+  font-size: var(--fs-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.rd-li .kind {
+  flex: none;
+  min-width: 56px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: var(--sunken);
+  color: var(--muted);
+  font-size: 11.5px;
+  text-align: center;
+}
+
+.rd-day {
+  padding: 7px 14px;
+  background: var(--sunken);
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: var(--fs-small);
+  font-weight: 600;
+}
+
+.rd-day:first-child {
+  border-top: none;
+}
+
+.rd-more {
+  display: block;
+  width: 100%;
+  padding: 10px;
+  border: none;
+  border-top: 1px solid var(--border);
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+}
+
+.rd-more:disabled {
+  color: var(--subtle);
+  cursor: default;
+}
+
+/* Label and value pairs in a card body. */
+.rd-facts {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 7px var(--space-3);
+  margin: 0;
+}
+
+.rd-facts dt {
+  color: var(--muted);
+  font-size: var(--fs-small);
+}
+
+.rd-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The services of a machine as tiles. */
+.rd-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.rd-tile {
+  display: block;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--raised);
+  color: inherit;
+  text-decoration: none;
+}
+
+.rd-tile:hover {
+  border-color: var(--border-strong);
+}
+
+.rd-tile.bad {
+  border-color: color-mix(in srgb, var(--bad) 45%, transparent);
+}
+
+.rd-tile.warn {
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+}
+
+.rd-tile .n {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-weight: 600;
+  min-width: 0;
+}
+
+.rd-tile .m {
+  color: var(--muted);
+  font-size: var(--fs-small);
+}
+
+@media (max-width: 900px) {
+  .rd-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* A source or check that does not answer: a dot, the name and why. */
+.rd-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--off);
+}
+
+.rd-dot.ok {
+  background: var(--ok);
+}
+
+.rd-dot.warn {
+  background: var(--warn);
+}
+
+.rd-dot.bad {
+  background: var(--bad);
+}
+
+/* The YAML definition in the config tab. */
+.rd-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.rd-command {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--sunken);
+  border: 1px solid var(--border);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.rd-notice {
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--sunken);
+  font-size: var(--fs-small);
+}
+
+.rd-notice.bad {
+  border-color: color-mix(in srgb, var(--bad) 45%, transparent);
+  background: var(--bad-bg);
+}
+
+.rd-notice.warn {
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+  background: var(--warn-bg);
+}
+
+.rd-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.rd-bad {
+  color: var(--bad);
+}
+
+.rd-facts > div {
+  display: contents;
+}
+
+.rd-strip {
+  padding: var(--space-3) var(--space-4) var(--space-2);
+}
+
+.rd-strip-ends {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+}
+
+.rd-gap {
+  margin-left: var(--space-3);
+}
+
+/* A Fold that is the last line of a card gets the card's own padding instead of the loose spacing it has on a page. */
+.rd-page .ui-card > .ui-fold,
+.rd-page .ui-card-b.flush > .ui-fold {
+  margin: 0;
+  padding: 10px var(--space-4);
+}
+
+.rd-page .ui-card-b.flush > .ui-fold {
+  border-top: 1px solid var(--border);
+}
+
+/* Links in lists and facts read as names, not as underlined text. */
+.rd-page .ui-card a:not(.btn),
+.rd-page .rd-li a {
+  text-decoration: none;
+}
+
+.rd-page .ui-card a:not(.btn):hover,
+.rd-page .rd-li a:hover {
+  text-decoration: underline;
+}
+
+/* The relation graph on the config tab takes the dark theme: its controls and attribution default to light boxes. */
+.rd-page .react-flow {
+  --xy-controls-button-background-color: var(--raised);
+  --xy-controls-button-background-color-hover: var(--sunken);
+  --xy-controls-button-color: var(--text);
+  --xy-controls-button-border-color: var(--border);
+  --xy-attribution-background-color: transparent;
+  --xy-controls-box-shadow: none;
+}
+
+.rd-page .react-flow__controls-button svg {
+  fill: currentColor;
+}
+
+/* The compact neighbourhood graph and the closing note of the relations card. */
+.rd-relgraph {
+  border-top: 1px solid var(--border);
+}
+
+.rd-relnote {
+  margin: 0;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
+}

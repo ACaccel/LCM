@@ -30,29 +30,69 @@ func (p *Plan) ResourceTargets() []ResourceTarget {
 	return out
 }
 
+// StaticNode is a node of a given type with the values of some of its
+// top-level props, as far as they are known before a run.
+type StaticNode struct {
+	// Node is the scoped node id.
+	Node string
+	// Props holds each requested prop that is known without running: a
+	// literal or an expression over params alone. A prop the node leaves
+	// out is known to be unset and maps to nil. A prop decided while the
+	// policy runs is absent.
+	Props map[string]any
+}
+
+// StaticNodes lists the nodes of one type, in document order, with the
+// statically known values of the named top-level props. It lets a caller
+// describe what a policy will do (for example where a notify node sends)
+// without running it.
+func (p *Plan) StaticNodes(typ string, props ...string) []StaticNode {
+	var out []StaticNode
+	for _, n := range p.nodes {
+		if n.typ != typ {
+			continue
+		}
+		sn := StaticNode{Node: n.id, Props: map[string]any{}}
+		for _, prop := range props {
+			if v, ok := p.staticValue(n, prop); ok {
+				sn.Props[prop] = v
+			}
+		}
+		out = append(out, sn)
+	}
+	return out
+}
+
 // staticString returns the value of a top-level string prop when it can be
 // known without running, and "" otherwise.
 func (p *Plan) staticString(n *planNode, prop string) string {
+	v, _ := p.staticValue(n, prop)
+	s, _ := v.(string)
+	return s
+}
+
+// staticValue returns the value of a top-level prop when it can be known
+// without running; ok is false when it depends on the run. A prop the node
+// does not set is known: nil.
+func (p *Plan) staticValue(n *planNode, prop string) (v any, ok bool) {
 	for _, l := range n.props.leaves {
 		if len(l.path) != 1 || l.path[0] != prop {
 			continue
 		}
 		if !paramsOnly(l.ev) {
-			return ""
+			return nil, false
 		}
-		params, ok := p.staticParams(n.evalScope)
-		if !ok {
-			return ""
+		params, known := p.staticParams(n.evalScope)
+		if !known {
+			return nil, false
 		}
 		v, err := l.ev.Eval(expr.NewEnv(expr.Base{Params: params}, nil))
 		if err != nil {
-			return ""
+			return nil, false
 		}
-		s, _ := v.(string)
-		return s
+		return v, true
 	}
-	s, _ := n.props.raw[prop].(string)
-	return s
+	return n.props.raw[prop], true
 }
 
 // staticParams returns the params visible in sc when they are known before

@@ -7,16 +7,6 @@ import (
 	"github.com/ACaccel/lcm/internal/signal"
 )
 
-func TestConfigSyncSignalsDoNotWidenWildcards(t *testing.T) {
-	p := SignalProps{Severities: []string{"warning"}}
-	if matchSignal(p, signal.Signal{Kind: "resource.config.conflict", Severity: "warning"}) {
-		t.Fatal("a filter without kinds received a config sync signal")
-	}
-	if !matchSignal(p, signal.Signal{Kind: signal.KindAlert, Severity: "warning"}) {
-		t.Fatal("alert behavior changed")
-	}
-}
-
 func TestSignalTypesFilter(t *testing.T) {
 	p := SignalProps{Kinds: []string{string(signal.KindHealth)}, Types: []string{"router", "machine"}}
 	for typ, want := range map[string]bool{"router": true, "machine": true, "service": false, "": false} {

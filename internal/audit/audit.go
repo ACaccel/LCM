@@ -179,6 +179,10 @@ type Query struct {
 	// ExcludeRoutine drops RoutineActions, the machine-to-machine entries
 	// written every minute or hour that bury the changes people look for.
 	ExcludeRoutine bool
+	// ExcludeActions drops entries of these exact actions, for callers that
+	// hide further noise such as sign-ins. An item "action:outcome" drops
+	// only that outcome, so successful sign-ins can go while failed ones stay.
+	ExcludeActions []string
 }
 
 // RoutineActions are the audited actions that record routine collection and
@@ -275,6 +279,17 @@ func (q Query) sql() (string, []any) {
 		where = append(where, `action NOT IN (`+strings.Repeat("?, ", len(RoutineActions)-1)+`?)`)
 		for _, a := range RoutineActions {
 			args = append(args, a)
+		}
+	}
+	if len(q.ExcludeActions) > 0 {
+		for _, a := range q.ExcludeActions {
+			if action, outcome, ok := strings.Cut(a, ":"); ok {
+				where = append(where, `NOT (action = ? AND outcome = ?)`)
+				args = append(args, action, outcome)
+			} else {
+				where = append(where, `action <> ?`)
+				args = append(args, a)
+			}
 		}
 	}
 	query := `SELECT id, time, actor_kind, actor_id, actor_name, action, target, details, outcome FROM audit_log`

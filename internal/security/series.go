@@ -142,3 +142,85 @@ func (m *Manager) TrafficSeries(ctx context.Context, f TrafficFilter, bucketSeco
 	}
 	return items, nil
 }
+
+// ServiceTraffic is the counters of one service over a whole range. The
+// empty Service is traffic that matched no service.
+type ServiceTraffic struct {
+	Service          string  `json:"service"`
+	Requests         int64   `json:"requests"`
+	Status429        int64   `json:"status429"`
+	Status5xx        int64   `json:"status5xx"`
+	DryRunHits       int64   `json:"dryRunHits"`
+	RequestTimeSumMs float64 `json:"requestTimeSumMs"`
+	RequestTimeMaxMs float64 `json:"requestTimeMaxMs"`
+	RequestBytes     int64   `json:"requestBytes"`
+	ResponseBytes    int64   `json:"responseBytes"`
+	AverageMs        float64 `json:"averageMs"`
+}
+
+// TrafficServices sums complete observations per service over the range,
+// busiest first. The range is required and at most seven days, like a series.
+func (m *Manager) TrafficServices(ctx context.Context, f TrafficFilter) ([]ServiceTraffic, error) {
+	if err := f.validate(); err != nil {
+		return nil, err
+	}
+	if f.From.IsZero() || f.To.IsZero() {
+		return nil, filterIssue("from", "from and to are required for traffic by service")
+	}
+	if f.To.Sub(f.From) > 7*24*time.Hour {
+		return nil, filterIssue("to", "traffic by service cannot exceed seven days")
+	}
+	where, args := trafficFilterSQL(f)
+	args = append(args, MaxTrafficRows+1)
+	rows, err := m.cfg.DB.Reader().QueryContext(ctx, `SELECT body FROM security_traffic WHERE `+strings.Join(where, " AND ")+` ORDER BY window_start,id LIMIT ?`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	byService := map[string]*ServiceTraffic{}
+	count := 0
+	for rows.Next() {
+		count++
+		if count > MaxTrafficRows {
+			return nil, filterIssue("from", "too many observations; narrow the query")
+		}
+		var body string
+		if err := rows.Scan(&body); err != nil {
+			return nil, err
+		}
+		var observation Traffic
+		if err := json.Unmarshal([]byte(body), &observation); err != nil {
+			return nil, err
+		}
+		total := byService[observation.Service]
+		if total == nil {
+			total = &ServiceTraffic{Service: observation.Service}
+			byService[observation.Service] = total
+		}
+		total.Requests += observation.Requests
+		total.Status429 += observation.Status429
+		total.Status5xx += observation.Status5xx
+		total.DryRunHits += observation.DryRunHits
+		total.RequestTimeSumMs += observation.RequestTimeSumMs
+		total.RequestTimeMaxMs = max(total.RequestTimeMaxMs, observation.RequestTimeMaxMs)
+		total.RequestBytes += observation.RequestBytes
+		total.ResponseBytes += observation.ResponseBytes
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	items := make([]ServiceTraffic, 0, len(byService))
+	for _, total := range byService {
+		if total.Requests > 0 {
+			total.AverageMs = total.RequestTimeSumMs / float64(total.Requests)
+		}
+		items = append(items, *total)
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Requests != items[j].Requests {
+			return items[i].Requests > items[j].Requests
+		}
+		return items[i].Service < items[j].Service
+	})
+	return items, nil
+}

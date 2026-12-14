@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router";
 import { daysAgo } from "../lib/automation";
 import { toLocalInput } from "../lib/format";
 import { s } from "../strings";
-import { ChipFilter } from "./chip-filter";
+import { Segmented } from "./filter-chips";
 import { Field } from "./ui";
 
 const PRESETS = { today: 0, "7d": 6, "30d": 29 } as const;
@@ -94,9 +94,9 @@ export function RangeSwitch() {
 
   return (
     <div className="range-switch">
-      <ChipFilter<RangeId>
+      <Segmented<RangeId>
         label={s.history.rangeLabel}
-        chips={(["today", "7d", "30d", "custom"] as const).map((id) => ({ value: id, label: s.history.range[id] ?? id }))}
+        options={(["today", "7d", "30d", "custom"] as const).map((id) => ({ value: id, label: s.history.range[id] ?? id }))}
         value={range.id}
         onChange={pick}
       />

@@ -3,7 +3,6 @@ package api
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"net/http"
 	"slices"
 	"time"
@@ -20,8 +19,6 @@ const (
 	attentionSecurity = "security" // Ref: incident id
 	attentionRun      = "run"      // Ref: run id; Subject: policy
 	attentionAlert    = "alert"    // Ref: alert fingerprint; Subject: resource, empty when none
-	attentionConflict = "conflict" // Ref: "<kind>/<name>" of the owned document; Subject: source
-	attentionSync     = "sync"     // Ref: config source name
 )
 
 // attentionLimit bounds the response. Every source is already bounded
@@ -69,7 +66,7 @@ func (s *Server) handleAttention(w http.ResponseWriter, r *http.Request) {
 	now := s.now()
 	var items []attentionItemDTO
 	for _, collect := range []func(context.Context, time.Time) ([]attentionItemDTO, error){
-		s.attentionSecurity, s.attentionRuns, s.attentionAlerts, s.attentionConfig,
+		s.attentionSecurity, s.attentionRuns, s.attentionAlerts,
 	} {
 		got, err := collect(ctx, now)
 		if err != nil {
@@ -132,6 +129,9 @@ func (s *Server) attentionSecurity(ctx context.Context, now time.Time) ([]attent
 	grace := time.Duration(settings.GraceSeconds) * time.Second
 	var out []attentionItemDTO
 	for _, inc := range append(firing, ended...) {
+		if security.OffAttentionList(inc.Source, inc.Fingerprint) {
+			continue
+		}
 		switch inc.Tier {
 		case security.TierRecord:
 			continue
@@ -223,56 +223,4 @@ func (s *Server) attentionAlerts(ctx context.Context, _ time.Time) ([]attentionI
 		})
 	}
 	return out, nil
-}
-
-// attentionConfig reports documents whose repository change was skipped
-// because of local edits, and enabled sources whose last sync failed.
-// Plain drift is a deliberate local edit and stays on the ownership page.
-func (s *Server) attentionConfig(ctx context.Context, _ time.Time) ([]attentionItemDTO, error) {
-	if s.sync == nil {
-		return nil, nil
-	}
-	owned, err := s.sync.Ownership(ctx, "")
-	if err != nil {
-		return nil, err
-	}
-	var out []attentionItemDTO
-	for _, o := range owned {
-		if !o.Conflict || o.Acknowledged {
-			continue
-		}
-		ref := fmt.Sprintf("%s/%s", o.Kind, o.Name)
-		out = append(out, attentionItemDTO{
-			ID: attentionConflict + ":" + ref + ":" + o.ConflictCommit, Kind: attentionConflict, Ref: ref, Subject: o.Source,
-			Severity: "warning",
-			Title: message.New("attention.conflict", fmt.Sprintf("%s %s has local edits and a newer repository version", o.Kind, o.Name),
-				"kind", string(o.Kind), "name", o.Name),
-			Detail: message.New("attention.conflictDetail", fmt.Sprintf("Source %s changed it at %s.", o.Source, shortCommit(o.ConflictCommit)),
-				"source", o.Source, "commit", shortCommit(o.ConflictCommit)),
-			Since: o.AppliedAt, Count: 1,
-		})
-	}
-	sources, err := s.sync.ListSources(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, src := range sources {
-		if !src.Enabled || src.LastError == "" {
-			continue
-		}
-		out = append(out, attentionItemDTO{
-			ID: attentionSync + ":" + src.Name, Kind: attentionSync, Ref: src.Name, Subject: src.Name,
-			Severity: "warning",
-			Title:    message.New("attention.syncFailed", "Config source "+src.Name+" failed to sync", "source", src.Name),
-			Detail:   message.Text(src.LastError), Since: src.LastSyncAt, Count: 1,
-		})
-	}
-	return out, nil
-}
-
-func shortCommit(c string) string {
-	if len(c) > 7 {
-		return c[:7]
-	}
-	return c
 }

@@ -15,7 +15,7 @@ A machine is a Resource with `type: machine` and `adapter: local` (the host LCM 
 
 ## Registration and configuration
 
-Create the machine from *Resources > Create* in the console ([Console](console.md#resources)) or by applying a document. The example below is the document with every field at its default except `units` and `journal`:
+Create the machine with *+ Add resource* on *Resources* in the console ([Console](console.md#resources)) or by applying a document. The example below is the document with every field at its default except `units` and `journal`:
 
 ```yaml
 apiVersion: lcm/v2
@@ -50,8 +50,7 @@ lcm get resources workstation -o json
 lcm export resource/workstation
 ```
 
-- Machine documents are versioned like every resource document, including Git ownership, drift and orphan handling ([Policies](policies.md#policy-as-code)).
-- Removing a document from Git never shuts down, retires or unmanages the machine.
+- Machine documents are versioned like every resource document and can be applied and exported like any other ([Policies](policies.md#policy-as-code)).
 - `checks` and `relations` are allowed on a machine as on any resource.
 
 ### Configuration fields
@@ -134,14 +133,14 @@ To accept the identity the machine reports now, an administrator rebinds it:
 lcm resource rebind-identity workstation --reason 'Host moved' --confirm workstation
 ```
 
-The console does the same from *Maintenance* (see [Console](console.md#resource-detail)); the API call is `POST /api/v1/resources/{resource}/identity/rebind` with `If-Match` and the body `{reason, confirm}`.
+The console does the same with *Accept current identity…* on the *Identity changed* banner (see [Console](console.md#resource-detail)); the API call is `POST /api/v1/resources/{resource}/identity/rebind` with `If-Match` and the body `{reason, confirm}`.
 
 ### Rebind rules
 
 - A rebind is a direct administrator request. Policies are refused.
 - It is refused unless the machine is managed, its identity reads `changed` in a fresh observation and `confirm` is the exact machine name.
 - It takes a new sample and, in the transaction that stores it, makes that sample's device hash the expected one. An incomplete sample (probe failure, missing identity or boot ID) or one that matches the old identity again is refused and not stored.
-- It keeps the resource ID, documents, version, history, events, maintenance and Git ownership. The ID is also the helper's `controllerID` and the security component's `machineId`, so neither changes.
+- It keeps the resource ID, documents, version, history, events and maintenance. The ID is also the helper's `controllerID` and the security component's `machineId`, so neither changes.
 - Health is evaluated by the rebind's sample, so a health change reaches policies as the usual `health.changed` signal. There is no lifecycle signal for machines.
 
 ### Audit and events
@@ -255,11 +254,11 @@ Before anything changes, the server checks in order:
 Then, in one transaction under the write gate, the server enters maintenance unless it is already active, recording the reason, the power action and the workload inventory, and stores the operation with its audit entries. An active maintenance is reused unchanged. A refused power request leaves no maintenance behind.
 
 - The helper rejects every login session and inhibitor and repeats its checks at submission. No force override exists.
-- Capability output explains disabled prerequisites but does not reserve or guarantee a later submission.
+- Capability output explains disabled prerequisites and names the cause of a failed helper preflight: power control is off (`LCM_MACHINE_POWER`), the helper is not configured, the helper on the host is missing or not trusted, controller autostart is not verified, or an LCM self-update is being verified. It does not reserve or guarantee a later submission.
 
 ### Maintenance
 
-Maintenance persists a common local write gate across restarts. While it is active it blocks service actions, deploy and rollback, backup and jobs, resource document and phase writes, router reboots, config-sync apply, policy and module changes, new or resumed policy runs and self-deploy. Observation and read access continue.
+Maintenance persists a common local write gate across restarts. While it is active it blocks service actions, deploy and rollback, backup and jobs, resource document and phase writes, router reboots, document apply, policy and module changes, new or resumed policy runs and self-deploy. Observation and read access continue.
 
 - Entering maintenance refuses conflicting in-flight writes with 409 instead of interrupting them.
 - Startup restores and reconciles machine operations and gates before automation and manual writes become available.
@@ -320,7 +319,7 @@ These commands use the same write-confirmation flags as the other machine writes
 - Retiring stops observation and control while keeping registration and history. Resuming returns the machine to managed.
 - Unmanaging requires a retired machine, archives it and frees its active slot.
 - Retire and unmanage never change OS power or destroy hardware.
-- Unresolved operations block phase changes. Release Git ownership before unmanaging.
+- Unresolved operations block phase changes.
 - Retiring and unmanaging is not the way to accept a changed device identity: re-registering gives the machine a new ID.
 
 ### Reading archives
@@ -364,6 +363,8 @@ spec:
 2. The code works once, for one hour. A new code cancels the previous open one. While the machine has an active credential no code is issued: revoke it first.
 3. Run the command as root on the machine. It downloads the agent binary from LCM, checks its SHA-256 before running it, trades the code for the machine's own credential and starts the `lcm-agent` service. The code reaches the agent through a pipe, never as a process argument ([Join another machine](install.md#join-another-machine)).
 4. `lcm resource agent nas` shows the state (`notEnrolled`, `pending`, `active` or `revoked`), the credential's last report, and the agent's version, platform and granted items. `versionMatches` tells whether the agent runs LCM's own build; a mismatch is a warning, not a health reason, and joining again installs the current build.
+
+The console shows the same state, the join command and *Revoke…* on the machine's *Config* tab ([Console](console.md#config-tab)).
 
 The address in the command is LCM's address as the machine reaches it: `--server-url`, `LCM_AGENT_URL`, or the address the request came to ([Configuration](operations.md#components)). A loopback address is never taken from the request, because on the machine it would name the machine itself: an administrator who reaches LCM through an SSH tunnel passes the address explicitly.
 

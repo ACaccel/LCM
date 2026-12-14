@@ -1,20 +1,26 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import type { FormEvent } from "react";
+import { useSearchParams } from "react-router";
 import { client, unwrap } from "../../api/client";
 import { qk, tokensQuery } from "../../api/queries";
 import type { Token, TokenCreated, TokenScope } from "../../api/types";
-import { ConfirmDialog, Dialog } from "../../components/dialog";
-import { LogList, LogRow } from "../../components/log-list";
-import { StatusLine } from "../../components/status-line";
-import { useToast } from "../../components/toast";
-import { Async, ErrorBox, Field, Pill, Tag } from "../../components/ui";
-import { formatDateTime, formatTime } from "../../lib/format";
-import { formatAgo } from "../../lib/relative";
+import { Banner } from "../../components/banner";
+import { Card } from "../../components/card";
+import { ConfirmDialog } from "../../components/confirm-dialog";
+import { Dialog } from "../../components/dialog";
+import { EmptyState } from "../../components/empty-state";
+import { StatusBadge } from "../../components/status-badge";
+import { Time } from "../../components/time";
+import { Async, ErrorBox, Field } from "../../components/ui";
+import { formatDateTime } from "../../lib/format";
 import { s } from "../../strings";
+import { CopyButton } from "./copy-button";
 
 // The least privileged scope is the default; admin is an explicit choice.
 const DEFAULT_SCOPE: TokenScope = "ingest";
+
+const scopeText = (scope: TokenScope) => (scope === "admin" ? s.settings.tokens.scopeAdmin : s.settings.tokens.scopeIngest);
 
 function CreateDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (t: TokenCreated) => void }) {
   const [name, setName] = useState("");
@@ -28,7 +34,7 @@ function CreateDialog({ onClose, onCreated }: { onClose: () => void; onCreated: 
     m.mutate();
   }
   return (
-    <Dialog title={s.settings.tokens.create} onClose={onClose} dirty={name !== "" || scope !== DEFAULT_SCOPE} pending={m.isPending}>
+    <Dialog title={s.settings.tokens.createTitle} onClose={onClose} dirty={name !== "" || scope !== DEFAULT_SCOPE} pending={m.isPending}>
       <form className="stack" onSubmit={submit}>
         <Field label={s.settings.tokens.name} htmlFor="tok-name">
           <input id="tok-name" type="text" value={name} maxLength={64} onChange={(e) => setName(e.target.value)} required data-autofocus />
@@ -53,85 +59,82 @@ function CreateDialog({ onClose, onCreated }: { onClose: () => void; onCreated: 
   );
 }
 
+/** The token's value, shown once: after the dialog closes the server cannot give it again. */
 function ShownOnce({ token, onClose }: { token: TokenCreated; onClose: () => void }) {
-  const toast = useToast();
   return (
     <Dialog
-      title={s.settings.tokens.tokenValue}
+      title={s.settings.tokens.createdTitle(token.name)}
       onClose={onClose}
       footer={
         <button type="button" className="btn primary" onClick={onClose}>
-          {s.common.close}
+          {s.settings.tokens.copiedClose}
         </button>
       }
     >
       <div className="stack">
-        <div className="banner warn">{s.settings.tokens.shownOnce}</div>
-        <pre className="block" data-testid="token-value">
-          {token.token}
-        </pre>
-        <div>
-          <button type="button" className="btn" onClick={() => void navigator.clipboard?.writeText(token.token).then(() => toast.success(s.common.copied))}>
-            {s.common.copy}
-          </button>
+        <Banner tone="warn">{s.settings.tokens.shownOnce}</Banner>
+        <div className="set-secret">
+          <input type="text" readOnly value={token.token} aria-label={s.settings.tokens.tokenValue} data-testid="token-value" onFocus={(e) => e.currentTarget.select()} />
+          <CopyButton text={token.token} />
         </div>
+        <dl className="set-facts">
+          <dt>{s.settings.tokens.scope}</dt>
+          <dd>{scopeText(token.scope)}</dd>
+          <dt>{s.settings.tokens.revokeLabel}</dt>
+          <dd>{s.settings.tokens.revokeAnytime}</dd>
+        </dl>
       </div>
     </Dialog>
   );
 }
 
-/** Name, scope, creation and last use in one row; an active token also carries its revoke button. */
-function TokenRow({ token, onRevoke }: { token: Token; onRevoke?: (t: Token) => void }) {
+function TokenTable({ items, onRevoke }: { items: readonly Token[]; onRevoke?: (t: Token) => void }) {
   return (
-    <LogRow
-      cells={[
-        <b key="n">{token.name}</b>,
-        <Tag key="s" title={token.scope === "admin" ? s.settings.tokens.scopeAdmin : s.settings.tokens.scopeIngest}>
-          {s.settings.tokens.scopeShort[token.scope]}
-        </Tag>,
-        <span key="c" title={formatDateTime(token.createdAt)}>
-          {formatTime(token.createdAt)}
-        </span>,
-        token.revokedAt ? (
-          <Pill
-            key="l"
-            view={{
-              tone: "neutral",
-              icon: "–",
-              label: s.settings.tokens.revoked,
-            }}
-            title={formatDateTime(token.revokedAt)}
-          />
-        ) : (
-          <span key="l" title={token.lastUsedAt ? formatDateTime(token.lastUsedAt) : undefined}>
-            {token.lastUsedAt ? formatAgo(token.lastUsedAt) : s.settings.tokens.neverUsed}
-          </span>
-        ),
-        onRevoke ? (
-          <button key="r" type="button" className="btn small danger" onClick={() => onRevoke(token)}>
-            {s.settings.tokens.revoke}
-          </button>
-        ) : null,
-      ]}
-    />
+    <table className="t" aria-label={s.settings.tabs.tokens}>
+      <thead>
+        <tr>
+          <th>{s.common.status}</th>
+          <th>{s.settings.tokens.name}</th>
+          <th>{s.settings.tokens.scope}</th>
+          <th>{s.settings.tokens.created}</th>
+          <th>{s.settings.tokens.lastUsed}</th>
+          <th />
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((t) => (
+          <tr key={t.id} className={t.revokedAt ? "dim" : undefined}>
+            <td className="st-col">
+              {t.revokedAt ? <StatusBadge tone="off" label={s.settings.tokens.revoked} title={formatDateTime(t.revokedAt)} /> : <StatusBadge tone="ok" label={s.settings.tokens.active} />}
+            </td>
+            <td className="name">{t.name}</td>
+            <td>{scopeText(t.scope)}</td>
+            <td className="small">
+              <Time at={t.createdAt} />
+            </td>
+            <td className="small">{t.lastUsedAt ? <Time at={t.lastUsedAt} /> : <span className="muted">{s.settings.tokens.neverUsed}</span>}</td>
+            <td className="right">
+              {onRevoke && (
+                <button type="button" className="btn small" aria-label={s.settings.tokens.revokeNamed(t.name)} onClick={() => onRevoke(t)}>
+                  {s.settings.tokens.revoke}
+                </button>
+              )}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
-function TokenList({ label, items, onRevoke }: { label: string; items: readonly Token[]; onRevoke?: (t: Token) => void }) {
-  const heads = [s.settings.tokens.name, s.settings.tokens.scope, s.settings.tokens.created, s.settings.tokens.lastUsed, ""];
-  return (
-    <LogList label={label} columns="minmax(8em, 16em) auto auto auto auto" heads={heads} fit>
-      {items.map((t) => (
-        <TokenRow key={t.id} token={t} onRevoke={onRevoke} />
-      ))}
-    </LogList>
-  );
-}
-
+/** API tokens: the active ones in a table, the revoked ones folded, a created token's value shown once, and a revoke that needs its confirmation. */
 export function TokensPanel() {
   const q = useQuery(tokensQuery());
   const qc = useQueryClient();
-  const [creating, setCreating] = useState(false);
+  // A link from the endpoint list opens the dialog with `?create`.
+  const [params, setParams] = useSearchParams();
+  const [clicked, setCreating] = useState(false);
+  const creating = clicked || params.has("create");
   const [shown, setShown] = useState<TokenCreated | null>(null);
   const [revoking, setRevoking] = useState<Token | null>(null);
   const revoke = useMutation({
@@ -141,43 +144,42 @@ export function TokensPanel() {
       void qc.invalidateQueries({ queryKey: qk.tokens() });
     },
   });
+  function closeCreate() {
+    setCreating(false);
+    if (params.has("create")) {
+      const next = new URLSearchParams(params);
+      next.delete("create");
+      setParams(next, { replace: true });
+    }
+  }
   return (
-    <div className="stack">
+    <>
       <Async q={q}>
         {(items) => {
           const active = items.filter((t) => !t.revokedAt);
           const revoked = items.filter((t) => t.revokedAt);
-          const unused = active.filter((t) => !t.lastUsedAt).length;
           return (
-            <>
-              <div className="row">
-                {active.length === 0 ? (
-                  <StatusLine tone="neutral" headline={s.settings.tokens.empty} />
-                ) : (
-                  <StatusLine tone="ok" headline={s.settings.tokens.count(active.length)} facts={unused > 0 ? [s.settings.tokens.unusedCount(unused)] : []} />
-                )}
+            <Card
+              title={s.settings.tokens.title}
+              note={s.settings.tokens.about}
+              right={
                 <button type="button" className="btn primary" onClick={() => setCreating(true)}>
                   {s.settings.tokens.create}
                 </button>
-              </div>
-              {active.length > 0 && <TokenList label={s.settings.tabs.tokens} items={active} onRevoke={setRevoking} />}
-              {revoked.length > 0 && (
-                <details className="disclosure">
-                  <summary>{s.settings.tokens.revokedGroup(revoked.length)}</summary>
-                  <div className="disclosure-body">
-                    <TokenList label={s.settings.tokens.revoked} items={revoked} />
-                  </div>
-                </details>
-              )}
-            </>
+              }
+              flush={active.length > 0}
+              fold={revoked.length > 0 ? { summary: s.settings.tokens.revokedGroup(revoked.length), content: <TokenTable items={revoked} /> } : undefined}
+            >
+              {active.length > 0 ? <TokenTable items={active} onRevoke={setRevoking} /> : <EmptyState title={s.settings.tokens.empty} hint={s.settings.tokens.emptyHint} />}
+            </Card>
           );
         }}
       </Async>
       {creating && (
         <CreateDialog
-          onClose={() => setCreating(false)}
+          onClose={closeCreate}
           onCreated={(t) => {
-            setCreating(false);
+            closeCreate();
             setShown(t);
             void qc.invalidateQueries({ queryKey: qk.tokens() });
           }}
@@ -186,8 +188,9 @@ export function TokensPanel() {
       {shown && <ShownOnce token={shown} onClose={() => setShown(null)} />}
       {revoking && (
         <ConfirmDialog
-          title={s.settings.tokens.revoke}
-          confirmLabel={s.settings.tokens.revoke}
+          title={s.settings.tokens.revokeTitle(revoking.name)}
+          tier="preview"
+          confirmLabel={s.settings.tokens.revokeConfirm}
           body={s.settings.tokens.confirmRevoke(revoking.name)}
           danger
           busy={revoke.isPending}
@@ -196,6 +199,6 @@ export function TokensPanel() {
           onConfirm={() => revoke.mutate(revoking.id)}
         />
       )}
-    </div>
+    </>
   );
 }

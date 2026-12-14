@@ -20,14 +20,14 @@ Examples use `example.org` as the domain, `<svc>` as a managed service and `alic
 
 Not copied:
 
-- `/var/lib/lcm/{sources,work,cache,backups}`: config source clones and build checkouts are fetched again, and caches refill. Self backups stay with the old host.
+- `/var/lib/lcm/{work,cache,backups}`: build checkouts are fetched again, and caches refill. Self backups stay with the old host.
 - `/var/lib/lcm-deploy`, `/var/lib/lcm-machine-power`, `/var/lib/workstation-security`, `/var/lib/lcm-ingress` and `/opt/<svc>` are not portable. Helper ledgers, receipts and the security baseline belong to one host and are never copied. Releases come from a deploy, route options from `apply-route`.
 
 ## Before you start
 
 - Install the new host from the same commit the old host runs, so the storage schemas are equal ([operations.md](operations.md#upgrade)).
 - Choose a quiet window, and lower the DNS TTL of the domain in advance.
-- The repositories of the services and config sources must be reachable by the `lcm` account of the new host at the same URLs. A local development repository is copied and owned by `lcm` ([services.md](services.md#source)).
+- The repositories of the services must be reachable by the `lcm` account of the new host at the same URLs. A local development repository is copied and owned by `lcm` ([services.md](services.md#source)).
 - Plan a root-only staging directory on the new host, for example `/root/move`, and a trusted channel to copy to it.
 - Never run both controllers with automation on against the same services, repositories or domain.
 
@@ -65,7 +65,7 @@ The numbering is continuous across the groups below; "step 5" always means the s
    - Instead of `host init`, create `/etc/lcm` (root:root 0755) and install the copied `host.json` there as root:root 0644, then review it. `host init` never replaces a file. The grants of its `services` are applied by `host apply`.
    - Build from the commit the old host ran. Keep `components.security` `null` for now.
    - If the file enables `components.ingress`, copy `/etc/letsencrypt` before this `apply` (step 10), so that it reuses the certificate.
-   - `host apply` writes `/etc/lcm/lcm.env` only when missing. Add the settings you changed by hand (compare with the copied file) and set `LCM_AUTOMATION=off` there, then run `sudo systemctl restart lcm.service`. No policy, trigger or config sync runs until step 12; API and CLI actions still work.
+   - `host apply` writes `/etc/lcm/lcm.env` only when missing. Add the settings you changed by hand (compare with the copied file) and set `LCM_AUTOMATION=off` there, then run `sudo systemctl restart lcm.service`. No policy or trigger runs until step 12; API and CLI actions still work.
    - The admin password asked for during `apply` is replaced by the restore in step 7.
 
 ### New host: restore state
@@ -94,7 +94,7 @@ The numbering is continuous across the groups below; "step 5" always means the s
 
       The command shows the plan and asks; add `--yes` without a terminal.
 
-   The rebound resource keeps its ID, history and Git ownership, so `components.security.machineId` and the helper's `controllerID` stay valid. Operations still open from the old host are closed unverified when they can no longer act; the rebind command is refused when one still can.
+   The rebound resource keeps its ID and history, so `components.security.machineId` and the helper's `controllerID` stay valid. Operations still open from the old host are closed unverified when they can no longer act; the rebind command is refused when one still can.
 
 ### New host: restore services
 
@@ -126,7 +126,7 @@ The numbering is continuous across the groups below; "step 5" always means the s
     - A fresh backup of each service: `lcm resource action <svc> backup --wait`. Retention keeps only the newest set of each UTC day, so the fresh backup removes a copied set made the same day; the old host keeps its copy until step 13.
     - The admin login.
 
-    Then remove `LCM_AUTOMATION=off` from `lcm.env`, restart LCM, resume the policies (`lcm policy resume <policy>`) and check that config sync runs without conflicts.
+    Then remove `LCM_AUTOMATION=off` from `lcm.env`, restart LCM, resume the policies (`lcm policy resume <policy>`) and check that the policies run as before.
 
 ### Decommission the old host
 

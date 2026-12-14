@@ -1,17 +1,16 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
 import type { ResourceDetail } from "../../api/types";
-import { Line, Lines } from "../../components/layout-blocks";
-import { actionLabel } from "../../lib/actions";
 import { s } from "../../strings";
 import { PowerDialog } from "./machine/dialogs";
+import type { PowerMaintenance } from "./machine/dialogs";
 import { useDurableOperation } from "./operations";
 import type { DurableOperation } from "./operations";
 
 /**
  * The durable power requests of a machine or router (reboot, shutdown). The
- * state lives above the page header and the operations tab, so a button in
- * either opens the same confirmation and both show the same kept attempt.
+ * state lives above the page header and its banners, so the menu item, the
+ * banner and the dialog all work on the same kept attempt.
  */
 export interface PowerControl {
   op: DurableOperation;
@@ -19,12 +18,14 @@ export interface PowerControl {
   offered: readonly string[];
   /** Why the action cannot be requested now; empty when it can. */
   reason: (action: string) => string;
-  /** Whether the button of the action is disabled. */
+  /** Whether the item of the action is disabled. */
   disabled: (action: string) => boolean;
-  /** Why the action is refused now, in words to show in place of its button; empty when it is offered or only disabled by a storage fault. */
+  /** Why the action is refused now, in words to show beside the item; empty when it is offered or only disabled by a storage fault. */
   refusal: (action: string) => string;
   /** Opens the confirmation at the resource's current version. */
   request: (action: string) => void;
+  /** Opens the progress of the kept attempt. */
+  showProgress: () => void;
   /** The confirmation dialog while one is open, else null. */
   dialog: ReactNode;
 }
@@ -32,33 +33,33 @@ export interface PowerControl {
 export interface PowerConfig {
   offered: readonly string[];
   reason: (action: string) => string;
-  /** Extra conditions that keep the buttons disabled. */
+  /** Extra conditions that keep the items disabled. */
   blocked: (action: string) => boolean;
   /** Why the open confirmation cannot be sent; empty when it can. */
   unavailable: (action: string) => string;
   disclosure: string;
-  /** Extra content of the confirmation, such as the maintenance a request enters. */
-  extra?: ReactNode;
+  /** The maintenance a request enters or keeps; machines only. */
+  maintenance?: PowerMaintenance;
 }
 
 export function usePowerRequest(resource: ResourceDetail, config: PowerConfig): PowerControl {
   const op = useDurableOperation(resource);
-  const [confirm, setConfirm] = useState<{ action: string; version: number } | null>(null);
-  const dialog = confirm && (
+  const [confirm, setConfirm] = useState<{ action: string; version: number; started: boolean } | null>(null);
+  // Ending a settled attempt closes its progress with it.
+  const dialog = confirm && !(confirm.started && !op.attempt) && (
     <PowerDialog
       resource={resource}
       action={confirm.action}
       version={confirm.version}
       disclosure={config.disclosure}
-      unavailable={config.unavailable(confirm.action)}
+      maintenance={config.maintenance}
+      op={op}
+      started={confirm.started}
       onClose={() => setConfirm(null)}
       onConfirm={(c) => {
-        op.start(confirm.action, confirm.version, c);
-        setConfirm(null);
+        if (op.start(confirm.action, confirm.version, c)) setConfirm({ ...confirm, started: true });
       }}
-    >
-      {config.extra}
-    </PowerDialog>
+    />
   );
   return {
     op,
@@ -71,30 +72,8 @@ export function usePowerRequest(resource: ResourceDetail, config: PowerConfig): 
       if (config.blocked(action)) return config.unavailable(action) || s.action.unavailable.notOffered;
       return op.attempt ? s.operation.attemptKept : "";
     },
-    request: (action) => setConfirm({ action, version: resource.version }),
+    request: (action) => setConfirm({ action, version: resource.version, started: false }),
+    showProgress: () => op.attempt && setConfirm({ action: op.attempt.action, version: op.attempt.version, started: true }),
     dialog,
   };
-}
-
-/**
- * One line per power request: its button, or in the button's place the one
- * reason it is refused now.
- */
-export function PowerLines({ power, children }: { power: PowerControl; children?: ReactNode }) {
-  return (
-    <Lines>
-      {children}
-      {power.offered.map((action) => {
-        const refused = power.refusal(action);
-        return (
-          <Line
-            key={action}
-            label={actionLabel(action)}
-            value=""
-            control={refused ? { refused } : { label: actionLabel(action), danger: true, disabled: power.disabled(action), onClick: () => power.request(action) }}
-          />
-        );
-      })}
-    </Lines>
-  );
 }

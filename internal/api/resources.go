@@ -190,13 +190,16 @@ type resourceSummaryDTO struct {
 	State      string            `json:"state"`
 	StateSince *time.Time        `json:"stateSince"`
 	Health     string            `json:"health"`
+	// FiringAlerts is the number of external alerts firing for the
+	// resource. They are counted apart from health: a healthy resource can
+	// have one.
+	FiringAlerts int `json:"firingAlerts"`
 	// Version is the configuration document version.
 	Version   int       `json:"version"`
 	UpdatedAt time.Time `json:"updatedAt"`
 	// DeployedVersion is the commit of a service's last successful
 	// deployment; empty otherwise.
-	DeployedVersion string        `json:"deployedVersion"`
-	ManagedBy       *managedByDTO `json:"managedBy"`
+	DeployedVersion string `json:"deployedVersion"`
 	// Relations are the relations the document declares, so that a view of
 	// the whole fleet needs no request per resource.
 	Relations []model.Relation `json:"relations"`
@@ -308,8 +311,7 @@ type resourceDetailDTO struct {
 	// repeat the server's rules.
 	Actions []resourceActionDTO `json:"actions"`
 	// Operation is the durable operation whose outcome is still open.
-	Operation any           `json:"operation"`
-	ManagedBy *managedByDTO `json:"managedBy"`
+	Operation any `json:"operation"`
 	// UnresolvedRelations are relation targets that name no resource yet,
 	// so a save shows at once which relations do not count.
 	UnresolvedRelations []string `json:"unresolvedRelations"`
@@ -423,7 +425,6 @@ func (s *Server) detail(ctx context.Context, r *http.Request, rec resource.Recor
 	if alerts != nil {
 		out.Alerts = alerts
 	}
-	out.ManagedBy = s.managedFor(r, model.KindResource, rec.Name)
 	if rec.Type == model.ResourceService {
 		deps, err := s.catalog.Deployments(ctx, rec.Name, 20, 0)
 		if err != nil {
@@ -547,10 +548,15 @@ func (s *Server) handleListResources(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err, nil)
 		return
 	}
-	managed := s.managedIndex(r, model.KindResource)
+	firing, err := s.firingCounts(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
 	items := make([]resourceSummaryDTO, 0, len(page))
 	for _, it := range page {
-		d := s.summary(it.rec, it.st, it.health, managed[it.rec.Name])
+		d := s.summary(it.rec, it.st, it.health)
+		d.FiringAlerts = firing[it.rec.Name]
 		if it.rec.Type == model.ResourceService {
 			deps, err := s.catalog.Deployments(r.Context(), it.rec.Name, 20, 0)
 			if err != nil {
@@ -562,6 +568,19 @@ func (s *Server) handleListResources(w http.ResponseWriter, r *http.Request) {
 		items = append(items, d)
 	}
 	writeList(w, items, next)
+}
+
+// firingCounts is the number of alerts firing per resource name.
+func (s *Server) firingCounts(ctx context.Context) (map[string]int, error) {
+	alerts, err := s.monitor.ListAlerts(ctx, monitor.AlertsFiring, "")
+	if err != nil {
+		return nil, err
+	}
+	counts := make(map[string]int, len(alerts))
+	for _, a := range alerts {
+		counts[a.Resource]++
+	}
+	return counts, nil
 }
 
 // listRow is a resource of a list page with its live state and health.
@@ -685,14 +704,14 @@ func (s *Server) statuses(ctx context.Context, rows []listRow) error {
 	return nil
 }
 
-func (s *Server) summary(rec resource.Record, st resource.Status, h monitor.Health, managed *managedByDTO) resourceSummaryDTO {
+func (s *Server) summary(rec resource.Record, st resource.Status, h monitor.Health) resourceSummaryDTO {
 	if h == "" {
 		h = monitor.HealthUnknown
 	}
 	return resourceSummaryDTO{
 		ID: rec.ID, Name: rec.Name, Type: rec.Type, Adapter: rec.Adapter, Phase: rec.Phase, Labels: labelsOf(rec),
 		State: st.State, StateSince: optTime(st.StateSince), Health: string(h), Version: rec.Version,
-		UpdatedAt: rec.UpdatedAt, ManagedBy: managed, Relations: relationsOf(rec),
+		UpdatedAt: rec.UpdatedAt, Relations: relationsOf(rec),
 	}
 }
 
@@ -729,7 +748,7 @@ func (s *Server) handleResourceArchives(w http.ResponseWriter, r *http.Request) 
 			s.fail(w, r, err, nil)
 			return
 		}
-		items = append(items, s.summary(rec, st, monitor.HealthUnknown, nil))
+		items = append(items, s.summary(rec, st, monitor.HealthUnknown))
 	}
 	writeList(w, items, next)
 }
@@ -1131,16 +1150,9 @@ func (s *Server) listTimeline(w http.ResponseWriter, r *http.Request, name strin
 	if !ok {
 		return
 	}
-	var kinds []string
-	for _, raw := range r.URL.Query()["kinds"] {
-		for k := range strings.SplitSeq(raw, ",") {
-			if k = strings.TrimSpace(k); k != "" {
-				kinds = append(kinds, k)
-			}
-		}
-	}
+	kinds, excluded := listParam(r, "kinds"), listParam(r, "excludeKinds")
 	page, err := s.catalog.Timeline(r.Context(), catalog.TimelineQuery{
-		Resource: name, From: from, To: to, Kinds: kinds, Limit: p.limit, Before: before,
+		Resource: name, From: from, To: to, Kinds: kinds, ExcludeKinds: excluded, Limit: p.limit, Before: before,
 	})
 	if err != nil {
 		s.fail(w, r, err, nil)
@@ -1157,6 +1169,19 @@ func (s *Server) listTimeline(w http.ResponseWriter, r *http.Request, name strin
 	writeList(w, items, next)
 }
 
+// listParam reads a query parameter that may be repeated or comma separated.
+func listParam(r *http.Request, name string) []string {
+	var out []string
+	for _, raw := range r.URL.Query()[name] {
+		for v := range strings.SplitSeq(raw, ",") {
+			if v = strings.TrimSpace(v); v != "" {
+				out = append(out, v)
+			}
+		}
+	}
+	return out
+}
+
 func (s *Server) handleResourceTimeline(w http.ResponseWriter, r *http.Request) {
 	// The timeline is keyed by name; "@<id>" reads the archive's name.
 	rec, _, ok := s.resourceRef(w, r)
@@ -1171,19 +1196,21 @@ func (s *Server) handleTimeline(w http.ResponseWriter, r *http.Request) {
 }
 
 type checkStatusDTO struct {
-	Name                string     `json:"name"`
-	Type                string     `json:"type"`
-	Critical            bool       `json:"critical"`
-	IntervalMs          int64      `json:"intervalMs"`
-	Status              string     `json:"status"`
-	Stale               bool       `json:"stale"`
-	Since               *time.Time `json:"since"`
-	Message             string     `json:"message"`
-	LastResult          *time.Time `json:"lastResult"`
-	LastLatencyMs       int64      `json:"lastLatencyMs"`
-	ConsecutiveFailures int        `json:"consecutiveFailures"`
-	Instance            string     `json:"instance,omitempty"`
-	Paused              bool       `json:"paused,omitempty"`
+	Name       string     `json:"name"`
+	Type       string     `json:"type"`
+	Critical   bool       `json:"critical"`
+	IntervalMs int64      `json:"intervalMs"`
+	Status     string     `json:"status"`
+	Stale      bool       `json:"stale"`
+	Since      *time.Time `json:"since"`
+	Message    string     `json:"message"`
+	// MessageDetail is Message with a code for translation.
+	MessageDetail       message.Message `json:"messageDetail"`
+	LastResult          *time.Time      `json:"lastResult"`
+	LastLatencyMs       int64           `json:"lastLatencyMs"`
+	ConsecutiveFailures int             `json:"consecutiveFailures"`
+	Instance            string          `json:"instance,omitempty"`
+	Paused              bool            `json:"paused,omitempty"`
 }
 
 func optTime(t time.Time) *time.Time {
@@ -1197,7 +1224,7 @@ func optTime(t time.Time) *time.Time {
 func toCheckStatusDTO(c monitor.CheckStatus) checkStatusDTO {
 	return checkStatusDTO{
 		Name: c.Name, Type: c.Type, Critical: c.Critical, IntervalMs: c.Interval.Milliseconds(), Status: string(c.Status),
-		Stale: c.Stale, Since: optTime(c.Since), Message: c.Message, LastResult: optTime(c.LastResult),
+		Stale: c.Stale, Since: optTime(c.Since), Message: c.Message, MessageDetail: monitor.CheckMessage(c.Message), LastResult: optTime(c.LastResult),
 		LastLatencyMs: c.LastLatency.Milliseconds(), ConsecutiveFailures: c.ConsecutiveFailures,
 		Instance: c.Instance, Paused: c.Paused,
 	}

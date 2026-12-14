@@ -1,21 +1,50 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ToastProvider } from "../../components/toast";
 import { storedLocale } from "../../i18n/locale";
-import { LanguageSetting } from "./account";
+import { s } from "../../strings";
+import { jsonResponse } from "../resource/test-fixtures";
+import { AccountPanel, LanguageSetting } from "./account";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  window.localStorage.clear();
+  window.localStorage.setItem("lcm.lang", "zh-TW");
+});
+
+describe("account panel", () => {
+  it("has the signed-in account, the display language and the password command, and no theme row", async () => {
+    vi.stubGlobal("fetch", async () => jsonResponse({ actor: { kind: "user", id: "1", name: "admin" } }));
+    const write = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: write }, configurable: true });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ToastProvider>
+          <AccountPanel />
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("admin")).toBeTruthy();
+    expect(screen.getByText(s.settings.accountPanel.signedInLabel)).toBeTruthy();
+    expect(screen.getByText(s.settings.accountPanel.languageTitle)).toBeTruthy();
+    expect(screen.getByText(s.settings.accountPanel.passwordCommand)).toBeTruthy();
+    expect(screen.queryByText(/theme|主題/i)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: s.settings.accountPanel.copyCommand }));
+    expect(write).toHaveBeenCalledWith(s.settings.accountPanel.passwordCommand);
+    expect(await screen.findByText(s.common.copied)).toBeTruthy();
+  });
+});
 
 describe("display language", () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-    window.localStorage.clear();
-  });
-
   it("stores the choice for this browser and reloads", async () => {
     const reload = vi.fn();
     render(<LanguageSetting reload={reload} />);
-    await userEvent.click(screen.getByRole("button", { name: "變更" }));
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "介面語言" }), "en");
-    await userEvent.click(screen.getByRole("button", { name: "儲存" }));
+    await userEvent.click(screen.getByRole("button", { name: s.settings.accountPanel.change }));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: s.settings.accountPanel.languageTitle }), "en");
+    await userEvent.click(screen.getByRole("button", { name: s.common.save }));
     expect(storedLocale()).toBe("en");
     expect(reload).toHaveBeenCalledOnce();
   });
@@ -26,10 +55,10 @@ describe("display language", () => {
     });
     const reload = vi.fn();
     render(<LanguageSetting reload={reload} />);
-    await userEvent.click(screen.getByRole("button", { name: "變更" }));
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "介面語言" }), "en");
-    await userEvent.click(screen.getByRole("button", { name: "儲存" }));
+    await userEvent.click(screen.getByRole("button", { name: s.settings.accountPanel.change }));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: s.settings.accountPanel.languageTitle }), "en");
+    await userEvent.click(screen.getByRole("button", { name: s.common.save }));
     expect(reload).not.toHaveBeenCalled();
-    expect(screen.getByText("這個瀏覽器不允許儲存設定，無法切換語言。")).toBeTruthy();
+    expect(screen.getByText(s.settings.accountPanel.languageStorageError)).toBeTruthy();
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Relation, ResourceDetail } from "../api/types";
-import { COL_W, NODE_H, NODE_W, ROW_H, buildNeighbourhood, buildTopology, edgeRoute, relationDepths, roundedPath, uniqueEdges } from "./topology";
+import { COL_W, NODE_H, NODE_W, ROW_H, buildNeighbourhood, buildTopology, edgeRoute, relationDepths, roundedPath, uniqueEdges, withStatus } from "./topology";
 
 const res = (name: string, type: "service" | "machine" | "router" = "service", health: "healthy" | "down" | "degraded" | "unknown" = "healthy") => ({ name, type, health, phase: "managed" as const });
 const rel = (type: Relation["type"], target: string): Relation => ({ type, target });
@@ -168,5 +168,15 @@ describe("rounded paths", () => {
 
   it("is empty without points", () => {
     expect(roundedPath([])).toBe("");
+  });
+});
+
+describe("withStatus", () => {
+  it("gives a node the status of the shared rule and leaves nodes the list does not know", () => {
+    const list = [{ ...res("web", "service", "down"), state: "running", firingAlerts: 0 }, { ...res("db"), state: "running", firingAlerts: 0 }];
+    const topology = buildTopology([res("web", "service", "down"), res("db"), res("ghost")], new Map(), { onlyLinked: false });
+    const out = withStatus(topology, list as never);
+    const byName = Object.fromEntries(out.nodes.map((n) => [n.name, n.status?.state]));
+    expect(byName).toEqual({ web: "bad", db: "ok", ghost: undefined });
   });
 });

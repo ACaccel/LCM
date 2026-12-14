@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ToastProvider } from "../../../components/toast";
 import { jsonResponse } from "../test-fixtures";
 import { HostDriftNotice } from "./host-drift";
 
@@ -20,7 +21,9 @@ function answer(components: { name: string; state: string; files: File[] }[], st
 function show() {
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <HostDriftNotice />
+      <ToastProvider>
+        <HostDriftNotice />
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }

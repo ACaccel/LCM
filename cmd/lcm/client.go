@@ -14,7 +14,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/ACaccel/lcm/internal/client"
-	"github.com/ACaccel/lcm/internal/configsync"
+	"github.com/ACaccel/lcm/internal/docapply"
 )
 
 // Environment variables of the API client commands.
@@ -151,7 +151,7 @@ func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
 func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 
 // docFile is one document with the file it came from.
-type docFile = configsync.Document
+type docFile = docapply.Document
 
 // readDocuments reads the documents of files and directories ("-" is
 // standard input). Directories are searched recursively for *.yaml and
@@ -159,7 +159,7 @@ type docFile = configsync.Document
 func (a *app) readDocuments(paths []string) ([]docFile, error) {
 	var docs []docFile
 	add := func(name string, data []byte) {
-		docs = append(docs, configsync.SplitDocuments(name, data)...)
+		docs = append(docs, docapply.SplitDocuments(name, data)...)
 	}
 	for _, p := range paths {
 		if p == "-" {

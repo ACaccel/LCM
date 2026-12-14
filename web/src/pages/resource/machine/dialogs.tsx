@@ -1,16 +1,21 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import type { ReactNode } from "react";
 import { client, unwrap } from "../../../api/client";
 import { qk } from "../../../api/queries";
-import type { MachineMaintenancePreview, ResourceDetail } from "../../../api/types";
-import { Dialog } from "../../../components/dialog";
+import type { MachineMaintenance, MachineMaintenancePreview, ResourceDetail } from "../../../api/types";
+import { ConfirmDialog } from "../../../components/confirm-dialog";
+import type { ConfirmProgress } from "../../../components/confirm-dialog";
+import { StatusBadge } from "../../../components/status-badge";
 import { ErrorBox, Spinner } from "../../../components/ui";
+import { useNow } from "../../../hooks";
 import { actionLabel } from "../../../lib/actions";
+import { formatSpan } from "../../../lib/time";
 import { s } from "../../../strings";
-import { confirmLabel, ImpactAcknowledgement, useImpactAck } from "../impact";
+import { ImpactStatus, impactProp, useImpactAck } from "../impact";
+import { AttemptNote } from "../operations";
+import type { DurableOperation } from "../operations";
 
-const previewQuery = (machine: string, enabled: boolean) =>
+export const previewQuery = (machine: string, enabled: boolean) =>
   queryOptions({
     queryKey: [...qk.resourceMaintenance(machine), "preview"],
     queryFn: () => unwrap(client.GET("/resources/{resource}/maintenance/preview", { params: { path: { resource: machine } } })),
@@ -19,13 +24,11 @@ const previewQuery = (machine: string, enabled: boolean) =>
   });
 
 /** The known services maintenance would record; coverage stays partial. */
-export function WorkloadPreview({ preview }: { preview: MachineMaintenancePreview }) {
+export function WorkloadList({ preview }: { preview: MachineMaintenancePreview }) {
   return (
-    <section className="stack">
-      <h3>{s.machine.workloads}</h3>
-      <div className="banner warn">{s.machine.partial}</div>
+    <div className="stack tight">
       {preview.workloads.length ? (
-        <ul>
+        <ul className="plain-list">
           {preview.workloads.map((w) => (
             <li key={w.name}>
               <code>{w.name}</code> — {s.state[w.state] ?? w.state} (v{w.version})
@@ -35,39 +38,32 @@ export function WorkloadPreview({ preview }: { preview: MachineMaintenancePrevie
       ) : (
         <p>{s.machine.noWorkloads}</p>
       )}
-    </section>
-  );
-}
-
-export function ReasonField({ id, value, onChange }: { id: string; value: string; onChange: (v: string) => void }) {
-  return (
-    <div className="field">
-      <label htmlFor={id}>{s.machine.reason}</label>
-      <textarea id={id} maxLength={1000} value={value} onChange={(e) => onChange(e.target.value)} />
-      <span className="hint">{s.machine.reasonHint}</span>
+      <p className="muted small">{s.machine.partial}</p>
     </div>
   );
 }
 
-/** What the operator confirmed in a power dialog. */
-export interface PowerConfirmation {
-  reason: string;
-  confirm: string;
-  acknowledgeImpact: boolean;
+/** The maintenance a power request enters (with the workloads it records) or keeps. */
+export interface PowerMaintenance {
+  machine: string;
+  active: Pick<MachineMaintenance, "reason"> | null;
 }
 
 /**
- * The one confirmation of a power request: the target, its consequences
- * (shown once), the impact on other resources, a reason and the typed
- * resource name. The version is the one the dialog was opened at.
+ * The one confirmation of a power request: the target, its consequences, the
+ * steps, the impact on other resources, a reason and the typed resource
+ * name. The version is the one the dialog was opened at. After confirming,
+ * the same dialog follows the durable operation; closing it keeps the
+ * progress in the page's banner.
  */
 export function PowerDialog({
   resource,
   action,
   version,
   disclosure,
-  unavailable,
-  children,
+  maintenance,
+  op,
+  started,
   onConfirm,
   onClose,
 }: {
@@ -75,65 +71,71 @@ export function PowerDialog({
   action: string;
   version: number;
   disclosure: string;
-  /** Why the request cannot be sent now; empty when it can. */
-  unavailable: string;
-  children?: ReactNode;
-  onConfirm: (c: PowerConfirmation) => void;
+  maintenance?: PowerMaintenance;
+  op: DurableOperation;
+  /** The request was confirmed: show its progress instead of the form. */
+  started: boolean;
+  onConfirm: (c: { reason: string; confirm: string; acknowledgeImpact: boolean }) => void;
   onClose: () => void;
 }) {
-  const [reason, setReason] = useState("");
-  const [typed, setTyped] = useState("");
   const impact = useImpactAck(resource.name, action);
-  const ready = !!reason.trim() && typed === resource.name && impact.ready && !unavailable;
-  return (
-    <Dialog
-      title={actionLabel(action)}
-      onClose={onClose}
-      footer={
-        <>
-          <button type="button" className="btn" onClick={onClose}>
-            {s.common.cancel}
-          </button>
-          <button
-            type="button"
-            className="btn danger solid"
-            disabled={!ready}
-            onClick={() => onConfirm({ reason: reason.trim(), confirm: typed, acknowledgeImpact: impact.acknowledged })}
-          >
-            {confirmLabel(s.common.confirm, actionLabel(action), impact)}
-          </button>
-        </>
+  const entering = !!maintenance && !maintenance.active;
+  const preview = useQuery(previewQuery(maintenance?.machine ?? "", entering));
+  const verb = actionLabel(action);
+  const workloads = preview.data?.workloads.length ?? 0;
+  const steps = [
+    ...(maintenance ? [maintenance.active ? s.machine.keepsMaintenance(maintenance.active.reason) : s.rd.power.stepEnter(workloads)] : []),
+    s.rd.power.stepRequest(verb),
+    s.rd.power.stepAfter(action),
+  ];
+  const attempt = op.attempt;
+  const data = op.operation.data;
+  const submitted = attempt?.phase === "accepted" || !!data;
+  const finished = attempt?.phase === "rejected" || (!!data && !data.unresolved);
+  const succeeded = data?.state === "succeeded";
+  const now = useNow(started && !finished);
+  const progress: ConfirmProgress | undefined = started
+    ? {
+        status: <StatusBadge outcome={!finished ? "running" : succeeded ? "succeeded" : data ? "ended" : "failed"} pill />,
+        note: (
+          <span className="stack tight">
+            <span>{data ? s.rd.dialog.startedAgo(formatSpan(now - Date.parse(data.createdAt))) : s.rd.power.submitting}</span>
+            <AttemptNote op={op} />
+          </span>
+        ),
+        steps: [
+          { label: s.rd.power.stepRequest(verb), state: submitted ? "done" : op.mutation.isError ? "failed" : "running" },
+          { label: s.rd.power.stepAfter(action), state: !submitted ? "pending" : finished ? (succeeded ? "done" : "failed") : "running" },
+        ],
+        finished,
       }
-    >
-      <div className="stack">
-        <p>
-          {s.operation.target}: <strong>{resource.name}</strong> / <code>{resource.id}</code> / {s.config.version(version)}
-        </p>
-        <div className="banner warn">{disclosure}</div>
-        {children}
-        <ImpactAcknowledgement state={impact} />
-        {unavailable && <p className="meta">{unavailable}</p>}
-        <ReasonField id="power-reason" value={reason} onChange={setReason} />
-        <div className="field">
-          <label htmlFor="power-confirm">{s.machine.confirmName(resource.name)}</label>
-          <input id="power-confirm" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} />
-        </div>
-      </div>
-    </Dialog>
-  );
-}
-
-/** The maintenance a machine power request enters, or the active one it keeps. */
-export function PowerMaintenance({ machine, active }: { machine: string; active: { reason: string } | null | undefined }) {
-  const preview = useQuery(previewQuery(machine, !active));
-  if (active) return <p>{s.machine.keepsMaintenance(active.reason)}</p>;
+    : undefined;
   return (
-    <>
-      <p>{s.machine.entersMaintenance}</p>
-      <ErrorBox error={preview.error} />
-      {preview.isPending && <Spinner />}
-      {preview.data && <WorkloadPreview preview={preview.data} />}
-    </>
+    <ConfirmDialog
+      title={s.rd.dialog.titleOf(verb, resource.name)}
+      tier="typed"
+      typedName={resource.name}
+      confirmLabel={s.rd.dialog.confirmVerb(verb)}
+      busy={op.mutation.isPending}
+      disabled={!impact.ready || (entering && !preview.data)}
+      error={op.mutation.error ?? op.storageError}
+      progress={progress}
+      steps={steps}
+      impact={impactProp(impact, preview.data && <WorkloadList preview={preview.data} />, workloads)}
+      onConfirm={({ reason }) => onConfirm({ reason, confirm: resource.name, acknowledgeImpact: impact.acknowledged })}
+      onClose={onClose}
+      body={
+        <div className="stack">
+          <div className="rd-notice bad">{disclosure}</div>
+          <ErrorBox error={preview.error} />
+          {entering && preview.isPending && <Spinner />}
+          <ImpactStatus ack={impact} />
+          <p className="muted small">
+            {s.operation.target}: <strong>{resource.name}</strong> / {s.config.version(version)}
+          </p>
+        </div>
+      }
+    />
   );
 }
 
@@ -145,21 +147,20 @@ export function PowerMaintenance({ machine, active }: { machine: string; active:
 export function MaintenanceDialog({ machine, exit, onClose }: { machine: Pick<ResourceDetail, "name" | "version">; exit: boolean; onClose: () => void }) {
   const preview = useQuery(previewQuery(machine.name, !exit));
   const [baseVersion] = useState(machine.version);
-  const [reason, setReason] = useState("");
   const qc = useQueryClient();
   const mutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (reason: string) =>
       exit
         ? unwrap(
             client.POST("/resources/{resource}/maintenance/exit", {
               params: { path: { resource: machine.name }, header: { "If-Match": String(baseVersion) } },
-              body: { reason: reason.trim() },
+              body: { reason },
             }),
           )
         : unwrap(
             client.POST("/resources/{resource}/maintenance", {
               params: { path: { resource: machine.name }, header: { "If-Match": String(baseVersion) } },
-              body: { reason: reason.trim(), previewHash: preview.data?.hash ?? "" },
+              body: { reason, previewHash: preview.data?.hash ?? "" },
             }),
           ),
     onSuccess: () => {
@@ -167,39 +168,28 @@ export function MaintenanceDialog({ machine, exit, onClose }: { machine: Pick<Re
       onClose();
     },
   });
+  const verb = actionLabel(exit ? "maintenance-exit" : "maintenance-enter");
+  const workloads = preview.data?.workloads.length ?? 0;
   return (
-    <Dialog
-      title={actionLabel(exit ? "maintenance-exit" : "maintenance-enter")}
+    <ConfirmDialog
+      title={s.rd.dialog.titleOf(verb, machine.name)}
+      tier="reason"
+      confirmLabel={s.rd.dialog.confirmVerb(verb)}
+      busy={mutation.isPending}
+      disabled={!exit && !preview.data}
+      error={mutation.error}
+      steps={exit ? undefined : [s.rd.maintenance.stepEnter(workloads), s.rd.maintenance.stepKeep]}
+      impact={exit || !preview.data ? undefined : { count: 0, tone: "warn", content: <WorkloadList preview={preview.data} /> }}
+      onConfirm={({ reason }) => mutation.mutate(reason)}
       onClose={() => !mutation.isPending && onClose()}
-      footer={
-        <>
-          <button type="button" className="btn" disabled={mutation.isPending} onClick={onClose}>
-            {s.common.cancel}
-          </button>
-          <button type="button" className="btn primary" disabled={mutation.isPending || !reason.trim() || (!exit && !preview.data)} onClick={() => mutation.mutate()}>
-            {s.common.confirm}
-          </button>
-        </>
+      body={
+        <div className="stack">
+          <p>{exit ? s.machine.exitNote : s.machine.maintenanceNote}</p>
+          {!exit && <ErrorBox error={preview.error} />}
+          {!exit && preview.isPending && <Spinner />}
+        </div>
       }
-    >
-      <div className="stack">
-        <p>
-          {s.operation.target}: <strong>{machine.name}</strong>
-        </p>
-        {exit ? (
-          <p>{s.machine.exitNote}</p>
-        ) : (
-          <>
-            <p>{s.machine.maintenanceNote}</p>
-            <ErrorBox error={preview.error} />
-            {preview.isPending && <Spinner />}
-            {preview.data && <WorkloadPreview preview={preview.data} />}
-          </>
-        )}
-        <ReasonField id="maintenance-reason" value={reason} onChange={setReason} />
-        <ErrorBox error={mutation.error} />
-      </div>
-    </Dialog>
+    />
   );
 }
 
@@ -210,15 +200,13 @@ export function MaintenanceDialog({ machine, exit, onClose }: { machine: Pick<Re
  */
 export function IdentityRebindDialog({ machine, onClose }: { machine: Pick<ResourceDetail, "name" | "id" | "version">; onClose: () => void }) {
   const [baseVersion] = useState(machine.version);
-  const [reason, setReason] = useState("");
-  const [typed, setTyped] = useState("");
   const qc = useQueryClient();
   const mutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (reason: string) =>
       unwrap(
         client.POST("/resources/{resource}/identity/rebind", {
           params: { path: { resource: machine.name }, header: { "If-Match": String(baseVersion) } },
-          body: { reason: reason.trim(), confirm: typed },
+          body: { reason, confirm: machine.name },
         }),
       ),
     onSuccess: () => {
@@ -226,39 +214,26 @@ export function IdentityRebindDialog({ machine, onClose }: { machine: Pick<Resou
       onClose();
     },
   });
+  const verb = actionLabel("rebind-identity");
   return (
-    <Dialog
-      title={actionLabel("rebind-identity")}
+    <ConfirmDialog
+      title={s.rd.dialog.titleOf(verb, machine.name)}
+      tier="typed"
+      typedName={machine.name}
+      confirmLabel={s.rd.dialog.confirmVerb(verb)}
+      busy={mutation.isPending}
+      error={mutation.error}
+      onConfirm={({ reason }) => mutation.mutate(reason)}
       onClose={() => !mutation.isPending && onClose()}
-      footer={
-        <>
-          <button type="button" className="btn" disabled={mutation.isPending} onClick={onClose}>
-            {s.common.cancel}
-          </button>
-          <button
-            type="button"
-            className="btn danger solid"
-            disabled={mutation.isPending || !reason.trim() || typed !== machine.name}
-            onClick={() => mutation.mutate()}
-          >
-            {s.common.confirm}
-          </button>
-        </>
-      }
-    >
-      <div className="stack">
-        <p>
-          {s.operation.target}: <strong>{machine.name}</strong> / <code>{machine.id}</code> / {s.config.version(baseVersion)}
-        </p>
-        <p>{s.machine.identityNote}</p>
-        <div className="banner warn">{s.machine.identityEffects}</div>
-        <ReasonField id="identity-reason" value={reason} onChange={setReason} />
-        <div className="field">
-          <label htmlFor="identity-confirm">{s.machine.confirmName(machine.name)}</label>
-          <input id="identity-confirm" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} />
+      body={
+        <div className="stack">
+          <p className="muted small">
+            {s.operation.target}: <strong>{machine.name}</strong> / <code>{machine.id}</code> / {s.config.version(baseVersion)}
+          </p>
+          <p>{s.machine.identityNote}</p>
+          <div className="rd-notice warn">{s.machine.identityEffects}</div>
         </div>
-        <ErrorBox error={mutation.error} />
-      </div>
-    </Dialog>
+      }
+    />
   );
 }

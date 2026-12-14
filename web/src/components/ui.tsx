@@ -3,21 +3,17 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import { isApiError } from "../api/client";
 import type { StatusView } from "../lib/status";
 import { s } from "../strings";
+import { StatusBadge } from "./status-badge";
 
+/** A status view as a pill; new code uses `StatusBadge` with a state or outcome directly. */
 export function Pill({ view, title }: { view: StatusView; title?: string }) {
-  return (
-    <span className={`pill ${view.tone}`} title={title}>
-      <span className="icon" aria-hidden="true">
-        {view.icon}
-      </span>
-      {view.label}
-    </span>
-  );
+  return <StatusBadge tone={view.tone === "neutral" ? "off" : view.tone} label={view.label} pill title={title} />;
 }
 
+/** A small neutral label such as an object's type. */
 export function Tag({ children, title }: { children: ReactNode; title?: string }) {
   return (
-    <span className="pill neutral" title={title}>
+    <span className="ui-tag" title={title}>
       {children}
     </span>
   );
@@ -92,18 +88,6 @@ export function Field({
       <label htmlFor={htmlFor}>{label}</label>
       {children}
       {hint && <span className="hint">{hint}</span>}
-    </div>
-  );
-}
-
-export function PageHead({ title, children, meta }: { title: ReactNode; children?: ReactNode; meta?: ReactNode }) {
-  return (
-    <div className="page-head">
-      <div>
-        <h1>{title}</h1>
-        {meta}
-      </div>
-      {children && <div className="row">{children}</div>}
     </div>
   );
 }

@@ -144,12 +144,15 @@ type ApplyRequest struct {
 	Reason      string `json:"reason"`
 }
 type Operation struct {
-	Seq             int64     `json:"seq"`
-	ID              string    `json:"id"`
-	Action          string    `json:"action"`
-	State           string    `json:"state"`
-	Reason          string    `json:"reason"`
-	Actor           string    `json:"actor"`
+	Seq    int64  `json:"seq"`
+	ID     string `json:"id"`
+	Action string `json:"action"`
+	State  string `json:"state"`
+	Reason string `json:"reason"`
+	Actor  string `json:"actor"`
+	// ActorName is Actor resolved to an account or token name for display.
+	// The API fills it on the way out; it is never stored.
+	ActorName       string    `json:"actorName,omitempty"`
 	CreatedAt       time.Time `json:"createdAt"`
 	UpdatedAt       time.Time `json:"updatedAt"`
 	Result          string    `json:"result"`

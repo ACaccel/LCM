@@ -1,397 +1,113 @@
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
-import { client, unwrap, yamlBody } from "../api/client";
-import { archivesQuery, overviewQuery, qk, resourceQuery, resourcesQuery, resourceTypesQuery } from "../api/queries";
-import type { ActionName, ResourceSummary, ResourceType, ResourceTypeName } from "../api/types";
-import { ActionMenu } from "../components/action-menu";
-import type { MenuItem } from "../components/action-menu";
-import { PhasePill, TypeTag } from "../components/badges";
-import { ChipFilter } from "../components/chip-filter";
-import type { Chip } from "../components/chip-filter";
-import { Dialog } from "../components/dialog";
-import { SortTh, useSort } from "../components/sort-header";
-import { StatusLine } from "../components/status-line";
-import { useToast } from "../components/toast";
-import { Async, Empty, ErrorBox, Field, PageHead, Tag } from "../components/ui";
-import { ValidationReport } from "../components/validation";
-import { YamlEditor } from "../components/yaml-editor-lazy";
-import { AddResourceDialog } from "./add-resource";
-import { BULK_ACTIONS, BulkActionDialog } from "./bulk-action-dialog";
-import { TopologyView } from "./topology";
-import { actionLabel } from "../lib/actions";
-import { formatDateTime, formatTime, shortVersion, startOfDay } from "../lib/format";
-import { nameMatches, sortRows } from "../lib/list";
-import { isRemote, usedPercent } from "../lib/machine";
-import type { StatusView } from "../lib/status";
-import { resourceSkeleton } from "../lib/templates";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router";
+import { attentionQuery, overviewQuery, resourceQuery, resourcesQuery, resourceTypesQuery } from "../api/queries";
+import type { ResourceType, ResourceTypeName } from "../api/types";
+import { EmptyState } from "../components/empty-state";
+import { FilterChips, Segmented } from "../components/filter-chips";
+import type { Chip } from "../components/filter-chips";
+import { MoreMenu } from "../components/more-menu";
+import { PageHeader } from "../components/page-header";
+import { Async, ErrorBox, Field } from "../components/ui";
+import { translate } from "../lib/messages";
+import { matchesQuery, observationOf, serviceMetrics } from "../lib/resource-list";
+import { countProblems, factsOfSummary, resourceState } from "../lib/resource-status";
+import { startOfDay } from "../lib/format";
 import { s } from "../strings";
-import { hasProblem, mergedStatus, monitorOnly, whenText } from "./resource/summary";
-
-const DASH = "—";
+import { AddResourceDialog } from "./add-resource";
+import { BulkBar } from "./bulk-bar";
+import { ImportYamlDialog } from "./import-yaml-dialog";
+import { ArchiveList, ResourceTable } from "./resource-table";
+import type { ListRow } from "./resource-table";
+import { TopologyView } from "./topology";
 
 type ChipValue = "all" | "problems" | ResourceTypeName;
-type View = "list" | "topology";
+type View = "list" | "graph";
 
-const phases = ["retired"] as const;
-
-const resourceSortKeys = ["name", "status", "version"] as const;
-type ResourceSortKey = (typeof resourceSortKeys)[number];
-
-/** Problems sort first: down and failed before degraded, then everything else. */
-function statusRank(r: ResourceSummary): number {
-  if (!hasProblem(r)) return 3;
-  return r.health === "down" || r.state === "failed" || r.state === "offline" ? 0 : 1;
-}
-
-const resourceSort: Record<ResourceSortKey, (r: ResourceSummary) => string | number> = {
-  name: (r) => r.name,
-  // The name breaks ties, so the default order is problems first, then A to Z.
-  status: (r) => `${statusRank(r)}:${r.name}`,
-  version: (r) => r.deployedVersion,
-};
+/** The order groups take when the server has not described the types yet. */
+const DEFAULT_ORDER: readonly ResourceTypeName[] = ["service", "machine", "router"];
 
 function isType(types: readonly ResourceType[] | undefined, v: string): v is ResourceTypeName {
   return !!types?.some((t) => t.type === v);
 }
 
-const DOT: Record<StatusView["tone"], string> = { ok: "d-ok", warn: "d-warn", bad: "d-bad", info: "d-info", neutral: "d-neutral" };
-
-/** One dot and one word; both a state and a health only when they disagree. */
-function StatusCell({ r }: { r: ResourceSummary }) {
-  return (
-    <span className="status-cell">
-      {mergedStatus(r).map((v) => (
-        <span key={v.label} className="status-item">
-          <span className={`dot ${DOT[v.tone]}`} aria-hidden="true" />
-          {v.label}
-        </span>
-      ))}
-    </span>
-  );
-}
-
-/** Service actions the row menu opens on the detail page, where the confirmation and impact dialogs live. */
-const ROW_ACTIONS: readonly ActionName[] = ["deploy", "restart", "stop", "backup"];
-
-function ResourceRow({
-  r,
-  activity,
-  batch,
-  selected,
-  onToggle,
-}: {
-  r: ResourceSummary;
-  activity: string;
-  batch: boolean;
-  selected: boolean;
-  onToggle: (name: string) => void;
-}) {
-  const navigate = useNavigate();
-  const service = r.type === "service";
-  const href = `/resources/${encodeURIComponent(r.name)}`;
-  const items: MenuItem[] = [{ key: "open", label: s.resources.openDetails, onSelect: () => void navigate(href) }];
-  if (service && r.phase === "managed" && !monitorOnly(r)) {
-    for (const a of ROW_ACTIONS) {
-      items.push({ key: a, label: `${actionLabel(a)}…`, onSelect: () => void navigate(`${href}/overview?action=${a}`) });
-    }
-  }
-  return (
-    <tr>
-      {batch && (
-        <td>
-          <input
-            type="checkbox"
-            checked={selected}
-            disabled={!service || r.phase !== "managed"}
-            title={service ? undefined : s.bulk.onlyServices}
-            aria-label={s.bulk.selectRow(r.name)}
-            onChange={() => onToggle(r.name)}
-          />
-        </td>
-      )}
-      <td>
-        <Link to={href}>{r.name}</Link>
-        <span className="name-tags">
-          {r.phase !== "managed" && <PhasePill phase={r.phase} />}
-          {monitorOnly(r) && <Tag title={s.resources.monitorOnlyHint}>{s.resources.monitorOnly}</Tag>}
-          {!service && <Tag>{s.resourceType[r.type]}</Tag>}
-          {isRemote(r) && <Tag title={s.resources.remoteHint}>{s.resources.remote}</Tag>}
-        </span>
-      </td>
-      <td>
-        <StatusCell r={r} />
-      </td>
-      <td>{r.deployedVersion ? <code>{shortVersion(r.deployedVersion)}</code> : <span className="meta">{DASH}</span>}</td>
-      <td>{activity || <span className="meta">{DASH}</span>}</td>
-      <td className="row-menu">
-        <ActionMenu compact items={items} label={s.resources.rowActions(r.name)} />
-      </td>
-    </tr>
-  );
-}
-
-function ArchiveList({ type, search }: { type: ResourceTypeName | undefined; search: string }) {
-  const q = useQuery(archivesQuery(type));
-  return (
-    <Async q={q}>
-      {(items) => {
-        const shown = items.filter((r) => nameMatches(r.name, search));
-        return shown.length === 0 ? (
-          <Empty>{s.resources.emptyArchives}</Empty>
-        ) : (
-          <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>{s.resources.columns.name}</th>
-                  <th>{s.resources.columns.type}</th>
-                  <th>{s.common.version}</th>
-                  <th>{s.resources.columns.archivedAt}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map((r) => (
-                  <tr key={r.id}>
-                    <td>
-                      <Link to={`/resources/${encodeURIComponent(`@${r.id}`)}`}>{r.name}</Link>
-                      <div className="meta">
-                        <code>{r.id}</code>
-                      </div>
-                    </td>
-                    <td>
-                      <TypeTag type={r.type} adapter={r.adapter} />
-                    </td>
-                    <td>{s.config.version(r.version)}</td>
-                    <td>{formatDateTime(r.updatedAt)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        );
-      }}
-    </Async>
-  );
-}
-
-/**
- * Two steps: the type and adapter come from `/resource-types`, then the
- * document is edited as YAML and validated by the server. Nothing about the
- * config fields is decided here.
- */
-function CreateDialog({ types, initialType, onClose }: { types: ResourceType[]; initialType: ResourceTypeName | undefined; onClose: () => void }) {
-  const first = types.find((t) => t.type === initialType) ?? types[0];
-  const [type, setType] = useState<ResourceTypeName | undefined>(first?.type);
-  const [adapter, setAdapter] = useState(first?.adapters[0] ?? "");
-  const [text, setText] = useState<string | null>(null);
-  const qc = useQueryClient();
-  const navigate = useNavigate();
-  const toast = useToast();
-  const descriptor = types.find((t) => t.type === type);
-
-  const validate = useMutation({
-    mutationFn: () => unwrap(client.POST("/validate", { body: (text ?? "") as never, ...yamlBody })),
-  });
-  const create = useMutation({
-    mutationFn: () => unwrap(client.POST("/resources", { body: (text ?? "") as never, ...yamlBody })),
-    onSuccess: (doc) => {
-      void qc.invalidateQueries({ queryKey: qk.resourcesAll() });
-      toast.success(s.resources.created);
-      onClose();
-      void navigate(`/resources/${encodeURIComponent(doc.name)}`);
-    },
-  });
-
-  function pickType(next: string) {
-    const t = types.find((x) => x.type === next);
-    setType(t?.type);
-    setAdapter(t?.adapters[0] ?? "");
-  }
-
-  const editing = text !== null;
-  return (
-    <Dialog
-      title={s.resources.createTitle}
-      wide
-      onClose={onClose}
-      dirty={editing || type !== first?.type || adapter !== (first?.adapters[0] ?? "")}
-      pending={create.isPending}
-      footer={
-        <>
-          <button type="button" className="btn" onClick={onClose}>
-            {s.common.cancel}
-          </button>
-          {editing ? (
-            <>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => {
-                  setText(null);
-                  validate.reset();
-                  create.reset();
-                }}
-              >
-                {s.common.back}
-              </button>
-              <button type="button" className="btn" disabled={validate.isPending} onClick={() => validate.mutate()}>
-                {s.resources.validate}
-              </button>
-              <button type="button" className="btn primary" disabled={create.isPending} onClick={() => create.mutate()}>
-                {s.common.create}
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              className="btn primary"
-              disabled={!descriptor || !adapter}
-              onClick={() => descriptor && setText(resourceSkeleton(descriptor.type, adapter, descriptor.needsConnection))}
-            >
-              {s.common.next}
-            </button>
-          )}
-        </>
-      }
-    >
-      {editing ? (
-        <div className="stack">
-          {descriptor?.needsConnection && <p className="meta">{s.resources.connectionHelp}</p>}
-          <YamlEditor value={text} onChange={setText} ariaLabel={s.common.resourceYaml} />
-          {validate.data && <ValidationReport {...validate.data} />}
-          <ErrorBox error={validate.error ?? create.error} />
-        </div>
-      ) : (
-        <div className="stack">
-          <Field label={s.resources.chooseType} htmlFor="new-type" hint={descriptor?.description}>
-            <select id="new-type" value={type ?? ""} onChange={(e) => pickType(e.target.value)} data-autofocus>
-              {types.map((t) => (
-                <option key={t.type} value={t.type}>
-                  {s.resourceType[t.type]} ({t.type})
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label={s.resources.chooseAdapter} htmlFor="new-adapter">
-            <select id="new-adapter" value={adapter} onChange={(e) => setAdapter(e.target.value)}>
-              {(descriptor?.adapters ?? []).map((a) => (
-                <option key={a} value={a}>
-                  {a}
-                </option>
-              ))}
-            </select>
-          </Field>
-        </div>
-      )}
-    </Dialog>
-  );
-}
-
-/** Rows a bulk action can select: managed services, the only resources group actions run on. */
-const selectable = (r: ResourceSummary) => r.type === "service" && r.phase === "managed";
-
-/**
- * Selection and launcher of bulk actions. Services are checked in the table
- * or picked by a label; the dialog then previews the ordered plan before
- * anything runs.
- */
-function BulkBar({ shown, selected, setSelected }: { shown: ResourceSummary[]; selected: Set<string>; setSelected: (next: Set<string>) => void }) {
-  const [action, setAction] = useState<ActionName>(BULK_ACTIONS[0] ?? "start");
-  const [labelText, setLabelText] = useState("");
-  const [open, setOpen] = useState(false);
-  const [labelError, setLabelError] = useState(false);
-
-  function selectByLabel() {
-    const [k, v] = labelText.trim().split("=", 2);
-    if (!k || v === undefined) {
-      setLabelError(true);
-      return;
-    }
-    setLabelError(false);
-    const next = new Set(selected);
-    for (const r of shown) if (selectable(r) && r.labels[k] === v) next.add(r.name);
-    setSelected(next);
-  }
-
-  return (
-    <div className="bulk-bar row" role="group" aria-label={s.bulk.bar}>
-      <div className="field">
-        <label htmlFor="bulk-label">{s.bulk.byLabel}</label>
-        <div className="row tight">
-          <input
-            id="bulk-label"
-            type="text"
-            value={labelText}
-            placeholder="tier=web"
-            aria-invalid={labelError || undefined}
-            onChange={(e) => {
-              setLabelText(e.target.value);
-              setLabelError(false);
-            }}
-          />
-          <button type="button" className="btn small" onClick={selectByLabel}>
-            {s.bulk.selectByLabel}
-          </button>
-        </div>
-        {labelError && <span className="hint">{s.bulk.labelHint}</span>}
-      </div>
-      {selected.size > 0 && (
-        <>
-          <span>{s.bulk.selected(selected.size)}</span>
-          <div className="field">
-            <label htmlFor="bulk-action">{s.bulk.action}</label>
-            <select id="bulk-action" value={action} onChange={(e) => setAction(e.target.value as ActionName)}>
-              {BULK_ACTIONS.map((a) => (
-                <option key={a} value={a}>
-                  {s.actionName[a] ?? a}
-                </option>
-              ))}
-            </select>
-          </div>
-          <button type="button" className="btn primary" onClick={() => setOpen(true)}>
-            {s.bulk.preview}
-          </button>
-          <button type="button" className="btn" onClick={() => setSelected(new Set())}>
-            {s.bulk.clear}
-          </button>
-        </>
-      )}
-      {open && <BulkActionDialog names={[...selected].sort()} action={action} onClose={() => setOpen(false)} />}
-    </div>
-  );
-}
+/** How many retired names the closed line spells out before it says "…". */
+const FOLD_NAMES = 3;
 
 export function ResourcesPage() {
   const [params, setParams] = useSearchParams();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [batch, setBatch] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  // The graph view was once `view=topology`; old links keep working.
+  const legacyView = params.get("view") === "topology";
+  useEffect(() => {
+    if (!legacyView) return;
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set("view", "graph");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [legacyView, setParams]);
+
   const types = useQuery(resourceTypesQuery());
   const rawType = params.get("type") ?? "";
   const type = isType(types.data, rawType) ? rawType : undefined;
   const search = params.get("q") ?? "";
   const label = params.get("label") ?? "";
-  const phase = (phases as readonly string[]).includes(params.get("phase") ?? "") ? (params.get("phase") as (typeof phases)[number]) : undefined;
+  const retiredView = params.get("phase") === "retired";
   const onlyProblems = params.get("problems") === "1";
   const archived = params.get("archived") === "1";
-  const view: View = params.get("view") === "topology" ? "topology" : "list";
+  const view: View = params.get("view") === "graph" ? "graph" : "list";
   const create = params.get("create") ?? "";
-  const { sort, toggle: toggleSort } = useSort(resourceSortKeys, { key: "status", dir: "asc" });
+  const listing = !archived && view === "list";
 
   const labels = label
     .split(",")
     .map((x) => x.trim())
     .filter(Boolean);
   // Type and problem filters run in the page, so the chips can count every type.
-  const q = useQuery({
-    ...resourcesQuery({ label: labels, phase }),
-    enabled: !archived && view === "list",
-  });
-  // Latest deployment times come with the overview; a machine's usage from its own status.
-  const overview = useQuery({ ...overviewQuery(startOfDay()), enabled: !archived && view === "list" });
-  const machines = (q.data ?? []).filter((r) => r.type === "machine" && r.phase === "managed");
-  const machineDetails = useQueries({ queries: machines.map((m) => resourceQuery(m.name)) });
+  const list = useQuery({ ...resourcesQuery({ label: labels }), enabled: listing });
+  // Availability and the latest activity of every resource come in one request.
+  const overview = useQuery({ ...overviewQuery(startOfDay()), enabled: listing });
+  const attention = useQuery({ ...attentionQuery(), enabled: listing });
+
+  const items = list.data;
+  const managed = useMemo(() => (items ?? []).filter((r) => r.phase === "managed"), [items]);
+  const retired = useMemo(() => (items ?? []).filter((r) => r.phase === "retired"), [items]);
+  const scope = retiredView ? retired : managed;
+  // A machine's or router's figures come from its own status; the list summary has none.
+  const observed = managed.filter((r) => r.type === "machine" || r.type === "router");
+  const details = useQueries({ queries: observed.map((r) => resourceQuery(r.name)) });
+
+  const rowsOf = (): ListRow[] => {
+    const cards = new Map((overview.data?.resources ?? []).map((c) => [c.name, c]));
+    const reasons = new Map((overview.data?.attention ?? []).map((a) => [a.name, a.reasons.map(translate).join(s.punct.clauses)]));
+    const incidents = new Map<string, number>();
+    for (const item of attention.data?.items ?? []) {
+      if (item.kind === "security" && item.machineId) incidents.set(item.machineId, (incidents.get(item.machineId) ?? 0) + 1);
+    }
+    const detailOf = new Map(observed.map((r, i) => [r.name, details[i]?.data]));
+    return scope.map((r): ListRow => {
+      const found = reasons.get(r.name) ?? "";
+      const state = resourceState({ ...factsOfSummary(r), reasons: found ? [found] : undefined });
+      const card = cards.get(r.name);
+      const observation = observationOf(detailOf.get(r.name));
+      return {
+        r,
+        state,
+        reason: state.problem ? state.reason : "",
+        metrics: r.type === "service" ? serviceMetrics(r.deployedVersion, card?.uptime) : (observation?.metrics ?? ""),
+        last: card?.lastActivity ? { message: card.lastActivity.summaryMessage, time: card.lastActivity.time } : null,
+        observation,
+        incidents: r.type === "machine" ? (incidents.get(r.id) ?? 0) : 0,
+      };
+    });
+  };
+  const rows = rowsOf();
 
   function set(key: string, value: string) {
     const next = new URLSearchParams(params);
@@ -428,39 +144,27 @@ export function ResourcesPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const lastDeployed = new Map((overview.data?.resources ?? []).map((r) => [r.name, r.lastDeployedAt]));
-  const usage = new Map(
-    machineDetails.flatMap((d, i) => {
-      const snap = d.data?.machine?.status?.snapshot;
-      const name = machines[i]?.name;
-      if (!snap || !name || snap.cpuPercent === null) return [];
-      const mem = usedPercent(snap.memoryTotal, snap.memoryAvailable);
-      return mem === null ? [] : [[name, s.resources.activity.usage(`${Math.round(snap.cpuPercent)}%`, `${Math.round(mem)}%`)] as const];
-    }),
+  const problems = countProblems(managed.map(factsOfSummary));
+  const summary = items && (
+    <>
+      {s.resources.summary.total(managed.length)}
+      {s.punct.comma}
+      {problems.problems > 0 ? <b className={problems.bad > 0 ? "rl-bad" : "rl-warn"}>{s.resources.summary.problems(problems.problems)}</b> : s.resources.summary.none}
+    </>
   );
-  const activityOf = (r: ResourceSummary): string => {
-    if (r.type === "machine") return usage.get(r.name) ?? "";
-    const at = lastDeployed.get(r.name);
-    return at ? s.resources.activity.deployed(whenText(at, formatTime)) : "";
-  };
 
-  const createMenu: MenuItem[] = [
-    { key: "wizard", label: s.onboard.title, onSelect: () => set("create", "1") },
-    { key: "yaml", label: s.onboard.importYaml, onSelect: () => set("create", "yaml") },
-  ];
-  const filtersActive = !!label || !!phase || archived || batch;
-
-  const chips = (items: readonly ResourceSummary[] | undefined): Chip<ChipValue>[] => {
-    const count = (f: (r: ResourceSummary) => boolean) => (items ? items.filter(f).length : undefined);
-    const typed = (types.data ?? []).map((t) => ({ value: t.type as ChipValue, label: s.resources.chips[t.type], count: count((r) => r.type === t.type) }));
+  const chips = (): Chip<ChipValue>[] => {
+    const count = (f: (x: ListRow) => boolean) => (list.data ? rows.filter(f).length : undefined);
+    const typed = (types.data ?? []).map((t) => ({ value: t.type as ChipValue, label: s.resources.chips[t.type], count: count((x) => x.r.type === t.type) }));
     return [
-      { value: "all", label: s.resources.chips.all, count: items?.length },
+      { value: "all", label: s.resources.chips.all, count: list.data ? rows.length : undefined },
+      ...(list.data ? [{ value: "problems" as ChipValue, label: s.resources.chips.problems, count: count((x) => x.state.problem) }] : []),
       // Only the types that have resources get a chip.
       ...typed.filter((c) => c.count === undefined || c.count > 0),
-      ...(items ? [{ value: "problems" as ChipValue, label: s.resources.chips.problems, count: count(hasProblem) }] : []),
     ];
   };
 
+  const filtersActive = !!label || retiredView || archived;
   const more = (
     <div className="stack">
       {!archived && (
@@ -469,7 +173,7 @@ export function ResourcesPage() {
             <input id="f-label" type="search" value={label} placeholder="tier=web" onChange={(e) => set("label", e.target.value)} />
           </Field>
           <label className="check">
-            <input type="checkbox" checked={phase === "retired"} onChange={(e) => set("phase", e.target.checked ? "retired" : "")} />
+            <input type="checkbox" checked={retiredView} onChange={(e) => set("phase", e.target.checked ? "retired" : "")} />
             {s.resources.retiredOnly}
           </label>
         </>
@@ -478,109 +182,142 @@ export function ResourcesPage() {
         <input type="checkbox" checked={archived} onChange={(e) => set("archived", e.target.checked ? "1" : "")} />
         {s.resources.archived}
       </label>
-      {!archived && (
-        <label className="check" title={s.bulk.modeHint}>
-          <input type="checkbox" checked={batch} onChange={(e) => setBatchMode(e.target.checked)} />
-          {s.bulk.mode}
-        </label>
-      )}
     </div>
   );
 
-  const viewToggle = (
-    <div className="chip-row" role="group" aria-label={s.resources.view.label}>
-      {(["list", "topology"] as const).map((v) => (
-        <button key={v} type="button" className="chip" aria-pressed={view === v} onClick={() => set("view", v === "list" ? "" : v)}>
-          {s.resources.view[v]}
-        </button>
-      ))}
-    </div>
+  const switcher = (
+    <Segmented
+      label={s.resources.view.label}
+      value={view}
+      options={[
+        { value: "list", label: s.resources.view.list },
+        { value: "graph", label: s.resources.view.graph },
+      ]}
+      onChange={(v) => set("view", v === "list" ? "" : v)}
+    />
   );
 
   const active: ChipValue = onlyProblems ? "problems" : (type ?? "all");
-  return (
-    <div className="page">
-      <PageHead title={s.resources.title}>
-        <input ref={searchRef} className="head-search" type="search" aria-label={s.resources.search} placeholder={s.resources.searchPlaceholder} value={search} onChange={(e) => set("q", e.target.value)} />
-        {types.isSuccess ? (
-          <ActionMenu items={createMenu} label={s.resources.create} />
-        ) : (
-          <button type="button" className="btn" disabled>
-            {s.resources.create} ▾
-          </button>
-        )}
-      </PageHead>
-      <ErrorBox error={types.error ? new Error(s.resources.typeLoadFailed) : null} onRetry={() => void types.refetch()} />
-      {view === "topology" ? (
+  const retiredFold = (
+    <div className="rl-foot">
+      {retiredView ? (
         <>
-          <div className="chip-filter">
-            <div className="chip-trailing">{viewToggle}</div>
+          <span className="muted">{s.resources.retired.showing(retired.length)}</span>
+          <button type="button" className="btn link small" onClick={() => set("phase", "")}>
+            {s.resources.retired.back}
+          </button>
+        </>
+      ) : (
+        retired.length > 0 && (
+          <button type="button" className="rl-fold" aria-expanded="false" onClick={() => set("phase", "retired")}>
+            {s.resources.retired.fold(retired.length, retired.slice(0, FOLD_NAMES).map((r) => r.name).join(s.punct.list) + (retired.length > FOLD_NAMES ? "…" : ""))}
+          </button>
+        )
+      )}
+      <span className="grow" />
+      <button type="button" className="btn link small" onClick={() => set("archived", "1")}>
+        {s.resources.retired.archives}
+      </button>
+    </div>
+  );
+
+  return (
+    <div className="page rl">
+      <PageHeader
+        title={s.resources.title}
+        summary={summary}
+        actions={
+          <>
+            <MoreMenu items={[{ key: "yaml", label: s.resources.importYaml, onSelect: () => set("create", "yaml") }]} />
+            <button type="button" className="btn primary" disabled={!types.isSuccess} onClick={() => set("create", "1")}>
+              {s.resources.create}
+            </button>
+          </>
+        }
+      />
+      <ErrorBox error={types.error ? new Error(s.resources.typeLoadFailed) : null} onRetry={() => void types.refetch()} />
+      {view === "graph" ? (
+        <>
+          <div className="rl-toolbar">
+            <span className="grow" />
+            {switcher}
           </div>
           <TopologyView />
         </>
       ) : (
         <>
-          {!archived && q.data && <ListStatus items={q.data} />}
-          <ChipFilter label={s.resources.filterType} chips={chips(archived ? undefined : q.data)} value={archived ? "all" : active} onChange={pick} more={more} moreActive={filtersActive} trailing={viewToggle} />
+          <div className="rl-toolbar">
+            <input
+              ref={searchRef}
+              className="rl-search"
+              type="search"
+              aria-label={s.resources.search}
+              placeholder={s.resources.searchPlaceholder}
+              value={search}
+              onChange={(e) => set("q", e.target.value)}
+            />
+            <FilterChips
+              label={s.resources.filterType}
+              chips={archived ? [] : chips()}
+              value={archived ? "all" : active}
+              onChange={pick}
+              more={more}
+              moreActive={filtersActive}
+              trailing={
+                <>
+                  {!archived && (
+                    <button type="button" className="btn small" aria-pressed={batch} title={s.bulk.modeHint} onClick={() => setBatchMode(!batch)}>
+                      {s.bulk.mode}
+                    </button>
+                  )}
+                  {switcher}
+                </>
+              }
+            />
+          </div>
           {archived ? (
             <>
               <p className="meta">{s.resources.archivedNote}</p>
               <ArchiveList type={type} search={search} />
+              <p>
+                <button type="button" className="btn link small" onClick={() => set("archived", "")}>
+                  {s.resources.retired.back}
+                </button>
+              </p>
             </>
           ) : (
-            <Async q={q}>
-              {(items) => {
-                const matching = items.filter((r) => nameMatches(r.name, search) && (!type || r.type === type) && (!onlyProblems || hasProblem(r)));
-                const shown = sortRows(matching, sort, resourceSort);
-                const th = (key: ResourceSortKey, text: string) => <SortTh sortKey={key} label={text} sort={sort} onSort={toggleSort} />;
-                const rows = shown.filter(selectable);
-                const allChecked = rows.length > 0 && rows.every((r) => selected.has(r.name));
+            <Async q={list}>
+              {() => {
+                const shown = rows.filter((x) => matchesQuery(x.r, search) && (!type || x.r.type === type) && (!onlyProblems || x.state.problem));
                 const toggle = (name: string) => {
                   const next = new Set(selected);
                   if (!next.delete(name)) next.add(name);
                   setSelected(next);
                 };
-                return shown.length === 0 ? (
-                  <Empty>{s.resources.empty}</Empty>
-                ) : (
+                const toggleAll = (names: string[], on: boolean) => {
+                  const next = new Set(selected);
+                  for (const n of names) {
+                    if (on) next.add(n);
+                    else next.delete(n);
+                  }
+                  setSelected(next);
+                };
+                return (
                   <div className="stack">
-                    {batch && <BulkBar shown={shown} selected={selected} setSelected={setSelected} />}
-                    <div className="table-wrap">
-                      <table className="table resource-table">
-                        <thead>
-                          <tr>
-                            {batch && (
-                              <th>
-                                <input
-                                  type="checkbox"
-                                  aria-label={s.bulk.selectAll}
-                                  checked={allChecked}
-                                  disabled={rows.length === 0}
-                                  onChange={() => {
-                                    const next = new Set(selected);
-                                    for (const r of rows) {
-                                      if (allChecked) next.delete(r.name);
-                                      else next.add(r.name);
-                                    }
-                                    setSelected(next);
-                                  }}
-                                />
-                              </th>
-                            )}
-                            {th("name", s.resources.columns.name)}
-                            {th("status", s.resources.columns.status)}
-                            {th("version", s.resources.columns.version)}
-                            <th>{s.resources.columns.activity}</th>
-                            <th aria-label={s.common.actions} />
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {shown.map((r) => (
-                            <ResourceRow key={r.id} r={r} activity={activityOf(r)} batch={batch} selected={selected.has(r.name)} onToggle={toggle} />
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                    {batch && <BulkBar shown={shown.map((x) => x.r)} selected={selected} setSelected={setSelected} onCancel={() => setBatchMode(false)} />}
+                    {shown.length === 0 ? (
+                      items?.length === 0 ? (
+                        <EmptyState title={s.resources.emptyAll}>
+                          <button type="button" className="btn primary" onClick={() => set("create", "1")}>
+                            {s.resources.create}
+                          </button>
+                        </EmptyState>
+                      ) : (
+                        <EmptyState title={s.resources.empty}>{retiredFold}</EmptyState>
+                      )
+                    ) : (
+                      <ResourceTable rows={shown} order={types.data?.map((t) => t.type) ?? DEFAULT_ORDER} batch={batch} selected={selected} onToggle={toggle} onToggleAll={toggleAll} footer={retiredFold} />
+                    )}
                   </div>
                 );
               }}
@@ -588,17 +325,8 @@ export function ResourcesPage() {
           )}
         </>
       )}
-      {create && types.data && (create === "yaml" || isType(types.data, create)) && <CreateDialog types={types.data} initialType={isType(types.data, create) ? create : type} onClose={() => set("create", "")} />}
-      {create && create !== "yaml" && !(types.data && isType(types.data, create)) && <AddResourceDialog onClose={() => set("create", "")} onImportYaml={() => set("create", "yaml")} />}
+      {create && types.data && (create === "yaml" || isType(types.data, create)) && <ImportYamlDialog types={types.data} initialType={isType(types.data, create) ? create : type} onClose={() => set("create", "")} />}
+      {create && create !== "yaml" && !(types.data && isType(types.data, create)) && <AddResourceDialog onClose={() => set("create", "")} />}
     </div>
   );
-}
-
-/** One sentence on the list: how many resources there are and how many have problems. */
-function ListStatus({ items }: { items: readonly ResourceSummary[] }) {
-  const bad = items.filter(hasProblem);
-  if (items.length === 0) return null;
-  if (bad.length === 0) return <StatusLine tone="ok" headline={s.resources.status.ok(items.length)} />;
-  const down = bad.some((r) => r.health === "down" || r.state === "failed" || r.state === "offline");
-  return <StatusLine tone={down ? "bad" : "warn"} headline={s.resources.status.problems(bad.length, items.length)} />;
 }
