@@ -71,6 +71,9 @@ DEFAULT_TIMERS = ('aidecheck.timer', 'aide.timer', 'dailyaidecheck.timer', 'aide
 PACKAGES = ('auditd', 'aide')
 PACKAGE_TOOLS = ('/usr/sbin/auditd', '/usr/sbin/auditctl', '/usr/sbin/augenrules', '/usr/sbin/ausearch', '/usr/bin/aide')
 ENDPOINT_PATH = '/api/v1/hooks/security'
+# The LCM agent's relay on a machine that joined a remote LCM (runtime.py
+# checks that root created the socket before sending to it).
+RELAY_ENDPOINT = 'unix:/run/lcm-agent/relay.sock'
 # Root operations hold CONTROL_LOCK; PENDING tells the helper, which the lcm
 # account can start through sudo at any time, to refuse new requests until
 # the root operation has the lock and is done.
@@ -589,10 +592,11 @@ def validate_inputs(value: object, action: str) -> dict:
         if not isinstance(value.get('machineId'), str) or not MACHINE_ID.fullmatch(value['machineId']):
             raise Failure('machineId must be the immutable Machine ID')
         endpoint = value.get('endpoint')
-        parsed = urllib.parse.urlsplit(endpoint) if isinstance(endpoint, str) else None
-        if (parsed is None or parsed.scheme != 'http' or parsed.hostname not in ('127.0.0.1', '::1') or parsed.port is None
+        parsed = urllib.parse.urlsplit(endpoint) if isinstance(endpoint, str) and endpoint != RELAY_ENDPOINT else None
+        if endpoint != RELAY_ENDPOINT and (
+                parsed is None or parsed.scheme != 'http' or parsed.hostname not in ('127.0.0.1', '::1') or parsed.port is None
                 or parsed.path != ENDPOINT_PATH or parsed.username or parsed.password or parsed.query or parsed.fragment):
-            raise Failure('endpoint must be the loopback LCM security ingest URL with a port')
+            raise Failure('endpoint must be the loopback LCM security ingest URL with a port or ' + RELAY_ENDPOINT)
     services = value.get('services', [])
     if (not isinstance(services, list) or len(services) > 64 or services != sorted(set(services))
             or not all(isinstance(name, str) and SERVICE.fullmatch(name) for name in services)):
@@ -913,6 +917,14 @@ def load_rules(host: Host, helper) -> None:
 COLLECTOR_FILES = (str(LIB / 'runtime.py'), str(COLLECTOR_CONFIG), str(SYSTEMD / COLLECTOR), str(TOKEN))
 
 
+def reload_running_nginx(host: Host, check: bool = True) -> None:
+    """Reload Nginx when it runs. A stopped Nginx (installed but not in use, as
+    on many joined machines) reads the files, already checked with nginx -t,
+    when it starts, so its state is not a reason to fail the transaction."""
+    if host.run(['/usr/bin/systemctl', 'is-active', '--quiet', 'nginx.service'], check=False).code == 0:
+        host.run(['/usr/bin/systemctl', 'reload', 'nginx.service'], check=check)
+
+
 def after_restore(host: Host, helper, manifest: dict, strict: bool) -> None:
     """Bring running state in line with restored files: units, Nginx, the
     kernel's watches and the collector."""
@@ -920,7 +932,7 @@ def after_restore(host: Host, helper, manifest: dict, strict: bool) -> None:
     host.run(['/usr/bin/systemctl', 'daemon-reload'], check=strict)
     if manifest.get('nginx') and host.exists(NGINX):
         if host.run([str(NGINX), '-t'], check=strict).code == 0:
-            host.run(['/usr/bin/systemctl', 'reload', 'nginx.service'], check=strict)
+            reload_running_nginx(host, check=strict)
     if str(helper.AUDIT_CORE) in paths:
         load_rules(host, helper)
     if paths & set(COLLECTOR_FILES) and host.exists(SYSTEMD / COLLECTOR):
@@ -1375,8 +1387,8 @@ class Component:
             for step in steps:
                 step.action(tx)
             self.host.run([str(NGINX), '-t'])
-            self.host.run(['/usr/bin/systemctl', 'reload', 'nginx.service'])
-        plan.add('validate (nginx -t) and reload nginx.service', apply_nginx)
+            reload_running_nginx(self.host)
+        plan.add('validate (nginx -t) and reload nginx.service when it runs', apply_nginx)
 
     def log_step(self):
         log = Path(self.H.NGINX_LOG)
@@ -1470,8 +1482,8 @@ def removal_plan(host: Host, helper) -> Plan:
             tx.manifest['nginx'] = True
             tx.save()
             host.run([str(NGINX), '-t'])
-            host.run(['/usr/bin/systemctl', 'reload', 'nginx.service'])
-        plan.add('validate (nginx -t) and reload nginx.service', reload_nginx)
+            reload_running_nginx(host)
+        plan.add('validate (nginx -t) and reload nginx.service when it runs', reload_nginx)
     if host.exists(VENDOR_TIMERS_RECORD):
         try:
             vendor = json.loads(host.read(VENDOR_TIMERS_RECORD, 65536))

@@ -16,12 +16,13 @@ import { useToast } from "../components/toast";
 import { Async, Empty, ErrorBox, Field, PageHead, Tag } from "../components/ui";
 import { ValidationReport } from "../components/validation";
 import { YamlEditor } from "../components/yaml-editor-lazy";
+import { AddResourceDialog } from "./add-resource";
 import { BULK_ACTIONS, BulkActionDialog } from "./bulk-action-dialog";
 import { TopologyView } from "./topology";
 import { actionLabel } from "../lib/actions";
 import { formatDateTime, formatTime, shortVersion, startOfDay } from "../lib/format";
 import { nameMatches, sortRows } from "../lib/list";
-import { usedPercent } from "../lib/machine";
+import { isRemote, usedPercent } from "../lib/machine";
 import type { StatusView } from "../lib/status";
 import { resourceSkeleton } from "../lib/templates";
 import { s } from "../strings";
@@ -115,6 +116,7 @@ function ResourceRow({
           {r.phase !== "managed" && <PhasePill phase={r.phase} />}
           {monitorOnly(r) && <Tag title={s.resources.monitorOnlyHint}>{s.resources.monitorOnly}</Tag>}
           {!service && <Tag>{s.resourceType[r.type]}</Tag>}
+          {isRemote(r) && <Tag title={s.resources.remoteHint}>{s.resources.remote}</Tag>}
         </span>
       </td>
       <td>
@@ -442,7 +444,10 @@ export function ResourcesPage() {
     return at ? s.resources.activity.deployed(whenText(at, formatTime)) : "";
   };
 
-  const createMenu: MenuItem[] = (types.data ?? []).map((t) => ({ key: t.type, label: s.resourceType[t.type], onSelect: () => set("create", t.type) }));
+  const createMenu: MenuItem[] = [
+    { key: "wizard", label: s.onboard.title, onSelect: () => set("create", "1") },
+    { key: "yaml", label: s.onboard.importYaml, onSelect: () => set("create", "yaml") },
+  ];
   const filtersActive = !!label || !!phase || archived || batch;
 
   const chips = (items: readonly ResourceSummary[] | undefined): Chip<ChipValue>[] => {
@@ -583,7 +588,8 @@ export function ResourcesPage() {
           )}
         </>
       )}
-      {create && types.data && <CreateDialog types={types.data} initialType={isType(types.data, create) ? create : type} onClose={() => set("create", "")} />}
+      {create && types.data && (create === "yaml" || isType(types.data, create)) && <CreateDialog types={types.data} initialType={isType(types.data, create) ? create : type} onClose={() => set("create", "")} />}
+      {create && create !== "yaml" && !(types.data && isType(types.data, create)) && <AddResourceDialog onClose={() => set("create", "")} onImportYaml={() => set("create", "yaml")} />}
     </div>
   );
 }

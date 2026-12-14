@@ -66,6 +66,7 @@ export function ActivityTab({ range }: { range: TimeRange }) {
   const now = new Date();
   return (
     <>
+      <p className="meta">{s.timeline.about}</p>
       <ChipFilter<Chip>
         label={s.timeline.kinds}
         chips={(Object.keys(CATEGORIES) as Category[]).map((c) => ({ value: c, label: s.timeline.chips[c] ?? c }))}

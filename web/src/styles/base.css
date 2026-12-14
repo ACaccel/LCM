@@ -831,7 +831,10 @@ dl.kv dd {
   right: 0;
   top: calc(100% + 4px);
   z-index: 30;
-  min-width: 190px;
+  /* Wide enough for the longest label on one line; a reason wraps under its label inside the cap. */
+  min-width: 200px;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 32px));
   display: flex;
   flex-direction: column;
   padding: 4px;
@@ -844,8 +847,9 @@ dl.kv dd {
 
 .action-menu .menu button {
   display: flex;
-  justify-content: space-between;
-  gap: 12px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
   padding: 7px 10px;
   border: 0;
   border-radius: 6px;
@@ -860,6 +864,17 @@ dl.kv dd {
 .action-menu .menu button:focus-visible {
   background: var(--muted);
   outline: none;
+}
+
+.action-menu .menu button > span:first-child {
+  white-space: nowrap;
+}
+
+.action-menu .menu button > .meta {
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: normal;
+  text-align: left;
 }
 
 .action-menu .menu button:disabled {
@@ -1014,7 +1029,8 @@ dl.kv dd {
 
 .lines {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr) auto;
+  /* A long label wraps before it squeezes the value into a sliver. */
+  grid-template-columns: fit-content(40%) minmax(0, 1fr) auto;
   margin: 10px 0 0;
   border-top: 1px solid var(--border);
 }
@@ -1050,12 +1066,32 @@ dl.kv dd {
 }
 
 .line > dd {
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .line > dd:last-child {
   padding-left: 12px;
   align-items: flex-end;
+}
+
+/* On a phone the label goes above its value, as in Facts. */
+@media (max-width: 600px) {
+  .lines {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .line > dt {
+    grid-column: 1 / -1;
+    border-bottom: 0;
+    min-height: 0;
+    padding: 8px 0 0;
+    font-size: 12px;
+  }
+
+  .line > dd {
+    min-height: 0;
+    padding-top: 2px;
+  }
 }
 
 .facts {
@@ -1074,4 +1110,73 @@ dl.kv dd {
 .facts dd {
   margin: 2px 0 0;
   overflow-wrap: anywhere;
+}
+
+/*
+ * Clickable things that are not text: a click on them selects nothing and
+ * shows no caret. Inputs, textareas and real content (logs, code, incident
+ * details) stay selectable. Keyboard focus keeps its ring; a mouse click
+ * does not draw one.
+ */
+button,
+summary,
+select,
+.btn,
+.check,
+.choice,
+.chip,
+.tabs a,
+.resource-chips a,
+.palette-option,
+.gantt-row,
+.topo-node,
+[role="button"],
+[role="tab"],
+[role="menuitem"],
+[role="option"] {
+  -webkit-user-select: none;
+  user-select: none;
+  caret-color: transparent;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:focus:not(:focus-visible),
+summary:focus:not(:focus-visible),
+[role="button"]:focus:not(:focus-visible),
+[role="tab"]:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* Scrollbars: thin, low contrast, no track, in both themes and inside dialogs and panels. */
+:root {
+  --scrollbar-thumb: color-mix(in srgb, var(--foreground) 24%, transparent);
+  --scrollbar-thumb-hover: color-mix(in srgb, var(--foreground) 42%, transparent);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+  background: transparent;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+  background-clip: padding-box;
 }

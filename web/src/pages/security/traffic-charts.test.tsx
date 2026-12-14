@@ -36,6 +36,14 @@ describe("traffic charts", () => {
     expect(container.querySelectorAll("path.chart-path")).toHaveLength(4);
   });
 
+  it("drops an outcome that never happened from the bars and the key", () => {
+    const { container } = render(<TrafficCharts data={series([point(0, 10), point(1, 20)])} />);
+    // Only the normal part of each bar remains.
+    expect(container.querySelectorAll("rect.chart-bar.stacked")).toHaveLength(2);
+    expect(screen.queryByText("請求過多（429）")).toBeNull();
+    expect(screen.queryByText("伺服器錯誤（5xx）")).toBeNull();
+  });
+
   it("leaves a missing bucket empty and breaks the bytes lines there", () => {
     const { container } = render(<TrafficCharts data={series([point(0, 1), point(1, 1), point(5, 1), point(6, 1)])} />);
     expect(container.querySelectorAll("rect.chart-bar.stacked")).toHaveLength(4);

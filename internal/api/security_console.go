@@ -36,14 +36,14 @@ type securityGroup struct {
 }
 
 func (s *Server) handleSecurityGroups(w http.ResponseWriter, r *http.Request) {
-	if !s.securityAvailable(w) || !validSecurityQuery(w, r, "tier|from|to") {
+	if !s.securityAvailable(w) || !validSecurityQuery(w, r, "machineId|tier|from|to") {
 		return
 	}
 	from, to, ok := securityTimes(w, r)
 	if !ok {
 		return
 	}
-	groups, err := s.security.Groups(r.Context(), from, to, r.URL.Query().Get("tier"))
+	groups, err := s.security.Groups(r.Context(), from, to, r.URL.Query().Get("tier"), r.URL.Query().Get("machineId"))
 	if err != nil {
 		s.fail(w, r, err, nil)
 		return

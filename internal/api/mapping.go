@@ -77,6 +77,8 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error, extra m
 		writeError(w, http.StatusServiceUnavailable, codeUnavailable, publicMessage(err), details(nil))
 	case errors.Is(err, security.ErrDisabled):
 		writeError(w, http.StatusServiceUnavailable, codeUnavailable, publicMessage(err), details(nil))
+	case errors.Is(err, security.ErrOtherMachine):
+		writeError(w, http.StatusForbidden, codeForbidden, publicMessage(err), details(nil))
 	case errors.Is(err, security.ErrConflict):
 		writeError(w, http.StatusConflict, codeConflict, publicMessage(err), details(nil))
 	case errors.Is(err, security.ErrCapacity):

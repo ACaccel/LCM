@@ -27,6 +27,10 @@ const (
 const (
 	ReasonBootChanged     = "boot identity changed"
 	ReasonUptimeRestarted = "uptime restarted"
+	// ReasonAgentBuffer is the reason of the gap event a remote machine's
+	// report records when the agent dropped reports from its full buffer
+	// while LCM was unreachable.
+	ReasonAgentBuffer = "agent_buffer"
 	// ReasonResolved is the reason of the event that records a manual
 	// resolution of an operation.
 	ReasonResolved = "resolved"

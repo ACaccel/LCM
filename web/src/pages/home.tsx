@@ -16,6 +16,7 @@ import { formatTime, startOfDay } from "../lib/format";
 import { translate, translateAll } from "../lib/messages";
 import { flattenTimeline } from "../lib/timeline";
 import { s } from "../strings";
+import { useMachineNames } from "./security/shared";
 
 const t = s.overview;
 
@@ -102,6 +103,7 @@ function NeedsAttention({
   onDismiss: (item: AttentionItem) => void;
 }) {
   const [acknowledging, setAcknowledging] = useState<AttentionItem | null>(null);
+  const machines = useMachineNames();
   return (
     <section aria-labelledby="home-attention">
       <h3 id="home-attention">
@@ -113,6 +115,7 @@ function NeedsAttention({
         <AttentionList
           items={items}
           href={attentionHref}
+          where={(item) => (machines.several && item.machineId ? machines.name(item.machineId) : undefined)}
           actions={(item) =>
             item.kind === "security" ? (
               <button type="button" className="btn small" onClick={() => setAcknowledging(item)}>
@@ -177,6 +180,7 @@ function Resources({ data }: { data: Overview }) {
                 <span className={`dot d-${r.health === "healthy" ? "ok" : r.health === "down" ? "bad" : "warn"}`} aria-hidden="true" />
                 {r.name}
                 {r.type !== "service" && <span className="meta"> {s.resourceType[r.type]}</span>}
+                {r.health !== "healthy" && <span className="meta"> {s.health[r.health]}</span>}
               </Link>
             </li>
           ))}

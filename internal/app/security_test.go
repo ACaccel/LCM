@@ -44,9 +44,10 @@ func TestSecurityHTTPKonataRestartIntegration(t *testing.T) {
 		_, _ = io.WriteString(w, `{"created":false,"messageId":"one"}`)
 	}))
 	defer relay.Close()
+	machineID := "configured-identity"
 	configure := func(c *config.Config) {
 		c.SecurityEnabled = true
-		c.SecurityMachineID = "configured-identity"
+		c.SecurityMachineID = machineID
 		c.SecurityKonataURL = relay.URL + "/notifications/security-alerts"
 		c.SecurityTokenSecret = "konata-notify-key"
 	}
@@ -59,6 +60,13 @@ func TestSecurityHTTPKonataRestartIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The local collector speaks for the configured machine only; restart
+	// with the registered machine's ID, as an operator would.
+	if err = h.app.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	machineID = record.ID
+	h.app = h.open(testOpts{dir: h.dir, clk: h.clk, runner: h.runner, configure: configure})
 	_, token, err := h.app.Auth.CreateToken(h.ctx, "collector", auth.ScopeIngest)
 	if err != nil {
 		t.Fatal(err)

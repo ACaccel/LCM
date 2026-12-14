@@ -258,7 +258,7 @@ MongoDB details:
 
 ### Retention
 
-After every successful backup LCM asks the helper to apply `keep`: the newest set of each of the last `daily` days and `weekly` weeks (UTC) stays, the newest set always stays, and the rest is removed. Unreadable sets are never removed. Backup records (`GET /api/v1/resources/{name}/backups`, console tab *Deployments & backups*) stay for `LCM_TIMELINE_RETENTION` after their set is removed ([console.md](console.md#resource-detail)).
+After every successful backup LCM asks the helper to apply `keep`: the newest set of each of the last `daily` days and `weekly` weeks (UTC) stays, the newest set always stays, and the rest is removed. Unreadable sets are never removed. Backup records (`GET /api/v1/resources/{name}/backups`, console tab *Manage*) stay for `LCM_TIMELINE_RETENTION` after their set is removed ([console.md](console.md#resource-detail)).
 
 ### Restore
 

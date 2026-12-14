@@ -31,12 +31,11 @@ describe("router snapshot", () => {
     expect(screen.getByText("已連結")).toBeTruthy();
     expect(screen.getByText("↑ 2.0 KiB/s / ↓ 1.0 MiB/s")).toBeTruthy();
     expect(screen.getByText("↑ 1.0 GiB / ↓ 未知")).toBeTruthy();
-    // One line says how many sources answered; the table behind it starts with the one that failed.
-    const all = screen.getByText("1/2 個觀測來源可用").closest("details")!;
-    expect(all.open).toBe(false);
-    const rows = within(all).getAllByRole("row");
-    expect(rows).toHaveLength(3);
-    expect(within(rows[1]!).getByText("wan status request failed")).toBeTruthy();
+    // One line says how many sources answered; the one that failed is named with its reason, not hidden in a table.
+    expect(screen.getByText("1/2 個觀測來源可用")).toBeTruthy();
+    expect(screen.getByText("wan status request failed")).toBeTruthy();
+    expect(screen.queryAllByRole("row")).toHaveLength(0);
+    expect(screen.getByText("1 個可用來源").closest("details")!.open).toBe(false);
   });
 
   it("names a failed attempt instead of showing measurements as current", () => {
@@ -94,8 +93,8 @@ describe("router overview", () => {
     expect(await screen.findByRole("group", { name: /CPU 與記憶體使用率趨勢，CPU 使用率 12.5%，記憶體使用率 40%/ })).toBeTruthy();
     // The unreachable attempt has no measurements and is not plotted as zero.
     expect(container.querySelectorAll("figure circle.chart-dot")).toHaveLength(2);
-    // The only disclosure is the source list; samples are read from the chart.
-    expect([...container.querySelectorAll("summary")].map((x) => x.textContent)).toEqual(["1/2 個觀測來源可用"]);
+    // The only disclosure is the list of sources that answered; samples are read from the chart.
+    expect([...container.querySelectorAll("summary")].map((x) => x.textContent)).toEqual(["1 個可用來源"]);
   });
 
   it("asks for the range that is picked, thinned to fit one page", async () => {

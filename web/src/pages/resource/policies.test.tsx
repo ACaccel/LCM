@@ -57,7 +57,7 @@ describe("resource policies tab", () => {
       policy("watch-web", { kind: "watches", types: [] }),
       policy("pick-at-run", { kind: "dynamic", types: [] }, { paused: true }),
     ]);
-    const rows = (await screen.findAllByRole("row")).slice(1);
+    const rows = await screen.findAllByRole("listitem");
     expect(urls[0]?.searchParams.get("resource")).toBe("web");
     expect(rows).toHaveLength(3);
     expect(within(rows[0]!).getByRole("link", { name: "web-restart" }).getAttribute("href")).toBe("/automation/policies/web-restart");
@@ -70,7 +70,7 @@ describe("resource policies tab", () => {
   it("says so when no policy concerns the resource", async () => {
     mount(resourceFixture({ name: "web" }), []);
     expect(await screen.findByText(s.resourcePolicies.empty)).toBeTruthy();
-    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByRole("listitem")).toBeNull();
   });
 
   it("offers a template only for a managed service", async () => {

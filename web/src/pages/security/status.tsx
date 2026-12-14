@@ -5,8 +5,8 @@ import { Disclosure } from "../../components/disclosure";
 import { StatusLine } from "../../components/status-line";
 import { ErrorBox, Spinner } from "../../components/ui";
 import type { Tone } from "../../lib/status";
-import { s, sec } from "../../strings";
-import { Metric, ago, number, showTime, stale } from "./shared";
+import { sec } from "../../strings";
+import { Metric, ago, number, stale } from "./shared";
 
 export interface StatusSummary {
   tone: Tone;
@@ -50,24 +50,30 @@ export function SecurityStatusLine() {
   if (!status.data) return <ErrorBox error={status.error} onRetry={() => void status.refetch()} />;
   const value = status.data;
   const summary = summarizeStatus(value, settings.data, host.data);
+  // Only the queue counters that are not zero say something.
+  const queue = (
+    [
+      [sec.pending, value.pending],
+      [sec.failed, value.failed],
+      [sec.overflow, value.overflow],
+      [sec.expired, value.expired],
+    ] as const
+  ).filter(([, count]) => count > 0);
   return (
     <div className="stack tight">
       <StatusLine tone={summary.tone} headline={summary.headline} facts={summary.facts} />
-      <Disclosure summary={sec.ui.status.details}>
-        <p className="meta">{sec.ui.status.queueHelp}</p>
-        <div className="security-metrics">
-          <Metric label={sec.pending} value={number(value.pending)} />
-          <Metric label={sec.failed} value={number(value.failed)} />
-          <Metric label={sec.overflow} value={number(value.overflow)} />
-          <Metric label={sec.expired} value={number(value.expired)} />
-        </div>
-        <p className="meta">
-          {sec.lastPoll}
-          {s.punct.colon}
-          {showTime(value.lastPollAt)}
-        </p>
-        {value.lastError && <p className="banner error">{value.lastError}</p>}
-      </Disclosure>
+      {(queue.length > 0 || value.lastError) && (
+        <Disclosure summary={sec.ui.status.details}>
+          {queue.length > 0 && (
+            <div className="security-metrics">
+              {queue.map(([label, count]) => (
+                <Metric key={label} label={label} value={number(count)} />
+              ))}
+            </div>
+          )}
+          {value.lastError && <p className="banner error">{value.lastError}</p>}
+        </Disclosure>
+      )}
     </div>
   );
 }

@@ -47,6 +47,59 @@ spec:
 
 `GET /api/v1/resource-types` lists the types, their adapters, `needsConnection` and each type's actions. The console builds its forms from it, and validation always comes from the server.
 
+## Adding a resource
+
+The console wizard ([console.md](console.md#adding-a-resource)) and `lcm add` ([cli.md](cli.md#lcm-add)) share one plan. A short draft becomes the Resource document, and LCM lists which management items the document needs from the host and the one command that grants what is missing. The flow grants nothing itself: planning only reads, and the command is text for an administrator to run as root.
+
+| Kind | Document | Asked for |
+|---|---|---|
+| `managed` | [Managed service](services.md#managed-services) built and run by the deploy helper | Name, repository, build command, start file (or a directory to publish), port; optionally branch, artifact directory, runtime, health URL, public route, backup paths. |
+| `existing` | Service already running under `systemd` or `docker` | Name, unit (and scope) or container; optionally health URL, port and public route. |
+| `external` | Service LCM only watches | Name and an HTTP URL or a `host:port` to check; optionally port and public route. |
+| `machine` | The local [machine](machines.md), or with `remote` another Linux machine ([remote machine](machines.md#remote-machines)) | Name; optionally units to watch, journal collection. |
+| `router` | A [router](routers.md) | Name and connection (default: the name). |
+
+`POST /api/v1/onboarding/plan` (CLI: `lcm add --dry-run`) takes the draft and answers with the document text, the checks a save would run, the state of each item and the commands. Creating the resource is the ordinary `POST /api/v1/resources`, audited as any creation. Documents carry what was asked for in two annotations, `lcm.dev/management-items` (optional items chosen) and `lcm.dev/host-grant` (the requested port, runtimes and route), so the plan can be recomputed later. They are requests, never privileges.
+
+### Management items
+
+| Item | Kinds | What it lets LCM do | What it needs on the host |
+|---|---|---|---|
+| `monitor` | all | Run checks and observe | Nothing; a router needs its connection to list the resource. |
+| `run` | managed | Start, stop and restart | `services.<name>` with a port in `host.json` and `components.deploy`. |
+| `deploy` | managed | Build and release from the source | The same entry, naming the document's runtime; `components.deploy`. |
+| `backup` | managed with `backup` | Back up and restore data | The same entry; `components.deploy` and `backup.dir`. |
+| `route` | services | Publish at a path of the host's nginx site | `route` in the entry (for a service LCM does not run: `external` and its port) and `components.ingress`. |
+| `control` | existing | Start, stop and restart | systemd system scope: a sudoers rule. Docker: the `lcm` account in the `docker` group. Neither can be read by LCM. |
+| `security`, `power` | machine | Security monitoring; reboot and shutdown | `components.security`; `components.machinePower` and `LCM_MACHINE_POWER`. A remote machine offers `security` only, granted by its join command. |
+| `maintenance` | machine | Maintenance mode | Nothing. |
+| `reboot` | router | Reboot through the router | The connection lists `reboot` in `allowActions`. |
+
+An item is in one of these states:
+
+| State | Meaning |
+|---|---|
+| `notRequired` | Works without anything from the host. |
+| `granted` | The host grants it. |
+| `waiting` | Wanted, and the host does not grant it yet. The plan shows how. |
+| `off` | Not wanted and not granted. |
+| `unused` | Granted by the host but not used by the resource. Review it: the grant can be narrowed. |
+| `manual` | A host setting LCM cannot read (a sudoers rule, the docker group). The plan describes it and generates no command. |
+| `unknown` | The host configuration could not be read. |
+
+### Host grants
+
+LCM runs as its own unprivileged account and reads `/etc/lcm/host.json` with the checks the root helpers apply (owned by root, not writable by others, no symlinks); the path is `LCM_HOST_CONFIG` ([operations.md](operations.md#files-secrets-and-programs)). An item is `granted` when the entry in `services.<name>` holds what it needs and the component it depends on is enabled. The helper stays the authority and checks every request again. If the file cannot be read, the items are `unknown` and the plan still shows the command.
+
+- The command is `sudo bin/lcm host allow <name> ...` from a reviewed build ([host-components.md](host-components.md#service-grants)). `host allow` replaces the whole entry, so the command repeats everything the existing entry holds and adds what is missing; its `changes` list says what is new. It is shell-quoted and parses back to exactly the grant it describes.
+- A port taken by another service, an unknown runtime or any other rule of `host.json` is reported as an issue of the plan, before the command is run.
+- Narrowing a grant is the same command without the item's flags; the grants of a resource show it for `route` and `deploy`. Taking back `run` or `backup` means removing `services.<name>` from `host.json` and running `sudo bin/lcm host apply`.
+- Components (`deploy`, `ingress`, `backup.dir`, `security`, `machinePower`) are enabled in `host.json` and installed with `host apply`, not with `host allow`. A wanted item whose component is off stays `waiting` and names the component.
+- A remote machine's items (`monitor`, `security`) come from its agent, not from `host.json`: they are `waiting` until the agent has joined with the item and reported, and the plan has no command. The join command comes from the enrollment created after the machine ([machines.md](machines.md#enrollment)).
+- A router needs its connection first ([Connections](#connections)). The plan shows the YAML to add or change in the connections file, the command that stores the password secret (the operator types the password into it, so it never reaches LCM's API or logs) and the restart that makes LCM read the file. Saving the router is refused until the connection allows it.
+
+`GET /api/v1/resources/{resource}/grants` returns the same items for a stored resource, derived from its document and annotations. The console shows them on the resource ([console.md](console.md#resource-detail)) and refreshes while an item is `waiting`.
+
 ## Versions
 
 Documents are versioned. `PUT` needs `If-Match` with the current version, and a mismatch answers 409. Restoring an old version creates a new version.

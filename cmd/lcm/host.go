@@ -18,7 +18,7 @@ import (
 
 func (a *app) host(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return usagef("host: expected subcommand init, apply, allow, upgrade, status, cert, ingress or security")
+		return usagef("host: expected subcommand init, apply, allow, upgrade, status, cert, ingress, security or join")
 	}
 	sub, rest := args[0], args[1:]
 	fs := flag.NewFlagSet("host "+sub, flag.ContinueOnError)
@@ -40,6 +40,8 @@ func (a *app) host(ctx context.Context, args []string) error {
 		return a.hostIngress(ctx, fs, rest)
 	case "security":
 		return a.hostSecurity(ctx, rest)
+	case "join":
+		return a.hostJoin(ctx, fs, rest)
 	}
 	return usagef("host: unknown subcommand %q", sub)
 }
@@ -166,6 +168,36 @@ func (a *app) hostApply(ctx context.Context, fs *flag.FlagSet, args []string) er
 		return fmt.Errorf("%d differences need manual action; see the lines above", res.Manual)
 	}
 	return nil
+}
+
+func (a *app) hostJoin(ctx context.Context, fs *flag.FlagSet, args []string) error {
+	server := fs.String("server", "", "LCM's address from the join command, https://host[:port] (required)")
+	security := fs.Bool("security", false, "also install the security component, whose collector reports through the agent")
+	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 {
+		return usagef("host join: unexpected argument %q", pos[0])
+	}
+	if *server == "" {
+		return usagef("host join: --server is required (the join code comes on standard input)")
+	}
+	code, err := a.readJoinCode()
+	if err != nil {
+		return err
+	}
+	h, err := a.hostEnv()
+	if err != nil {
+		return err
+	}
+	version, commit, platform := agentBuild()
+	_, err = hostsetup.Join(ctx, h, hostsetup.JoinOptions{
+		Server: *server, Code: code, Security: *security,
+		Version: version, Commit: commit, Platform: platform,
+		Exchange: hostsetup.ExchangeHTTP, Out: a.stdout,
+	})
+	return err
 }
 
 func (a *app) hostStatus(ctx context.Context, fs *flag.FlagSet, args []string) error {

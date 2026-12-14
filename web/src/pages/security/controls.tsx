@@ -5,18 +5,32 @@ import { hostStatusQuery } from "../../api/security";
 import type { Category, HostAction, HostSettings, HostStatus, NginxLimit, Profile } from "../../api/security";
 import { Dialog } from "../../components/dialog";
 import { Disclosure } from "../../components/disclosure";
-import { Card, CardGrid, Line, Lines, StateLine } from "../../components/layout-blocks";
+import { Card, CardGrid, Facts, Line, Lines, StateLine } from "../../components/layout-blocks";
 import type { LineControl } from "../../components/layout-blocks";
 import { Async, Field } from "../../components/ui";
 import { s, sec, secLabels } from "../../strings";
 import { HostActions, Reason } from "./host-actions";
 import type { BeginHostAction } from "./host-actions";
-import { HostNotConfigured, MutationError, UnknownReport, blockedReason, helperReason, number, showTime, showValue } from "./shared";
+import { HostNotConfigured, MutationError, UnknownReport, blockedReason, helperReason, number, showTime, showValue, useMachineNames } from "./shared";
 
 /** The host control tab: conclusions first, then the rules, scans and schedule the helper can change. */
 export function SecurityHost() {
   const q = useQuery(hostStatusQuery());
-  return <Async q={q}>{(host) => (host.configured ? <HostView host={host} /> : <HostNotConfigured />)}</Async>;
+  const machines = useMachineNames();
+  return (
+    <Async q={q}>
+      {(host) =>
+        host.configured ? (
+          <div className="stack">
+            {machines.several && <p className="meta">{sec.ui.host.ofMachine(machines.name(host.machineId) ?? host.machineId)}</p>}
+            <HostView host={host} />
+          </div>
+        ) : (
+          <HostNotConfigured />
+        )
+      }
+    </Async>
+  );
 }
 
 type Dot = "ok" | "warn" | "bad" | "idle";
@@ -55,13 +69,26 @@ export function aideConclusion(host: HostStatus): Conclusion {
   }
 }
 
+export type LimitMode = "enforced" | "observing" | "unknown";
+
+/** Whether the ingress limits requests or only observes them; unknown while the host does not say. */
+export function limitMode(host: HostStatus | undefined): LimitMode {
+  const mode = host?.configured ? host.nginx.mode : undefined;
+  if (!host || !mode) return "unknown";
+  return host.nginx.dryRunOnly || mode === "dry-run" ? "observing" : "enforced";
+}
+
 /** Whether the ingress only observes or also limits requests. */
 export function nginxConclusion(host: HostStatus): Conclusion {
   const t = sec.ui.host;
-  const mode = host.nginx.mode;
-  if (!mode) return { dot: "idle", value: sec.unknown, help: t.notReported };
-  if (host.nginx.dryRunOnly || mode === "dry-run") return { dot: "idle", value: t.nginxObserve, help: t.nginxObserveHelp };
-  return { dot: "ok", value: t.nginxEnforce, help: t.nginxEnforceHelp };
+  switch (limitMode(host)) {
+    case "unknown":
+      return { dot: "idle", value: sec.unknown, help: t.notReported };
+    case "observing":
+      return { dot: "idle", value: t.nginxObserve, help: t.nginxObserveHelp };
+    default:
+      return { dot: "ok", value: t.nginxEnforce, help: t.nginxEnforceHelp };
+  }
 }
 
 const isProblem = (entry: unknown): boolean => typeof entry === "object" && entry !== null && (entry as { problem?: unknown }).problem === true;
@@ -76,54 +103,49 @@ export function describeHealth(key: string): string {
   return describe ? describe(rest.join(":")) : key;
 }
 
-/** One line for all collection sources; only the ones with a problem open up. */
-function CollectionLine({ host }: { host: HostStatus }) {
+type Advice = keyof typeof sec.ui.host.advice;
+
+/** What to do about a collection problem: one-time gaps clear by themselves, the rest points at the collector service or auditd. */
+export function healthAdvice(key: string): Advice {
+  const kind = key.split(":")[0] ?? "";
+  if (key.startsWith("audit:")) return "audit";
+  if (["input", "read", "stale", "missing", "backlog"].includes(kind)) return "service";
+  return "transient";
+}
+
+/**
+ * The data collection, as a strip above the protections it feeds and not as a
+ * fourth one: the collector reads the audit, AIDE and Nginx records and sends
+ * them to LCM, so its problems mean data may be missing, not that a protection
+ * failed. Every source with a problem is listed openly with what to do; the
+ * sources themselves are one click away.
+ */
+function CollectionStrip({ host }: { host: HostStatus }) {
   const t = sec.ui.host;
   const entries = Object.entries(host.collector.health);
   const problems = entries.filter(([, entry]) => isProblem(entry));
-  const observed = host.collector.observedAt ? t.collected(showTime(host.collector.observedAt)) : "";
-  if (entries.length === 0) {
-    return (
-      <p className="collection-line">
-        <span className="dot d-idle" aria-hidden="true" /> {t.collectionNone}
-      </p>
-    );
-  }
-  const head =
-    problems.length === 0 ? (
-      <>
-        <span className="ck" aria-hidden="true">
-          ✓
-        </span>
-        <span className="grow">{t.collectionOk(entries.length)}</span>
-      </>
-    ) : (
-      <>
-        <span className="dot d-warn" aria-hidden="true" />
-        <span className="grow">{t.collectionProblems(problems.length, entries.length)}</span>
-      </>
-    );
-  if (problems.length === 0) {
-    return (
-      <p className="collection-line">
-        {head}
-        <span className="meta">{observed}</span>
-      </p>
-    );
-  }
+  const state =
+    entries.length === 0
+      ? { dot: "idle" as const, value: t.collectionNone }
+      : problems.length === 0
+        ? { dot: "ok" as const, value: t.collectionOk(entries.length) }
+        : { dot: "warn" as const, value: t.collectionProblems(problems.length, entries.length) };
   return (
-    <details className="collection-line">
-      <summary>
-        {head}
-        <span className="meta">{observed}</span>
-      </summary>
-      <ul>
-        {problems.map(([key]) => (
-          <li key={key}>{describeHealth(key)}</li>
-        ))}
-      </ul>
-      <p className="meta">{t.collectionHelp}</p>
-    </details>
+    <section className="collect-strip" aria-label={t.collection}>
+      <StateLine tone={state.dot} value={`${t.collection}${s.punct.colon}${state.value}`} help={host.collector.observedAt ? t.collected(showTime(host.collector.observedAt)) : undefined} />
+      <p className="meta">{t.collectorAbout}</p>
+      {problems.length > 0 && (
+        <ul className="collector-problems">
+          {problems.map(([key]) => (
+            <li key={key}>
+              <span>{describeHealth(key)}</span>
+              <span className="meta block">{t.advice[healthAdvice(key)]}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <SourceList value={host.collector.health} />
+    </section>
   );
 }
 
@@ -165,21 +187,21 @@ function Targets({ value }: { value: string[] | null }) {
   );
 }
 
-/** Each collection source in words with its state. */
-function HealthTable({ value }: { value: HostStatus["collector"]["health"] }) {
+/**
+ * Every collection source with its state, one click away. The problems are
+ * already listed in words above; here each source is only its key and a word.
+ */
+function SourceList({ value }: { value: HostStatus["collector"]["health"] }) {
   const entries = Object.entries(value);
-  if (entries.length === 0) return <UnknownReport value={value} />;
+  if (entries.length === 0) return null;
   const t = sec.ui.host;
   return (
     <details>
       <summary>{sec.collectionHealth}</summary>
-      <ul className="plain-list">
+      <ul className="source-list">
         {entries.map(([key, entry]) => (
           <li key={key}>
-            <span className={`dot d-${isProblem(entry) ? "warn" : "ok"}`} aria-hidden="true" /> {describeHealth(key)}{" "}
-            <span className="meta">
-              ({isProblem(entry) ? t.healthState.problem : t.healthState.ok} · <code>{key}</code>)
-            </span>
+            <span className={`dot ${isProblem(entry) ? "d-warn" : "d-ok"}`} aria-hidden="true" /> <code>{key}</code> <span className="meta">{isProblem(entry) ? t.problem : t.ok}</span>
           </li>
         ))}
       </ul>
@@ -187,62 +209,58 @@ function HealthTable({ value }: { value: HostStatus["collector"]["health"] }) {
   );
 }
 
+/** Raw values grouped per component, each group a card, so the details use the page's width. */
 function HostTechnical({ host }: { host: HostStatus }) {
   const g = sec.ui.host.groups;
+  const code = (value: string | null | undefined) => <code>{value || sec.unknown}</code>;
   return (
-    <div className="stack">
-      <h4>{g.audit}</h4>
-      <dl className="kv">
-        <dt>{sec.rulesLoaded}</dt>
-        <dd>{showValue(host.audit.rulesLoaded)}</dd>
-        <dt>{sec.lost}</dt>
-        <dd>{number(host.audit.lost)}</dd>
-        <dt>{sec.backlog}</dt>
-        <dd>{number(host.audit.backlog)}</dd>
-      </dl>
-      <h4>{g.aide}</h4>
-      <dl className="kv">
-        <dt>{sec.lastRun}</dt>
-        <dd>{showTime(host.aide.lastRunAt)}</dd>
-        <dt>{sec.report}</dt>
-        <dd>{host.aide.reportSummary || sec.unknown}</dd>
-        <dt>{sec.baseline}</dt>
-        <dd>{showTime(host.aide.baselineCreatedAt)}</dd>
-        <dt>{sec.baselineDigest}</dt>
-        <dd>
-          <code>{host.aide.baselineDigest || sec.unknown}</code>
-        </dd>
-      </dl>
-      <Targets value={host.aide.targets} />
-      <h4>{g.nginx}</h4>
-      <dl className="kv">
-        <dt>{sec.ui.host.observeOnly}</dt>
-        <dd>{showValue(host.nginx.dryRunOnly)}</dd>
-        <dt>{sec.r11}</dt>
-        <dd>{showValue(host.nginx.r11Approved)}</dd>
-      </dl>
-      <h4>{g.collector}</h4>
-      <dl className="kv">
-        <dt>{sec.queue}</dt>
-        <dd>{number(host.collector.queued)}</dd>
-        <dt>{sec.dropped}</dt>
-        <dd>{number(host.collector.dropped)}</dd>
-        <dt>{sec.lastDelivery}</dt>
-        <dd>{showTime(host.collector.lastDelivery)}</dd>
-      </dl>
-      <HealthTable value={host.collector.health} />
-      <h4>{g.identity}</h4>
-      <dl className="kv">
-        <dt>{sec.ui.machineId}</dt>
-        <dd>
-          <code>{host.machineId || sec.unknown}</code>
-        </dd>
-        <dt>{sec.digest}</dt>
-        <dd>
-          <code>{host.effectiveDigest || sec.unknown}</code>
-        </dd>
-      </dl>
-    </div>
+    <CardGrid min={320}>
+      <Card title={g.audit}>
+        <Facts
+          items={[
+            { label: sec.rulesLoaded, value: showValue(host.audit.rulesLoaded) },
+            { label: sec.lost, value: number(host.audit.lost) },
+            { label: sec.backlog, value: number(host.audit.backlog) },
+          ]}
+        />
+      </Card>
+      <Card title={g.aide}>
+        <Facts
+          items={[
+            { label: sec.lastRun, value: showTime(host.aide.lastRunAt) },
+            { label: sec.baseline, value: showTime(host.aide.baselineCreatedAt) },
+            { label: sec.report, value: host.aide.reportSummary || sec.unknown },
+            { label: sec.baselineDigest, value: code(host.aide.baselineDigest) },
+          ]}
+        />
+        <Targets value={host.aide.targets} />
+      </Card>
+      <Card title={g.nginx}>
+        <Facts
+          items={[
+            { label: sec.ui.host.observeOnly, value: showValue(host.nginx.dryRunOnly) },
+            { label: sec.r11, value: showValue(host.nginx.r11Approved) },
+          ]}
+        />
+      </Card>
+      <Card title={g.collector}>
+        <Facts
+          items={[
+            { label: sec.queue, value: number(host.collector.queued) },
+            { label: sec.dropped, value: number(host.collector.dropped) },
+            { label: sec.lastDelivery, value: showTime(host.collector.lastDelivery) },
+          ]}
+        />
+      </Card>
+      <Card title={g.identity}>
+        <Facts
+          items={[
+            { label: sec.ui.machineId, value: code(host.machineId) },
+            { label: sec.digest, value: code(host.effectiveDigest) },
+          ]}
+        />
+      </Card>
+    </CardGrid>
   );
 }
 
@@ -283,21 +301,23 @@ function HostPanels({ host, begin, busy }: { host: HostStatus; begin: BeginHostA
   const schedule = host.aide.schedule;
   return (
     <div className="stack">
-      <CardGrid>
-        <Panel label={sec.audit} about={t.about.audit} conclusion={auditConclusion(host)}>
-          <Line label={t.lines.profiles} value={names(host.audit.profiles)} control={profiles("audit")} />
-        </Panel>
-        <Panel label={sec.aide} about={t.about.aide} conclusion={aideConclusion(host)}>
-          <Line label={t.lines.schedule} value={schedule ? t.scheduleValue(clock(schedule.hour, schedule.minute)) : sec.unknown} control={control("aide.schedule", t.change)} />
-          <Line label={t.lines.lastCheck} value={showTime(host.aide.lastRunAt)} control={control("aide.check", t.checkNow)} />
-          <Line label={t.lines.profiles} value={names(host.aide.profiles)} control={profiles("aide")} />
-          <Line label={t.lines.baseline} value={showTime(host.aide.baselineCreatedAt)} control={control("baseline.request", t.requestUpdate)} />
-        </Panel>
-        <Panel label={sec.nginx} about={t.about.nginx} conclusion={nginxConclusion(host)}>
-          <Line label={t.lines.limits} value={t.limitsValue(host.nginx.limits.length)} control={control("nginx.configure", t.adjust)} />
-        </Panel>
-      </CardGrid>
-      <CollectionLine host={host} />
+      <CollectionStrip host={host} />
+      <div className="host-cards">
+        <CardGrid min={300}>
+          <Panel label={sec.audit} about={t.about.audit} conclusion={auditConclusion(host)}>
+            <Line label={t.lines.profiles} value={names(host.audit.profiles)} control={profiles("audit")} />
+          </Panel>
+          <Panel label={sec.aide} about={t.about.aide} conclusion={aideConclusion(host)}>
+            <Line label={t.lines.schedule} value={schedule ? t.scheduleValue(clock(schedule.hour, schedule.minute)) : sec.unknown} control={control("aide.schedule", t.change)} />
+            <Line label={t.lines.lastCheck} value={showTime(host.aide.lastRunAt)} control={control("aide.check", t.checkNow)} />
+            <Line label={t.lines.profiles} value={names(host.aide.profiles)} control={profiles("aide")} />
+            <Line label={t.lines.baseline} value={showTime(host.aide.baselineCreatedAt)} control={control("baseline.request", t.requestUpdate)} />
+          </Panel>
+          <Panel label={sec.nginx} about={t.about.nginx} conclusion={nginxConclusion(host)}>
+            <Line label={t.lines.limits} value={t.limitsValue(host.nginx.limits.length)} control={control("nginx.configure", t.adjust)} />
+          </Panel>
+        </CardGrid>
+      </div>
       {editing && <EditorDialog {...editing} host={host} begin={begin} onClose={() => setEditing(null)} />}
     </div>
   );

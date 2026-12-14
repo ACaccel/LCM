@@ -40,12 +40,10 @@ function WindowsEditor({ id, rows, onChange }: { id: string; rows: WindowRow[]; 
             ))}
           </span>
           <label>
-            {s.templates.windowStart}{" "}
-            <input type="time" value={row.start} onChange={(e) => set(i, { ...row, start: e.target.value })} />
+            {s.templates.windowStart} <input type="time" value={row.start} onChange={(e) => set(i, { ...row, start: e.target.value })} />
           </label>
           <label>
-            {s.templates.windowEnd}{" "}
-            <input type="time" value={row.end} onChange={(e) => set(i, { ...row, end: e.target.value })} />
+            {s.templates.windowEnd} <input type="time" value={row.end} onChange={(e) => set(i, { ...row, end: e.target.value })} />
           </label>
           <button type="button" className="btn small" onClick={() => onChange(rows.filter((_, j) => j !== i))}>
             {s.templates.removeWindow}
@@ -75,13 +73,16 @@ function ParamField({ param, values, services, error, onChange }: FieldProps) {
   const text = typeof value === "string" ? value : "";
   const required = isRequired(param, values);
   const label = `${s.templates.params[param.name] ?? param.name}${required ? " *" : ""}`;
-  const hint = (
-    <>
-      {s.templates.paramHelp[param.name] ?? param.description}
-      {param.type === "strings" ? ` ${s.templates.listHint}` : ""}
-      {error && <span className="error-text"> {error}</span>}
-    </>
-  );
+  // A hint only where the name cannot say it; the empty entries of the dictionary are fields that need none.
+  const help = param.name in s.templates.paramHelp ? s.templates.paramHelp[param.name] : param.description;
+  const list = param.type === "strings" ? s.templates.listHint : "";
+  const hint =
+    help || list || error ? (
+      <>
+        {[help, list].filter(Boolean).join(" ")}
+        {error && <span className="error-text"> {error}</span>}
+      </>
+    ) : undefined;
   let input;
   if (param.enum?.length) {
     input = (
@@ -121,10 +122,14 @@ function ParamField({ param, values, services, error, onChange }: FieldProps) {
         input = <input id={id} type="text" spellCheck={false} value={text} onChange={(e) => onChange(e.target.value)} />;
     }
   }
+  // Long values (deploy windows, JSON) take the whole row; short ones sit side by side.
+  const wide = param.type === "windows" || param.type === "json" || param.type === "strings";
   return (
-    <Field label={label} htmlFor={param.type === "windows" && !param.enum?.length ? undefined : id} hint={hint}>
-      {input}
-    </Field>
+    <div className={wide ? "tpl-field wide" : "tpl-field"}>
+      <Field label={label} htmlFor={param.type === "windows" && !param.enum?.length ? undefined : id} hint={hint}>
+        {input}
+      </Field>
+    </div>
   );
 }
 
@@ -172,9 +177,7 @@ function Form({ templates, services, resource, onClose }: { templates: Template[
   }
 
   const send = (dryRun: boolean) =>
-    unwrap(
-      client.POST("/templates/{t}/instantiate", { params: { path: { t: templateId } }, body: { name, params: built.params, dryRun } }),
-    );
+    unwrap(client.POST("/templates/{t}/instantiate", { params: { path: { t: templateId } }, body: { name, params: built.params, dryRun } }));
   const previewM = useMutation({
     mutationFn: () => send(true),
     onSuccess: (r) => setPreview({ yaml: r.yaml, warnings: r.warnings, key }),
@@ -221,19 +224,23 @@ function Form({ templates, services, resource, onClose }: { templates: Template[
           }}
         />
       </Field>
-      {template.params.filter((p) => isVisible(p, values)).map((p) => (
-        <ParamField
-          key={`${template.id}-${p.name}`}
-          param={p}
-          values={values}
-          services={services}
-          error={touched || preview || previewM.isError ? built.errors[p.name] : undefined}
-          onChange={(v) => {
-            setEntered((cur) => ({ ...cur, [p.name]: v }));
-            setEdited((cur) => new Set(cur).add(p.name));
-          }}
-        />
-      ))}
+      <div className="tpl-fields">
+        {template.params
+          .filter((p) => isVisible(p, values))
+          .map((p) => (
+            <ParamField
+              key={`${template.id}-${p.name}`}
+              param={p}
+              values={values}
+              services={services}
+              error={touched || preview || previewM.isError ? built.errors[p.name] : undefined}
+              onChange={(v) => {
+                setEntered((cur) => ({ ...cur, [p.name]: v }));
+                setEdited((cur) => new Set(cur).add(p.name));
+              }}
+            />
+          ))}
+      </div>
       <ErrorBox error={previewM.error ?? deployM.error} />
       {previewM.isPending && <Spinner label={s.templates.previewing} />}
       {preview && (
@@ -278,7 +285,12 @@ export function TemplateDialog({ resource, onClose }: { resource?: string; onClo
       ) : !templates.data || !services.data ? (
         <Spinner />
       ) : (
-        <Form templates={templates.data} services={services.data.filter((x) => x.phase === "managed").map((x) => x.name)} resource={resource} onClose={onClose} />
+        <Form
+          templates={templates.data}
+          services={services.data.filter((x) => x.phase === "managed").map((x) => x.name)}
+          resource={resource}
+          onClose={onClose}
+        />
       )}
     </Dialog>
   );

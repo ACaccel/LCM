@@ -9,7 +9,7 @@
 資安整合預設停用。啟用後，觀測管線做三件事：
 
 - 對帳本機機器已保存的觀測，以及服務現有的健康檢查。
-- 接收已清理過的 collector 輸入。
+- 接收已清理過的 collector 輸入，來源包括本機機器，以及透過 agent 回報的[遠端機器](#遠端機器上的-collector)。
 - 保存 incident，並可選擇以有上限的方式投遞到[通知管道](#通知管道)。
 
 觀測與投遞不會改變 lifecycle 或主機。主機變更只能透過明確確認的操作者控制，並使用另一個受限的 helper（[操作者控制](#操作者控制)）。
@@ -33,7 +33,7 @@ LCM_SECURITY_WEBHOOK_TOKEN_SECRET=security-webhook-token
 | 變數 | 意義 |
 |---|---|
 | `LCM_SECURITY_ENABLED` | `true` 會開啟 incident 接收。需要 `LCM_SECURITY_MACHINE_ID`。 |
-| `LCM_SECURITY_MACHINE_ID` | 已註冊本機機器的 `id`（不是可變更的顯示名稱）。 |
+| `LCM_SECURITY_MACHINE_ID` | 已註冊本機機器的 `id`（不是可變更的顯示名稱）。`/hooks/security` 底下的 collector 端點只接受這台機器的事件。 |
 | `LCM_SECURITY_KONATA_URL` | 選用。Konata 轉發服務的路由（[Konata](#konata)）。 |
 | `LCM_SECURITY_TOKEN_SECRET` | 選用。存放轉發服務 bearer 值的 LCM secret 名稱。實際的值留在現有的 secrets 目錄。 |
 | `LCM_SECURITY_WEBHOOK_URL_SECRET` | 選用。存放 webhook URL 的 LCM secret 名稱（[Webhook](#webhook)）。 |
@@ -185,7 +185,7 @@ Webhook 管道會把每個 incident 修訂以一筆 JSON 事件 POST 到你指�
 - `all` 預設組合會為每個達到最低嚴重度的 incident 通知。更新會合併為每個冷卻期一次（預設 15 分鐘）；恢復與嚴重度上升不受冷卻期限制。
 - 稽核變更與 collector 的一次性缺口從不回報恢復。它們的 incident 在一天沒有新回報後結束：狀態變成 `ended`，之後再有回報會開啟新的 incident。缺口發生後，collector 自己的狀態會把它列為問題，直到連續 10 分鐘沒有再發生為止。
 - 未確認的 `immediate` incident 在結束後，仍留在首頁的需要處理清單，直到有人確認（[主控台](console.md#首頁)）。
-- 主控台依條件把 incident 分組（`GET /api/v1/security/incident-groups`），所以一週內恢復了 40 次的積壓只顯示為一列，附上次數。
+- 主控台依條件把 incident 分組（`GET /api/v1/security/incident-groups`，可用 `machineId` 限定一台機器），所以一週內在同一台機器上恢復了 40 次的積壓只顯示為一列，附上次數。
 - incident 的標題與細節是由主控台翻譯的訊息代號。collector 的英文摘要仍然可用。
 
 ## 稽核變更的來源
@@ -240,7 +240,7 @@ LCM 自己的變更使用 fingerprint `change:<category>:lcm`；其他變更維�
 
 請勿送出原始日誌、query string、內容、cookie、token 或指令輸出。
 
-- 事件 id 在所有 collector 之間是全域唯一的。完全相同的重試會回傳原本的收據；已存在的 id 若內容改變，則回傳 409。冪等性受事件保留期限與容量限制。
+- 事件 id 以機器為範圍唯一，兩台機器可以使用相同的 id。完全相同的重試會回傳原本的收據；已存在的 id 若內容改變，則回傳 409。冪等性受事件保留期限與容量限制。
 - 超過十分鐘的事件、明確標為歷史的事件，以及比該條件最新觀測更舊的事件，會被儲存，但不會修改即時的 incident。
 - 被接受的事件回傳 202，內容有 `accepted`、`duplicate`、`incidentId`（歷史事件，或沒有作用中 incident 的恢復時為空）與 `historical`。
 
@@ -285,6 +285,23 @@ LCM 自己的變更使用 fingerprint `change:<category>:lcm`；其他變更維�
 - 缺少的區間不會出現；量測到的零值視窗與它們是分開的。
 - HTTP 位元組不等於網路卡頻寬。不會推論百分位數或來源 IP 排名。
 
+## 遠端機器上的 collector
+
+以 `--security` 加入的[遠端機器](machines.md#遠端機器)會執行同一套資安元件。它的 collector 用 relay token 送到 agent 的 relay，agent 再用這台機器的憑證把每一筆轉送到 `POST /api/v1/agent/security/events` 或 `/api/v1/agent/security/traffic`（[API](api.md#遠端機器-agent)）。
+
+- relay 是 Unix socket `/run/lcm-agent/relay.sock`。systemd 開機時就建立它（`lcm-agent.socket`），放在 root 擁有的目錄，擁有者是 root 與 collector 的群組，權限 0660，再交給 agent。其他帳號無法連線，也無法搶先建立。
+- collector 送出 token 前，會確認 socket 屬於 root，而且監聽中的 socket 是 root 建立的（核心提供的 peer credentials）。其他帳號的 socket 拿不到任何東西，項目留在佇列。
+- relay 無法啟動時（systemd 沒有交出 socket、沒有 token），agent 仍會繼續觀測與回報。在那台機器上執行 `lcm agent status` 會顯示 `"relay": "unavailable"` 與原因，collector 保留項目直到 relay 恢復。
+
+- 機器一律取自憑證。內容指定其他機器的請求會以 403 拒絕並記入稽核。
+- 一個憑證可以一次送出 120 筆，之後每秒兩筆。超過時路由回應 429 並附 `Retry-After`；relay 把它轉成 503，所以 collector 會把項目留在持久佇列，並以自己的退避時間重試。
+- 接收的稽核刻意從簡：已儲存項目的重送不記稽核；同一台機器的其他項目，每個動作與結果每十分鐘最多寫一筆，並在 `suppressed` 記下它代表的筆數。個別項目以已儲存的 envelope 與流量資料列為準。
+- relay 會把 LCM 的永久拒絕（400、409、413、422）原樣傳回，collector 便丟棄這些項目。其他失敗一律變成 503，collector 會把項目留在自己的持久佇列。
+- LCM 必須設定 `LCM_SECURITY_ENABLED=true` 才會接收。關閉時 agent 路由回應 503，collector 保留佇列。
+- 流量觀測需要那台機器上有載入元件 hook 的 nginx 站台。
+- 由原生機器觀測產生的 incident 只針對本機機器。
+- 元件的 helper 會安裝，但沒有 sudo 規則，所以[操作者控制](#操作者控制)無法作用在遠端機器上。
+
 ## 投遞與上限
 
 投遞是 SQLite 中的持久 outbox。
@@ -300,6 +317,7 @@ LCM 自己的變更使用 fingerprint `change:<category>:lcm`；其他變更維�
 
 - 事件儲存最多保留 10,000 個 envelope 與三十天的歷史。incident 與條件 key 上限為 2,000。
 - 已結束且沒有待送投遞的 incident 會優先騰出空間。容量全是作用中的項目時，新的條件會以 503 拒絕，而不是默默刪除進行中的 episode。
+- 遠端機器在每個儲存（條件與 incident、事件 envelope、流量資料列、待送通知）中最多佔五分之一，所有遠端機器合計最多佔四分之三；最後四分之一保留給本機機器，本機機器只受整個儲存的上限限制。超過份額的遠端機器，新的條件會以 503 拒絕；它較新的事件與流量資料列只會取代它自己最舊的，不會取代其他機器的。
 - 已解決的歷史在三十天後過期。
 - 已結束的通知測試 episode（即使資安已停用）與已結束的主機操作，會依 `LCM_OPERATION_RETENTION` 清除（[設定](operations.md#設定)）。
 

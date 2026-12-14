@@ -5,7 +5,7 @@ import { isApiError } from "../../api/client";
 import { resourcesQuery } from "../../api/queries";
 import { intlLocale } from "../../i18n/locale";
 import type { Category, DetectionState, HostAction, HostStatus, Severity, Source } from "../../api/security";
-import { ErrorBox, Field } from "../../components/ui";
+import { ErrorBox } from "../../components/ui";
 import { docsUrl } from "../../lib/docs";
 import { formatDateTime } from "../../lib/format";
 import { sec, secLabels } from "../../strings";
@@ -55,14 +55,16 @@ export function stale(value: string | null | undefined): boolean {
 }
 
 /**
- * Machine filter shared by the overview, incidents and traffic tabs. Machines
- * are picked by name; the URL keeps the immutable ID the API filters on.
+ * Machine filter of the incidents and traffic tabs. Machines are picked by
+ * name; the URL keeps the immutable ID the API filters on. With one machine
+ * there is nothing to choose, so it shows nothing.
  */
 export function MachineSelect() {
   const [params, setParams] = useSearchParams();
   const machines = useQuery(resourcesQuery({ type: "machine" }));
   const value = params.get("machineId") || "";
   const items = machines.data ?? [];
+  if (items.length < 2) return null;
   function pick(id: string) {
     const next = new URLSearchParams(params);
     if (id) next.set("machineId", id);
@@ -71,26 +73,32 @@ export function MachineSelect() {
     setParams(next, { replace: true });
   }
   return (
-    <Field label={sec.machine} htmlFor="security-machine">
-      <select id="security-machine" value={value} onChange={(e) => pick(e.target.value)}>
-        <option value="">{sec.all}</option>
-        {value && !items.some((m) => m.id === value) && <option value={value}>{value}</option>}
-        {items.map((m) => (
-          <option key={m.id} value={m.id}>
-            {m.name}
-          </option>
-        ))}
-      </select>
-      <ErrorBox error={machines.error} onRetry={() => void machines.refetch()} />
-    </Field>
+    <select aria-label={sec.machine} value={value} onChange={(e) => pick(e.target.value)}>
+      <option value="">{sec.allMachines}</option>
+      {value && !items.some((m) => m.id === value) && <option value={value}>{value}</option>}
+      {items.map((m) => (
+        <option key={m.id} value={m.id}>
+          {m.name}
+        </option>
+      ))}
+    </select>
   );
 }
 
-/** Machine names by ID, for showing incidents by name; unknown IDs stay as they are. */
-export function useMachineName(): (id: string) => string | undefined {
+/**
+ * Machine names by ID, for showing incidents by name, and whether more than
+ * one machine exists: with one, rows and the host tab need not say which.
+ */
+export function useMachineNames(): { name: (id: string) => string | undefined; several: boolean } {
   const machines = useQuery(resourcesQuery({ type: "machine" }));
-  const names = new Map((machines.data ?? []).map((m) => [m.id, m.name]));
-  return (id) => names.get(id);
+  const items = machines.data ?? [];
+  const names = new Map(items.map((m) => [m.id, m.name]));
+  return { name: (id) => names.get(id), several: items.length > 1 };
+}
+
+/** Machine names by ID; unknown IDs stay as they are. */
+export function useMachineName(): (id: string) => string | undefined {
+  return useMachineNames().name;
 }
 
 /** A failed write; a 409 means someone else changed the record first. */

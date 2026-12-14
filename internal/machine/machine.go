@@ -172,6 +172,9 @@ type Config struct {
 	Power    PowerBackend
 	Log      *slog.Logger
 	OnEvent  func(Event)
+	// Unmanaged, when set, runs inside the transaction that stops managing
+	// a machine; the app revokes the machine's agent credential there.
+	Unmanaged func(ctx context.Context, tx *sql.Tx, id string) error
 }
 
 // Manager owns machine state, but starts no goroutines until Run is called.
@@ -187,9 +190,11 @@ type Manager struct {
 	onEvent              func(Event)
 	resources            *resource.Store
 	native               NativeHealth
+	unmanaged            func(context.Context, *sql.Tx, string) error
 	ops                  *operation.Store[Status, PowerRequest, Receipt]
 	pollMu               sync.Mutex
 	controlMu            sync.Mutex
+	pushed               pushLimits
 
 	// staged holds control events written by hooks inside a resource store
 	// transaction; they are published once found committed.
@@ -213,7 +218,7 @@ func New(c Config) (*Manager, error) {
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
 	}
-	m := &Manager{db: c.DB, audit: c.Audit, clk: c.Clock, gate: c.Gate, observer: c.Observer, power: c.Power, log: c.Log, onEvent: c.OnEvent, resources: c.Resources, native: c.Native, maintenancePreflight: c.MaintenancePreflight}
+	m := &Manager{db: c.DB, audit: c.Audit, clk: c.Clock, gate: c.Gate, observer: c.Observer, power: c.Power, log: c.Log, onEvent: c.OnEvent, resources: c.Resources, native: c.Native, maintenancePreflight: c.MaintenancePreflight, unmanaged: c.Unmanaged}
 	var err error
 	m.ops, err = operation.New[Status, PowerRequest, Receipt](operation.Config{
 		DB: c.DB, Audit: c.Audit, Clock: c.Clock, Type: model.ResourceMachine, Severity: severity, Publish: m.publish,

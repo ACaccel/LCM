@@ -177,14 +177,15 @@ type Query struct {
 	// Target matches the target exactly, such as a resource name.
 	Target string
 	// ExcludeRoutine drops RoutineActions, the machine-to-machine entries
-	// written every minute that bury the changes people look for.
+	// written every minute or hour that bury the changes people look for.
 	ExcludeRoutine bool
 }
 
-// RoutineActions are the audited actions that record routine collection
-// rather than a change: the security component's ingestion of collector
-// events and traffic, and its own periodic observation.
-var RoutineActions = []string{"security.ingest", "security.observe", "security.traffic"}
+// RoutineActions are the audited actions that record routine collection and
+// housekeeping rather than a change: the security component's ingestion of
+// collector events and traffic, its own periodic observation and its hourly
+// cleanup of old data.
+var RoutineActions = []string{"security.ingest", "security.observe", "security.traffic", "security.prune"}
 
 // List returns entries newest first. before, when positive, restricts the
 // result to entries with a smaller ID, which makes it a stable cursor.

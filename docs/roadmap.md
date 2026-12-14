@@ -34,17 +34,15 @@ Persist trigger data, required read results, time inputs, state snapshots, decis
 
 ## Later: more targets and resource collaboration
 
-### SSH remote Linux machines
+### Remote machines: control and agent follow-ups
 
-Adopt other existing Linux machines only after the local monitoring, operation and maintenance contracts are stable. Adding host configuration alone does not make a machine "usable".
+Remote Linux machines report through an agent today, observation only ([machines.md](machines.md#remote-machines)). Next:
 
-- Direct SSH uses a pinned host key, an explicit account, identity and timeout, and least privilege. It accepts no arbitrary ProxyCommand, forwarding or unknown host key. Secrets never appear in documents or logs.
-- The SSH host key verifies the channel; device identity is a separate target; the boot ID identifies one boot. Same-machine aliases, cloned identity, address or host-key changes, OS reinstalls and device replacement must not automatically continue dangerous operations.
-- Use a fixed restricted helper with schema'd structured stdin. OpenSSH remote commands are not equal to local argv isolation, and there is no arbitrary root shell. Reachability, OS observation and power permission are separate, and without a helper LCM does not pretend to observe the OS.
-- Reuse durable operations, receipts, deduplication, unknown-outcome and maintenance semantics. An SSH disconnect is not "off", SSH alone cannot power on, and whole-machine power stays direct-administrator-manual.
-- Identify the control host itself and required control dependencies such as gateway or storage, so a remote channel cannot bypass same-machine safeguards. Unhandled dangerous dependent operations are refused by default.
-- Unmanaged workloads are marked partial and manual maintenance readiness is recorded. A remote Machine does not automatically become a deployable Service host; where software runs is designed separately.
-- Acceptance needs a test target with a different device identity: host key and permission, helper version, disconnect and unknown-accept states, reconnect is not reboot, deduplication, and control-host recovery. Local SSH cannot stand in for a different device.
+- **Console.** Add a remote machine in the wizard with its join command, an agent card on the machine page (state, last report, version, revoke, new code), and a machine selector on the security and machine pages.
+- **Control.** Maintenance and power for remote machines need a channel the machine's administrator grants in the join command, with the same durable operations, receipts, unknown outcomes and identity checks as the local machine. An agent that stops reporting is not "off", and whole-machine power stays a direct administrator request.
+- **Agent upgrades and other platforms.** Today the agent is upgraded by revoking and joining again, and only the server's own platform is served; `linux-arm64` and an upgrade path that keeps the credential are open.
+- **Security on remote machines.** Incidents from native machine observations, operator controls through the component's helper, and traffic without an LCM nginx site.
+- **Control dependencies.** Identify the control host and required dependencies such as gateway or storage, so a remote channel cannot bypass same-machine safeguards. A remote Machine does not automatically become a deployable Service host; where software runs is designed separately.
 
 ### Deeper machine monitoring and external observation
 
@@ -66,7 +64,7 @@ The unified model and relations exist. The rest is evaluated on actual need:
 ### Cloud VMs, remote software and other resources
 
 - **Cloud VMs.** Pick a provider by real need and adopt existing VMs first. Confirm account and region scope, stable identity, async tasks, permissions and completion evidence. Create and delete, quota, cost and snapshot restore are scoped separately.
-- **Remote software services.** After the machine SSH channel is stable, define where status, checks, source checkout, build, install, backup and jobs run. Unsupported remote capabilities are refused, never silently run locally.
+- **Remote software services.** After remote machine control is stable, define where status, checks, source checkout, build, install, backup and jobs run. Unsupported remote capabilities are refused, never silently run locally.
 - **Independent power channel.** BMC/Redfish or an independent Wake-on-LAN sender needs hardware, network, permission and real off/on evidence. A sent wake packet is not proof of boot. Do not assume the current workstation has these.
 - **Databases.** Add a type only when dedicated maintenance and data-recovery semantics are needed. Clarify instance versus logical database, backup consistency, restore target and overwrite protection.
 - **Storage and backup targets.** Distinguish volume, NAS, snapshot and backup. Define consistency, retention cleanup and safe deletion.

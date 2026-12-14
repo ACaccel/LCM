@@ -36,15 +36,6 @@
 .record-incidents ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .record-incidents li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .record-incidents li .dot { margin-top: 0; }
-.collection-line { margin: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); padding: 9px 12px; }
-.collection-line, .collection-line > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.collection-line > summary { cursor: pointer; list-style: none; }
-.collection-line > summary::-webkit-details-marker { display: none; }
-.collection-line > summary::after { content: "▸"; color: var(--muted-foreground); }
-.collection-line[open] > summary::after { content: "▾"; }
-.collection-line ul { flex-basis: 100%; margin: 6px 0 0; padding-left: 20px; }
-.collection-line .grow { flex: 0 1 auto; min-width: 0; }
-.collection-line .dot { margin-top: 0; flex: none; }
 .operations > summary { display: flex; flex-wrap: wrap; gap: 4px 10px; cursor: pointer; }
 .operations details { margin: 6px 0 0 12px; }
 .preset-choice { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; }
@@ -60,3 +51,31 @@
 .table.compact td, .table.compact th { padding-top: 4px; padding-bottom: 4px; vertical-align: middle; }
 .inline-fields { display: flex; flex-wrap: wrap; gap: 8px 12px; }
 .inline-fields > .field { margin: 0; }
+
+/* Data collection strip above the protections it feeds; problem sources are listed openly in columns, each with what to do. */
+.collect-strip { display: grid; gap: 6px; padding: 10px 14px; border: 1px dashed var(--border); border-radius: var(--radius); background: var(--muted); min-width: 0; }
+.collect-strip > .meta, .collect-strip .state-summary { margin: 0; }
+.collect-strip .disclosure, .collect-strip details { margin: 0; }
+.collector-problems { list-style: none; margin: 4px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 8px 16px; }
+.source-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 20px; }
+.source-list .dot { margin-top: 0; }
+.collector-problems li { padding-left: 10px; border-left: 3px solid var(--warning); overflow-wrap: anywhere; }
+/* The incident dialog: what happened on the left, the handling on the right; one column on narrow screens. */
+.incident-view { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr); gap: 20px; align-items: start; }
+.incident-view h3 { margin: 0; }
+.incident-meaning { margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--muted); display: grid; gap: 2px; }
+.handling-choice { border: 0; padding: 0; margin: 0; display: grid; gap: 6px; min-width: 0; }
+.handling-choice legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
+.state-word { display: inline-flex; align-items: center; gap: 6px; }
+.state-word .dot { margin-top: 0; }
+@media (max-width: 760px) { .incident-view { grid-template-columns: minmax(0, 1fr); } }
+.incident-what .state-summary { margin: 0; }
+.record-list .state-word { flex: 0 0 min(24em, 100%); flex-wrap: wrap; }
+/* Protection cards and the two notification cards share a row height, so a short card does not leave a ragged edge. */
+.host-cards .card-grid, .notify-cards .card-grid { align-items: stretch; }
+/* Traffic figures: one tile each, filling the row. */
+.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 10px; }
+.stat-tile { display: grid; gap: 2px; align-content: start; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); min-width: 0; }
+.stat-tile strong { font-size: 22px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+.notify-cards .card-head { margin-bottom: 8px; }

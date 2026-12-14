@@ -250,6 +250,7 @@ export function IdentityRebindDialog({ machine, onClose }: { machine: Pick<Resou
         <p>
           {s.operation.target}: <strong>{machine.name}</strong> / <code>{machine.id}</code> / {s.config.version(baseVersion)}
         </p>
+        <p>{s.machine.identityNote}</p>
         <div className="banner warn">{s.machine.identityEffects}</div>
         <ReasonField id="identity-reason" value={reason} onChange={setReason} />
         <div className="field">

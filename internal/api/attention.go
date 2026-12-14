@@ -48,6 +48,9 @@ type attentionItemDTO struct {
 	Since  time.Time       `json:"since"`
 	// Count is how many times the source saw the condition (at least 1).
 	Count int `json:"count"`
+	// MachineID names the machine a security item comes from, so a console
+	// with several machines can say which one.
+	MachineID string `json:"machineId,omitempty"`
 }
 
 type attentionDTO struct {
@@ -151,6 +154,7 @@ func (s *Server) attentionSecurity(ctx context.Context, now time.Time) ([]attent
 			Title:    security.Title(inc.Source, inc.Fingerprint, inc.Service, inc.Severity, inc.Summary),
 			Detail:   security.Detail(inc.Source, inc.Fingerprint, inc.Summary),
 			Since:    inc.OpenedAt, Count: max(inc.Occurrences, 1),
+			MachineID: inc.MachineID,
 		})
 	}
 	return out, nil

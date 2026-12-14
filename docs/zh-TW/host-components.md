@@ -593,7 +593,7 @@ Revert 不會等待 `legacyLock`，因此鎖被持有時仍可以退回。下一
 - 記錄後停用供應商的 AIDE timer（`vendor-timers.json`）；
 - 記錄後把 `/var/log/audit` 設為 root:workstation-security 0750、它的日誌設為 0640，並保留 auditd 給已輪替日誌的唯讀 0440（`audit-dir.json`）；
 - 只載入受管理的 audit watch：它絕不會清除其他 runtime 規則，產生開機規則時也不使用 `augenrules --load`；
-- 驗證（`nginx -t`）並 reload Nginx，並檢查 helper 會回應狀態請求。
+- 驗證（`nginx -t`）並在 Nginx 執行中時 reload（停止中的 Nginx 會在啟動時載入這些檔案），並檢查 helper 會回應狀態請求。
 
 在下列情況下，`apply` 會拒絕且不改變任何東西：
 

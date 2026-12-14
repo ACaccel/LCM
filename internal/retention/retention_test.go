@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ACaccel/lcm/internal/audit"
 	"github.com/ACaccel/lcm/internal/clock"
 	"github.com/ACaccel/lcm/internal/store"
 	"github.com/ACaccel/lcm/internal/store/storetest"
@@ -196,6 +197,80 @@ func TestOperationsKeepUnfinished(t *testing.T) {
 	}
 }
 
+func TestOperationsKeepActiveCredentialsAndOpenCodes(t *testing.T) {
+	e := newEnv(t)
+	old := e.clk.Now().UnixMilli()
+	e.clk.Advance(100 * 24 * time.Hour)
+	recent := e.clk.Now().Add(-time.Hour).UnixMilli()
+	open := e.clk.Now().Add(time.Hour).UnixMilli()
+	e.exec(t, `INSERT INTO resources(id,name,type,adapter,phase,version,created_at,updated_at) VALUES('m','m','machine','agent','managed',1,0,0)`)
+	for _, en := range []struct {
+		id      string
+		expires int64
+	}{{"used-old", old}, {"recent", recent}, {"open", open}} {
+		e.exec(t, `INSERT INTO machine_enrollments(id,resource_id,code_hash,created_at,expires_at,actor_kind,actor_id,actor_name) VALUES(?,'m',?,0,?,'user','1','admin')`,
+			en.id, []byte(en.id), en.expires)
+	}
+	for _, c := range []struct {
+		id      string
+		revoked any
+	}{{"revoked-old", old}, {"revoked-recent", recent}, {"active", nil}} {
+		e.exec(t, `INSERT INTO machine_credentials(id,resource_id,secret_hash,enrollment_id,created_at,revoked_at) VALUES(?,'m',?,'e',0,?)`, c.id, []byte(c.id), c.revoked)
+	}
+	if n, err := e.p.Operations(e.ctx); err != nil || n != 2 {
+		t.Fatalf("deleted %d, %v; want 2", n, err)
+	}
+	for query, want := range map[string]string{
+		`SELECT id FROM machine_enrollments ORDER BY id`: "open,recent",
+		`SELECT id FROM machine_credentials ORDER BY id`: "active,revoked-recent",
+	} {
+		if got := e.list(t, query); got != want {
+			t.Errorf("%s = %s, want %s", query, got, want)
+		}
+	}
+}
+
+// Routine security entries expire for every actor: the local collector's
+// hourly pruning and intake grew the audit log forever, and so did remote
+// machines' intake (review finding 3). Other actions stay.
+func TestRoutineSecurityAuditExpires(t *testing.T) {
+	e := newEnv(t)
+	record := func(at time.Time, actorID, action string) {
+		e.exec(t, `INSERT INTO audit_log(time,actor_kind,actor_id,actor_name,action,target,outcome) VALUES(?,'token',?,'x',?,'t','ok')`, at.UnixMilli(), actorID, action)
+	}
+	old := e.clk.Now()
+	e.clk.Advance(100 * 24 * time.Hour)
+	recent := e.clk.Now().Add(-time.Hour)
+	record(old, "agent:c1", "security.ingest")
+	record(old, "agent:c1", "security.traffic")
+	record(recent, "agent:c1", "security.ingest")
+	record(old, "agent:c1", "machine.enrollment.use")
+	record(old, "token-1", "security.ingest")
+	record(old, "", "security.prune")
+	record(old, "", "security.observe")
+	record(old, "", "security.handling.acknowledge")
+	if n, err := e.p.Operations(e.ctx); err != nil || n != 5 {
+		t.Fatalf("deleted %d %v, want 5", n, err)
+	}
+	if got := e.list(t, `SELECT action FROM audit_log ORDER BY id`); got != "security.ingest,machine.enrollment.use,security.handling.acknowledge" {
+		t.Errorf("entries left = %s", got)
+	}
+}
+
+// TestRoutineRuleMatchesAudit keeps the expiring actions equal to the ones
+// the audit page treats as routine.
+func TestRoutineRuleMatchesAudit(t *testing.T) {
+	q := operationRules[len(operationRules)-1].query
+	for _, a := range audit.RoutineActions {
+		if !strings.Contains(q, "'"+a+"'") {
+			t.Errorf("routine action %s does not expire", a)
+		}
+	}
+	if got, want := strings.Count(q, "'security."), len(audit.RoutineActions); got != want {
+		t.Errorf("rule names %d actions, audit.RoutineActions has %d", got, want)
+	}
+}
+
 func TestFailedLoginsAreCapped(t *testing.T) {
 	e := newEnv(t)
 	record := func(action, outcome, target string) {
@@ -232,6 +307,9 @@ func TestRulesUseIndexes(t *testing.T) {
 		{operationRules[0], []string{"INDEX resource_operations_finished"}},
 		{operationRules[1], []string{"INDEX security_host_operations_time"}},
 		{operationRules[2], []string{"INDEX security_notification_tests_created"}},
+		{operationRules[3], []string{"INDEX machine_enrollments_expires"}},
+		{operationRules[4], []string{"INDEX machine_credentials_revoked"}},
+		{operationRules[5], []string{"INDEX audit_log_action (action=?"}},
 		{versionRules[1], []string{"INDEX runs_policy_version", "PRIMARY KEY"}},
 	} {
 		plan := strings.Join(storetest.QueryPlan(t, db, tc.r.query, 1, batch), "\n")

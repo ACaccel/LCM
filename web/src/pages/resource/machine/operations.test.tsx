@@ -68,7 +68,7 @@ function Controls({ machine, caps: available, maintenance }: { machine: Resource
   const power = useMachinePower(machine, { caps: available, maintenance });
   return (
     <>
-      <MachineControls resource={machine} power={power} />
+      <MachineControls resource={machine} power={power} maintenance={{ active: maintenance?.state === "active" ? maintenance : null, ready: true, loading: false, onToggle: () => undefined }} />
       {power.dialog}
     </>
   );
@@ -98,14 +98,15 @@ afterEach(() => {
 });
 
 describe("MachineControls", () => {
-  it("offers no power-on and keeps unsupported, stale and unknown identity controls disabled", () => {
+  it("offers no power-on and says why in place of the button when reboot is unsupported, stale or the identity unknown", () => {
     setupServer();
     const machine = freshMachine();
     machine.machine!.status!.fresh = false;
     const view = render(wrap(controls(machine)));
     expect(screen.queryByRole("button", { name: "開機" })).toBeNull();
     expect(screen.getByText(/沒有獨立開機管道/)).toBeTruthy();
-    expect((screen.getByRole("button", { name: "重新開機" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "重新開機" })).toBeNull();
+    expect(screen.getAllByText(/需要新鮮、身分已驗證且健康的觀測/).length).toBeGreaterThan(0);
     view.rerender(
       wrap(
         <Controls
@@ -116,11 +117,22 @@ describe("MachineControls", () => {
       ),
     );
     expect(screen.getByText("helper unavailable")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "重新開機" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "重新開機" })).toBeNull();
     const changed = freshMachine();
     changed.machine!.status!.identity = "changed";
     view.rerender(wrap(controls(changed)));
-    expect((screen.getByRole("button", { name: "重新開機" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "重新開機" })).toBeNull();
+    expect(screen.getAllByText(/需要新鮮、身分已驗證且健康的觀測/).length).toBeGreaterThan(0);
+    // The warning about power-on is said once, not under every refused line.
+    expect(screen.getAllByText(/沒有獨立開機管道/)).toHaveLength(1);
+  });
+  it("shows maintenance, reboot and shutdown as one line each with one button", () => {
+    setupServer();
+    render(wrap(controls(freshMachine(), null)));
+    const lines = [...document.querySelectorAll(".lines .line")].map((l) => l.querySelector("dt")?.textContent);
+    expect(lines).toEqual(["維護", "重新開機", "正常關機"]);
+    expect(screen.getByText("目前未進入維護。")).toBeTruthy();
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["進入維護", "重新開機", "正常關機"]);
   });
   it("enters maintenance with the request: one dialog lists the recorded workloads once and needs a reason and the typed name", async () => {
     const posts = setupServer();

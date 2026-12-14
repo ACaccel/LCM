@@ -7,6 +7,7 @@ import { ManagedBadges } from "../../components/badges";
 import { ConflictDialog } from "../../components/conflict-dialog";
 import { ConfirmDialog, Dialog } from "../../components/dialog";
 import { DiffView } from "../../components/diff-view";
+import { Facts } from "../../components/layout-blocks";
 import { LeaveGuard } from "../../components/leave-guard";
 import { useToast } from "../../components/toast";
 import { Async, ErrorBox, Spinner } from "../../components/ui";
@@ -15,6 +16,7 @@ import { YamlEditor } from "../../components/yaml-editor-lazy";
 import { formatTime } from "../../lib/format";
 import { docToYaml } from "../../lib/yamldoc";
 import { s } from "../../strings";
+import { RelationsTab } from "./relations";
 
 /** How the console addresses a resource: archives only by their immutable ID. */
 export function resourceRef(detail: Pick<ResourceDetail, "id" | "name" | "phase">): string {
@@ -65,18 +67,13 @@ function Ownership({ detail }: { detail: ResourceDetail }) {
           <ManagedBadges managedBy={m} />
         </div>
         {m && (
-          <dl className="kv">
-            <dt>{s.config.source}</dt>
-            <dd>{m.source}</dd>
-            <dt>{s.config.path}</dt>
-            <dd>
-              <code>{m.path}</code>
-            </dd>
-            <dt>{s.config.commit}</dt>
-            <dd>
-              <code>{m.commit.slice(0, 7)}</code>
-            </dd>
-          </dl>
+          <Facts
+            items={[
+              { key: "source", label: s.config.source, value: m.source },
+              { key: "path", label: s.config.path, value: <code>{m.path}</code> },
+              { key: "commit", label: s.config.commit, value: <code>{m.commit.slice(0, 7)}</code> },
+            ]}
+          />
         )}
         {m?.conflict ? <div className="banner warn">{s.config.conflictNote}</div> : m?.drifted ? <div className="banner">{s.config.driftNote}</div> : null}
         <div className="row">
@@ -168,7 +165,7 @@ function History({ detail, readOnly, onRestored }: { detail: ResourceDetail; rea
         {(data) => (
           <ul className="plain-list">
             {data.items.map((v) => (
-              <li key={v.version} className="row between list-item divided">
+              <li key={v.version} className="list-item divided version-row">
                 <span>
                   <b>{s.config.version(v.version)}</b>{" "}
                   <span className="meta">
@@ -239,11 +236,19 @@ function ArchivedConfig({ detail }: { detail: ResourceDetail }) {
 /**
  * The document editor of any resource type: YAML validated by the server,
  * saved with If-Match against the version the draft started from, plus the
- * Git ownership and the version history.
+ * Git ownership and the version history, then the relations and impact the
+ * document declares or causes.
  */
 export function ConfigTab({ detail }: { detail: ResourceDetail }) {
-  if (detail.phase === "unmanaged") return <ArchivedConfig detail={detail} />;
-  return <Editor detail={detail} />;
+  return (
+    <div className="stack">
+      {detail.phase === "unmanaged" ? <ArchivedConfig detail={detail} /> : <Editor detail={detail} />}
+      <section className="stack">
+        <h2>{s.resource.relationsTitle}</h2>
+        <RelationsTab detail={detail} />
+      </section>
+    </div>
+  );
 }
 
 function Editor({ detail }: { detail: ResourceDetail }) {

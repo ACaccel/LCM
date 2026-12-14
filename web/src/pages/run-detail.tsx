@@ -7,6 +7,7 @@ import type { Run, RunNode } from "../api/types";
 import { ConfirmDialog, Dialog } from "../components/dialog";
 import { Disclosure } from "../components/disclosure";
 import { PolicyGraph } from "../components/graph";
+import { Facts } from "../components/layout-blocks";
 import { StatusLine } from "../components/status-line";
 import { useToast } from "../components/toast";
 import { ErrorBox, PageHead, Pill, Spinner } from "../components/ui";
@@ -80,7 +81,14 @@ function ResumeDialog({ run, node, onClose }: { run: Run; node: RunNode; onClose
         </p>
         <div className="field">
           <label htmlFor="resume-payload">{s.run.resumePayload}</label>
-          <textarea id="resume-payload" rows={4} value={payload} aria-invalid={bad || undefined} onChange={(e) => setPayload(e.target.value)} spellCheck={false} />
+          <textarea
+            id="resume-payload"
+            rows={4}
+            value={payload}
+            aria-invalid={bad || undefined}
+            onChange={(e) => setPayload(e.target.value)}
+            spellCheck={false}
+          />
         </div>
         <ErrorBox error={m.error} />
       </div>
@@ -92,54 +100,19 @@ function ResumeDialog({ run, node, onClose }: { run: Run; node: RunNode; onClose
 function NodeBody({ run, node, onResume }: { run: Run; node: RunNode; onResume: () => void }) {
   return (
     <div className="stack">
-      <dl className="kv">
-        <dt>{s.editor.nodeType}</dt>
-        <dd>
-          <code>{node.type}</code>
-        </dd>
-        {node.attempts !== undefined && (
-          <>
-            <dt>{s.run.attempts}</dt>
-            <dd>{node.attempts}</dd>
-          </>
-        )}
-        {node.port && (
-          <>
-            <dt>{s.run.port}</dt>
-            <dd>
-              <code>{node.port}</code>
-            </dd>
-          </>
-        )}
-        {node.startedAt && (
-          <>
-            <dt>{s.run.started}</dt>
-            <dd>{formatDateTime(node.startedAt)}</dd>
-          </>
-        )}
-        {node.finishedAt && (
-          <>
-            <dt>{s.run.finished}</dt>
-            <dd>
-              {formatDateTime(node.finishedAt)} ({formatDuration(spanMs(node.startedAt, node.finishedAt))})
-            </dd>
-          </>
-        )}
-        {node.suspendKey && (
-          <>
-            <dt>{s.run.suspendKey}</dt>
-            <dd>
-              <code>{node.suspendKey}</code>
-            </dd>
-          </>
-        )}
-        {node.resumeAt && (
-          <>
-            <dt>{s.run.resumeAt}</dt>
-            <dd>{formatDateTime(node.resumeAt)}</dd>
-          </>
-        )}
-      </dl>
+      <Facts
+        items={[
+          { label: s.editor.nodeType, value: <code>{node.type}</code> },
+          ...(node.attempts !== undefined ? [{ label: s.run.attempts, value: node.attempts }] : []),
+          ...(node.port ? [{ label: s.run.port, value: <code>{node.port}</code> }] : []),
+          ...(node.startedAt ? [{ label: s.run.started, value: formatDateTime(node.startedAt) }] : []),
+          ...(node.finishedAt
+            ? [{ label: s.run.finished, value: `${formatDateTime(node.finishedAt)} (${formatDuration(spanMs(node.startedAt, node.finishedAt))})` }]
+            : []),
+          ...(node.suspendKey ? [{ label: s.run.suspendKey, value: <code>{node.suspendKey}</code> }] : []),
+          ...(node.resumeAt ? [{ label: s.run.resumeAt, value: formatDateTime(node.resumeAt) }] : []),
+        ]}
+      />
       {node.error && <ErrorBox error={new Error(node.error)} />}
       {node.status === "suspended" && node.suspendKey && RUN_ACTIVE.has(run.status) && (
         <div>
@@ -305,7 +278,10 @@ export function RunDetailPage() {
 
   return (
     <div className="page">
-      <PageHead title={<Link to={`/automation/policies/${encodeURIComponent(run.policy)}`}>{run.policy}</Link>} meta={<StatusLine tone={runStatusView(run.status).tone} headline={s.run.headline[run.status]} facts={facts} />}>
+      <PageHead
+        title={<Link to={`/automation/policies/${encodeURIComponent(run.policy)}`}>{run.policy}</Link>}
+        meta={<StatusLine tone={runStatusView(run.status).tone} headline={s.run.headline[run.status]} facts={facts} />}
+      >
         <div className="chip-row" role="group" aria-label={s.run.views.label}>
           {(["steps", "graph"] as const).map((v) => (
             <button key={v} type="button" className="chip" aria-pressed={view === v} onClick={() => setView(v)}>

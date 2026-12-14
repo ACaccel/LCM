@@ -2,6 +2,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import { runsQuery } from "../api/queries";
 import type { RunNode, RunSummary, Trigger } from "../api/types";
+import { intlLocale } from "../i18n/locale";
 import { s } from "../strings";
 import { formatTime, shortVersion, startOfDay } from "./format";
 
@@ -26,6 +27,12 @@ export function whenLabel(iso: string, now: Date = new Date()): string {
 function cronText(schedule: string): string {
   const daily = /^(\d{1,2}) (\d{1,2}) \* \* \*$/.exec(schedule.trim());
   if (daily) return s.automation.trigger.daily(`${daily[2]!.padStart(2, "0")}:${daily[1]!.padStart(2, "0")}`);
+  const weekly = /^(\d{1,2}) (\d{1,2}) \* \* ([0-6])$/.exec(schedule.trim());
+  if (weekly) {
+    // 2023-01-01 was a Sunday, so day 0 is Sunday as in cron.
+    const day = new Intl.DateTimeFormat(intlLocale, { weekday: "long" }).format(new Date(2023, 0, 1 + Number(weekly[3])));
+    return s.automation.trigger.weekly(day, `${weekly[2]!.padStart(2, "0")}:${weekly[1]!.padStart(2, "0")}`);
+  }
   return s.automation.trigger.cron(schedule.trim());
 }
 

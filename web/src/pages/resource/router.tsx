@@ -6,8 +6,9 @@ import { capabilitiesQuery, historyQuery } from "../../api/observations";
 import type { ResourceCapability, ResourceDetail, RouterSnapshot, RouterStatus } from "../../api/types";
 import { RANGE_MS, RangeSwitch, TimeSeriesChart, fmtCelsius, fmtCount, fmtRate, windowSeries } from "../../components/chart";
 import type { RangeKey, XY } from "../../components/chart";
-import { ErrorBox, Pill, Spinner } from "../../components/ui";
-import { actionLabel, reasonText } from "../../lib/actions";
+import { Card, CardGrid, Facts, StateLine } from "../../components/layout-blocks";
+import { ErrorBox, Spinner } from "../../components/ui";
+import { reasonText } from "../../lib/actions";
 import { formatBytes, formatDateTime, formatDuration } from "../../lib/format";
 import { capabilityReason, coverageView, cpuPercent, thresholdOf } from "../../lib/machine";
 import { translate, translateAll } from "../../lib/messages";
@@ -16,7 +17,7 @@ import { s } from "../../strings";
 import { UsageTrend } from "./machine/trend";
 import { CoverageSummary } from "./coverage";
 import { AttemptPanel, OperationsList } from "./operations";
-import { usePowerRequest } from "./power";
+import { PowerLines, usePowerRequest } from "./power";
 import type { PowerControl } from "./power";
 
 function seconds(v: number | null): string {
@@ -31,83 +32,93 @@ function rate(v: number | null): string {
   return v != null ? `${formatBytes(v)}/s` : s.machine.unknown;
 }
 
-/** One router observation attempt: outcome, measurements, WAN and the coverage of each status source. */
-export function RouterSnapshotView({ snapshot }: { snapshot: RouterSnapshot }) {
-  const wan = snapshot.wan;
-  const sources = Object.entries(snapshot.sources ?? {});
-  return (
-    <div className="stack">
-      <dl className="kv">
-        <dt>{s.router.outcome}</dt>
-        <dd>
-          <Pill view={routerOutcomeView(snapshot.outcome)} />
-          {snapshot.reason && <div className="meta">{snapshot.reasonMessage ? translate(snapshot.reasonMessage) : snapshot.reason}</div>}
-        </dd>
-        <dt>{s.router.model}</dt>
-        <dd>{snapshot.model || s.machine.unknown}</dd>
-        <dt>{s.router.firmware}</dt>
-        <dd>{snapshot.firmware || s.machine.unknown}</dd>
-        <dt>{s.router.cpu}</dt>
-        <dd>
-          {cpuPercent(snapshot.cpuPercent)}
-          {snapshot.cpuCores != null && <span className="meta"> ({s.router.cores(snapshot.cpuCores)})</span>}
-        </dd>
-        <dt>{s.router.memory}</dt>
-        <dd>{cpuPercent(snapshot.memoryPercent)}</dd>
-        <dt>{s.router.uptime}</dt>
-        <dd>{seconds(snapshot.uptimeSeconds)}</dd>
-        <dt>{s.router.temperature}</dt>
-        <dd>{snapshot.temperatureC != null ? `${snapshot.temperatureC.toFixed(1)} °C` : s.machine.unknown}</dd>
-        <dt>{s.router.clients}</dt>
-        <dd>{count(snapshot.clients)}</dd>
-      </dl>
-      <h3>{s.router.wan}</h3>
-      <dl className="kv">
-        <dt>{s.router.wanLink}</dt>
-        <dd>{wan.link == null ? s.machine.unknown : wan.link ? s.router.linkUp : s.router.linkDown}</dd>
-        <dt>{s.router.wanStatus}</dt>
-        <dd>{count(wan.status)}</dd>
-        <dt>{s.router.wanType}</dt>
-        <dd>{wan.type || s.machine.unknown}</dd>
-        <dt>{s.router.wanUptime}</dt>
-        <dd>{seconds(wan.uptimeSeconds)}</dd>
-        <dt>{s.router.wanRate}</dt>
-        <dd>
-          ↑ {rate(wan.upBytesPerSec)} / ↓ {rate(wan.downBytesPerSec)}
-        </dd>
-        <dt>{s.router.wanTotal}</dt>
-        <dd>
-          ↑ {wan.uploadedBytes != null ? formatBytes(wan.uploadedBytes) : s.machine.unknown} / ↓ {wan.downloadedBytes != null ? formatBytes(wan.downloadedBytes) : s.machine.unknown}
-        </dd>
-      </dl>
-      <CoverageSummary
-        source={s.router.sources}
-        rows={sources.map(([name, c]) => ({
-          key: name,
-          label: name,
-          view: coverageView(c),
-          available: c.state === "available",
-          reason: c.reason ? (c.reasonMessage ? translate(c.reasonMessage) : c.reason) : "",
-        }))}
-      />
-    </div>
-  );
+/** A fact only when the router reported the value: a source that did not answer is listed in the sources card instead. */
+function known(items: readonly { key: string; label: string; value: ReactNode | null }[]) {
+  return items.flatMap((i) => (i.value === null || i.value === "" ? [] : [{ key: i.key, label: i.label, value: i.value }]));
 }
 
-function RouterStatusPanel({ status }: { status: RouterStatus }) {
+/**
+ * One router observation attempt as three cards: the outcome with the
+ * router's own measurements, the WAN link, and the coverage of each status
+ * source. `status` adds what the observation as a whole knows.
+ */
+export function RouterSnapshotView({ snapshot, status }: { snapshot: RouterSnapshot; status?: RouterStatus }) {
+  const wan = snapshot.wan;
+  const sources = Object.entries(snapshot.sources ?? {});
+  const outcome = routerOutcomeView(snapshot.outcome);
+  const reasons = status ? translateAll(status.reasonMessages) : "";
+  const router = known([
+    { key: "observed", label: s.machine.observed, value: formatDateTime(snapshot.observedAt) },
+    { key: "model", label: s.router.model, value: snapshot.model },
+    { key: "firmware", label: s.router.firmware, value: snapshot.firmware },
+    {
+      key: "cpu",
+      label: s.router.cpu,
+      value:
+        snapshot.cpuPercent === null ? null : (
+          <>
+            {cpuPercent(snapshot.cpuPercent)}
+            {snapshot.cpuCores != null && <span className="meta"> ({s.router.cores(snapshot.cpuCores)})</span>}
+          </>
+        ),
+    },
+    { key: "memory", label: s.router.memory, value: snapshot.memoryPercent === null ? null : cpuPercent(snapshot.memoryPercent) },
+    { key: "uptime", label: s.router.uptime, value: snapshot.uptimeSeconds === null ? null : seconds(snapshot.uptimeSeconds) },
+    { key: "boot", label: s.router.bootAt, value: status?.bootAt ? formatDateTime(status.bootAt) : null },
+    { key: "temperature", label: s.router.temperature, value: snapshot.temperatureC != null ? `${snapshot.temperatureC.toFixed(1)} °C` : null },
+    { key: "clients", label: s.router.clients, value: snapshot.clients === null ? null : count(snapshot.clients) },
+  ]);
+  const hasWan = Object.values(wan).some((v) => v !== null && v !== "");
+  const wanFacts = known([
+    { key: "link", label: s.router.wanLink, value: wan.link == null ? null : wan.link ? s.router.linkUp : s.router.linkDown },
+    { key: "status", label: s.router.wanStatus, value: wan.status == null ? null : count(wan.status) },
+    { key: "type", label: s.router.wanType, value: wan.type },
+    { key: "uptime", label: s.router.wanUptime, value: wan.uptimeSeconds == null ? null : seconds(wan.uptimeSeconds) },
+    {
+      key: "rate",
+      label: s.router.wanRate,
+      value: wan.upBytesPerSec == null && wan.downBytesPerSec == null ? null : `↑ ${rate(wan.upBytesPerSec)} / ↓ ${rate(wan.downBytesPerSec)}`,
+    },
+    {
+      key: "total",
+      label: s.router.wanTotal,
+      value:
+        wan.uploadedBytes == null && wan.downloadedBytes == null
+          ? null
+          : `↑ ${wan.uploadedBytes != null ? formatBytes(wan.uploadedBytes) : s.machine.unknown} / ↓ ${wan.downloadedBytes != null ? formatBytes(wan.downloadedBytes) : s.machine.unknown}`,
+    },
+  ]);
   return (
-    <section className="panel stack">
-      <h2>{s.router.keyStatus}</h2>
-      <dl className="kv">
-        <dt>{s.machine.observed}</dt>
-        <dd>{formatDateTime(status.snapshot?.observedAt)}</dd>
-        <dt>{s.router.bootAt}</dt>
-        <dd>{status.bootAt ? formatDateTime(status.bootAt) : s.machine.unknown}</dd>
-        <dt>{s.machine.healthReasons}</dt>
-        <dd>{translateAll(status.reasonMessages)}</dd>
-      </dl>
-      {status.snapshot ? <RouterSnapshotView snapshot={status.snapshot} /> : <p>{s.router.noSnapshot}</p>}
-    </section>
+    <CardGrid min={320}>
+      <Card
+        title={s.router.status}
+        state={
+          <StateLine
+            tone={outcome.tone === "ok" ? "ok" : outcome.tone === "bad" ? "bad" : "warn"}
+            value={outcome.label}
+            help={snapshot.reason ? (snapshot.reasonMessage ? translate(snapshot.reasonMessage) : snapshot.reason) : reasons || undefined}
+          />
+        }
+      >
+        <Facts items={router} />
+      </Card>
+      {hasWan && (
+        <Card title={s.router.wan}>
+          <Facts items={wanFacts} />
+        </Card>
+      )}
+      <Card title={s.router.sources}>
+        <CoverageSummary
+          rows={sources.map(([name, c]) => ({
+            key: name,
+            label: name,
+            view: coverageView(c),
+            available: c.state === "available",
+            reason: c.reason ? (c.reasonMessage ? translate(c.reasonMessage) : c.reason) : "",
+          }))}
+        />
+      </Card>
+    </CardGrid>
   );
 }
 
@@ -170,14 +181,7 @@ export function RouterOverview({ resource, selector }: { resource: ResourceDetai
   return (
     <div className="stack">
       {resource.state !== "online" && <div className="banner warn">{s.router.staleNote}</div>}
-      {status ? (
-        <RouterStatusPanel status={status} />
-      ) : (
-        <section className="panel stack">
-          <h2>{s.router.keyStatus}</h2>
-          <p>{s.router.noSnapshot}</p>
-        </section>
-      )}
+      {status?.snapshot ? <RouterSnapshotView snapshot={status.snapshot} status={status} /> : <p>{s.router.noSnapshot}</p>}
       <RouterCharts selector={selector} resource={resource} />
     </div>
   );
@@ -227,22 +231,10 @@ export function RouterControls({ resource, selector, power }: { resource: Resour
   const caps = useQuery(capabilitiesQuery(selector));
   const { op } = power;
   return (
-    <section className="panel stack">
+    <section className="panel stack narrow">
       <h2>{s.machine.controls}</h2>
       <ErrorBox error={caps.error} onRetry={() => void caps.refetch()} />
-      {power.offered.map((action) => {
-        const reason = power.reason(action);
-        return (
-          <div className="stack" key={action}>
-            <div>
-              <button type="button" className="btn danger" disabled={power.disabled(action)} onClick={() => power.request(action)}>
-                {actionLabel(action)}
-              </button>
-            </div>
-            {reason && <p className="meta">{reason}</p>}
-          </div>
-        );
-      })}
+      <PowerLines power={power} />
       <ErrorBox error={op.storageError} />
       <ErrorBox error={op.mutation.error} />
       <AttemptPanel resource={resource.name} op={op} />
@@ -253,8 +245,10 @@ export function RouterControls({ resource, selector, power }: { resource: Resour
 export function RouterOperationsTab({ resource, selector, power }: { resource: ResourceDetail; selector: string; power: PowerControl }) {
   return (
     <div className="stack">
-      <RouterControls resource={resource} selector={selector} power={power} />
-      <OperationsList resource={selector} />
+      <div className="two">
+        <RouterControls resource={resource} selector={selector} power={power} />
+        <OperationsList resource={selector} />
+      </div>
     </div>
   );
 }

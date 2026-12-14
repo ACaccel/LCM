@@ -77,6 +77,11 @@ func (h hooks) BeforePhase(ctx context.Context, tx *sql.Tx, p resource.PhaseChan
 	if _, err := tx.ExecContext(ctx, `UPDATE resource_status SET status = '{}', updated_at = ? WHERE resource_id = ?`, m.clk.Now().UnixMilli(), id); err != nil {
 		return err
 	}
+	if p.To == resource.PhaseUnmanaged && m.unmanaged != nil {
+		if err := m.unmanaged(ctx, tx, id); err != nil {
+			return err
+		}
+	}
 	return m.stageControl(ctx, tx, id, p.To)
 }
 
@@ -255,17 +260,28 @@ func (t machineType) Actions(ctx context.Context, rec resource.Record) []resourc
 		return a
 	}
 	var out []resource.Action
+	remote := rec.Adapter == model.AdapterAgent
+	// local refuses a control of a remote machine, which its agent only
+	// observes.
+	local := func(ok bool, reason string) (bool, string) {
+		if ok && remote {
+			return false, resource.RemoteObservationOnly
+		}
+		return ok, reason
+	}
 
 	ok, reason := unavailable(!managed, resource.MachineNotManaged)
 	if ok && m.observer == nil {
 		ok, reason = false, resource.NoObserver
 	}
+	ok, reason = local(ok, reason)
 	out = append(out, action("observe", ok, reason))
 
 	ok, reason = unavailable(!managed, resource.MachineNotManaged)
 	if ok && maint > 0 {
 		ok, reason = false, resource.MaintenanceActive
 	}
+	ok, reason = local(ok, reason)
 	out = append(out, action("maintenance-enter", ok, reason))
 	ok, reason = unavailable(maint == 0, resource.MaintenanceInactive)
 	out = append(out, action("maintenance-exit", ok, reason))
@@ -274,6 +290,7 @@ func (t machineType) Actions(ctx context.Context, rec resource.Record) []resourc
 	if ok && m.observer == nil {
 		ok, reason = false, resource.NoObserver
 	}
+	ok, reason = local(ok, reason)
 	if ok {
 		if r, err := m.view(ctx, rec); err != nil || !r.Status.Fresh || r.Status.Identity != "changed" {
 			ok, reason = false, resource.IdentityNotChanged

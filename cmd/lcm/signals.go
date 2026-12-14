@@ -7,10 +7,10 @@ import (
 )
 
 // shutdownSignals are the signals that cancel a command's context. The host
-// commands that change the machine (apply, upgrade) also take SIGHUP, which
-// an SSH drop sends through sudo: without it they would die in the middle
-// of a change, and an upgrade would leave LCM stopped or running with
-// automation off instead of rolling back.
+// commands that change the machine (apply, upgrade, join, ...) also take
+// SIGHUP, which an SSH drop sends through sudo: without it they would die
+// in the middle of a change, and an upgrade would leave LCM stopped or
+// running with automation off instead of rolling back.
 func shutdownSignals(args []string) []os.Signal {
 	sigs := []os.Signal{syscall.SIGINT, syscall.SIGTERM}
 	if changesHost(args) {
@@ -26,7 +26,7 @@ func changesHost(args []string) bool {
 		return false
 	}
 	switch args[1] {
-	case "apply", "upgrade", "cert", "ingress":
+	case "apply", "upgrade", "cert", "ingress", "join":
 		return true
 	}
 	return false

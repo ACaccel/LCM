@@ -32,12 +32,12 @@ describe("machine overview", () => {
     render(wrap(<MachineOverview resource={machine} selector="workstation" />));
     expect(screen.getByText(/過期或無法連線不代表已關機/)).toBeTruthy();
     expect(screen.queryByText("健康", { exact: true })).toBeNull();
-    const psi = screen.getAllByRole("row").find((row) => row.textContent?.startsWith("PSI"))!;
-    expect(within(psi).getByText("未知", { exact: true })).toBeTruthy();
+    const psi = screen.getAllByRole("listitem").find((row) => row.textContent?.includes("PSI"))!;
+    expect(within(psi).getByText("(選填)")).toBeTruthy();
     expect(screen.getAllByText("journal permission denied").length).toBeGreaterThan(0);
     // The note on the first CPU sample is a tooltip, not a paragraph.
     expect(screen.queryByText(/CPU 首樣本/)).toBeNull();
-    expect(screen.getByRole("heading", { name: "資源使用" }).title).toContain("CPU 首樣本");
+    expect(screen.getByText("資源使用").title).toContain("CPU 首樣本");
   });
 
   it("shows CPU, memory and disk usage as bars marked with the configured limit", () => {
@@ -55,20 +55,32 @@ describe("machine overview", () => {
     expect(within(more).getByRole("meter", { name: /^inode/ })).toBeTruthy();
   });
 
-  it("folds the coverage into one line and lists the sources that are not available first in the table behind it", () => {
+  it("keeps the trend and the further details in one observation card", () => {
+    stubHistory();
+    render(wrap(<MachineOverview resource={freshMachine()} selector="workstation" />));
+    const card = screen.getByRole("heading", { name: "觀測結果" }).closest("section")!;
+    expect(within(card).getByRole("button", { name: "24 小時" })).toBeTruthy();
+    expect(within(card).getByText("更多觀測細節").closest("details")).toBeTruthy();
+    // Usage and condition share one card instead of two.
+    expect(screen.queryByRole("heading", { name: "運作狀況" })).toBeNull();
+  });
+
+  it("lists only the sources that are not available, with their reason, and folds the rest into a count", () => {
     stubHistory();
     render(wrap(<MachineOverview resource={freshMachine()} selector="workstation" />));
     // The fixture answers cpu, memory, filesystems and units out of nine sources.
-    const summary = screen.getByText("4/9 個觀測來源可用").closest("summary")!;
-    const details = summary.parentElement as HTMLDetailsElement;
-    expect(details.open).toBe(false);
-    expect(summary.title).toContain("選用來源未知不代表整機故障");
-    expect(screen.queryByRole("heading", { name: "來源涵蓋狀態" })).toBeNull();
-    const rows = within(details).getAllByRole("row");
-    expect(rows).toHaveLength(10);
-    // Sources that are not available come first; CPU answered and comes last.
-    const names = rows.slice(1).map((row) => row.querySelector("td")?.textContent ?? "");
-    expect(names.findIndex((n) => n.startsWith("PSI"))).toBeLessThan(names.findIndex((n) => n.startsWith("CPU")));
+    expect(screen.getByText("4/9 個觀測來源可用")).toBeTruthy();
+    expect(screen.queryAllByRole("row")).toHaveLength(0);
+    const card = screen.getByRole("heading", { name: "觀測來源" }).closest("section")!;
+    const problems = within(card).getAllByRole("listitem").map((li) => li.querySelector("b")?.textContent);
+    expect(problems).toHaveLength(5);
+    expect(problems).toContain("PSI");
+    expect(problems).not.toContain("CPU");
+    // A source with no reason shows no placeholder such as "none".
+    expect(within(card).queryByText("無")).toBeNull();
+    const available = within(card).getByText("4 個可用來源").closest("details")!;
+    expect(available.open).toBe(false);
+    expect(within(available).getByText("CPU")).toBeTruthy();
   });
 
   it("plots the trend of the range that is picked, asking the server for that range", async () => {

@@ -49,6 +49,17 @@ function setup(initial: string) {
 
 afterEach(() => vi.unstubAllGlobals());
 
+describe("history tabs", () => {
+  it("names each tab for what it holds and says it in one line", async () => {
+    setup("/history/timeline");
+    await screen.findByText(s.timeline.fold.deployedMany("pleiades", 3, 0));
+    const tabs = within(screen.getByRole("navigation", { name: s.nav.history })).getAllByRole("link").map((a) => a.textContent);
+    expect(tabs).toEqual([s.timeline.title, s.audit.title, s.alerts.title]);
+    expect(s.timeline.title).not.toBe(s.audit.title);
+    expect(screen.getByText(s.timeline.about)).toBeTruthy();
+  });
+});
+
 describe("activity tab", () => {
   it("folds a deploy into one row that opens to its steps and the run behind it", async () => {
     setup("/history/timeline?range=30d");

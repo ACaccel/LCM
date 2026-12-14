@@ -19,6 +19,36 @@ var (
 	maxEvents    int64 = 200000
 )
 
+// Machines observed through a remote agent report what the remote machine
+// says: a compromised one could fill its ceilings with the largest snapshots
+// the report limits allow. Their ceilings are lower; they still hold more
+// than the retention ages keep at the default interval (7 days of raw
+// snapshots every 30 s, 90 days of minute points).
+const remoteAdapter = "agent"
+
+var (
+	maxRemoteSnapshots int64 = 50000
+	maxRemotePoints    int64 = 150000
+	maxRemoteEvents    int64 = 50000
+)
+
+// rowQuerier is what a transaction and a reader both provide.
+type rowQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// ceilingsOf returns the row ceilings of the resource with the given ID.
+func ceilingsOf(ctx context.Context, q rowQuerier, id string) (snapshots, points, events int64, err error) {
+	var adapter string
+	if err = q.QueryRowContext(ctx, `SELECT adapter FROM resources WHERE id=?`, id).Scan(&adapter); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, 0, err
+	}
+	if adapter == remoteAdapter {
+		return maxRemoteSnapshots, maxRemotePoints, maxRemoteEvents, nil
+	}
+	return maxSnapshots, maxPoints, maxEvents, nil
+}
+
 // pruneBatch bounds the rows one statement deletes, so that pruning never
 // holds the single writer connection for long. A variable for tests.
 var pruneBatch int64 = 5000
@@ -121,6 +151,10 @@ func (s *Store) pruneResource(ctx context.Context, id string, snapCutoff, pointC
 		}
 	}
 	// Ceilings, oldest first; the snapshot baseline stays.
+	snapshotCap, pointCap, eventCap, err := ceilingsOf(ctx, s.db.Reader(), id)
+	if err != nil {
+		return total, err
+	}
 	caps := []struct {
 		count, trim string
 		args        []any
@@ -128,13 +162,13 @@ func (s *Store) pruneResource(ctx context.Context, id string, snapCutoff, pointC
 	}{
 		{`SELECT COUNT(*) FROM resource_snapshots WHERE resource_id=?`,
 			`DELETE FROM resource_snapshots WHERE id IN (SELECT id FROM resource_snapshots WHERE resource_id=? AND id<>? ORDER BY observed_at, id LIMIT ?)`,
-			[]any{id, baseline.Int64}, maxSnapshots},
+			[]any{id, baseline.Int64}, snapshotCap},
 		{`SELECT COUNT(*) FROM resource_points WHERE resource_id=?`,
 			`DELETE FROM resource_points WHERE id IN (SELECT id FROM resource_points WHERE resource_id=? ORDER BY bucket_at, id LIMIT ?)`,
-			[]any{id}, maxPoints},
+			[]any{id}, pointCap},
 		{`SELECT COUNT(*) FROM resource_events WHERE resource_id=?`,
 			`DELETE FROM resource_events WHERE id IN (SELECT id FROM resource_events WHERE resource_id=? ORDER BY id LIMIT ?)`,
-			[]any{id}, maxEvents},
+			[]any{id}, eventCap},
 	}
 	for _, c := range caps {
 		var count int64

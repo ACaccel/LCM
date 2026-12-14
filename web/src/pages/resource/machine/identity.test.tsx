@@ -36,9 +36,10 @@ describe("IdentityPanel", () => {
     expect(screen.queryByRole("button", { name: "接受目前身分" })).toBeNull();
   });
 
-  it("stays disabled while the server does not offer the action", () => {
+  it("gives the reason instead of a button while the server does not offer the action", () => {
     renderPanel(changedMachine(false));
-    expect((screen.getByRole("button", { name: "接受目前身分" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "接受目前身分" })).toBeNull();
+    expect(screen.getByText("設備身分與 LCM 記錄的不同")).toBeTruthy();
   });
 
   it("sends the reason and the typed name at the version it was opened at", async () => {

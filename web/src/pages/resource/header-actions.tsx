@@ -7,6 +7,7 @@ import { ActionMenu } from "../../components/action-menu";
 import type { MenuItem } from "../../components/action-menu";
 import { useToast } from "../../components/toast";
 import { actionLabel, reasonText } from "../../lib/actions";
+import { isRemote } from "../../lib/machine";
 import { dashboardUrl } from "../../lib/yamldoc";
 import { s } from "../../strings";
 import { phaseActions } from "./phase";
@@ -28,11 +29,15 @@ function unavailableText(a: ResourceAction, state: string): string {
   return reasonText(a, state) || s.action.unavailable.notOffered;
 }
 
-/** Service actions the document configures; the others are hidden, not disabled. */
+/**
+ * Service actions this resource can ever perform. Those its configuration
+ * lacks or its runtime cannot do (stop of an external service) are hidden;
+ * only the ones unavailable right now stay listed, disabled with a reason.
+ */
 function serviceActions(detail: ResourceDetail): ResourceAction[] {
   return SERVICE_ACTIONS.flatMap((name) => {
     const a = detail.actions.find((x) => x.kind === "action" && x.name === name);
-    return a && a.reason !== "notConfigured" ? [a] : [];
+    return a && a.reason !== "notConfigured" && a.reason !== "unsupported" ? [a] : [];
   });
 }
 
@@ -113,7 +118,7 @@ export function HeaderActions({
     items.push({
       key: a.name,
       label: label(a.name),
-      onSelect: () => (direct && power ? power.request(a.name) : void navigate(`${base}/delivery`)),
+      onSelect: () => (direct && power ? power.request(a.name) : void navigate(`${base}/manage`)),
       disabledReason: direct && power?.disabled(a.name) ? power.reason(a.name) : undefined,
       danger: true,
     });
@@ -142,7 +147,7 @@ export function HeaderActions({
           {actionLabel(a.name)}
         </button>
       ))}
-      {observeAction && detail.type !== "service" && (
+      {observeAction && detail.type !== "service" && !isRemote(detail) && (
         <button
           type="button"
           className="btn"

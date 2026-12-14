@@ -4,23 +4,23 @@ import { Link } from "react-router";
 import { client, unwrap } from "../../api/client";
 import { ownershipQuery, qk } from "../../api/queries";
 import type { Ownership } from "../../api/types";
-import { ActionMenu } from "../../components/action-menu";
 import { ConfirmDialog } from "../../components/dialog";
+import { LogList, LogRow } from "../../components/log-list";
 import { StatusLine } from "../../components/status-line";
-import { Async, Pill, Tag } from "../../components/ui";
+import { Async, Pill } from "../../components/ui";
 import { shortVersion } from "../../lib/format";
 import { s } from "../../strings";
-import { About, ItemList, ItemRow } from "./rows";
 
 type Pending = { kind: "git" | "current" | "release"; item: Ownership };
 
-function StateBadges({ o }: { o: Ownership }) {
+/** What is wrong with the item, in words; in sync is said once as a normal state. */
+function OwnershipState({ o }: { o: Ownership }) {
   const out = [];
   if (o.conflict) out.push(<Pill key="c" view={{ tone: "bad", icon: "✕", label: s.ownership.conflict }} />);
-  if (o.drifted) out.push(<Pill key="d" view={{ tone: "warn", icon: "▲", label: s.ownership.drifted }} />);
+  if (o.drifted && !o.conflict) out.push(<Pill key="d" view={{ tone: "warn", icon: "▲", label: s.ownership.drifted }} />);
   if (o.orphaned) out.push(<Pill key="o" view={{ tone: "warn", icon: "▲", label: s.ownership.orphaned }} />);
-  if (o.missing) out.push(<Tag key="m">{s.settings.ownership.missing}</Tag>);
-  // In sync is the normal case and says nothing; only deviations are badges.
+  if (o.missing) out.push(<Pill key="m" view={{ tone: "warn", icon: "▲", label: s.settings.ownership.missing }} />);
+  if (out.length === 0) out.push(<Pill key="ok" view={{ tone: "ok", icon: "✓", label: s.settings.ownership.inSync }} />);
   return <>{out}</>;
 }
 
@@ -37,11 +37,21 @@ export function OwnershipPanel() {
   const kindPath = (o: Ownership) => o.kind.toLowerCase() as "resource" | "policy" | "module";
   const resolve = useMutation({
     mutationFn: ({ item, use }: { item: Ownership; use: "git" | "current" }) =>
-      unwrap(client.POST("/config/ownership/{kind}/{name}/resolve", { params: { path: { kind: kindPath(item), name: item.name } }, body: { use } })),
+      unwrap(
+        client.POST("/config/ownership/{kind}/{name}/resolve", {
+          params: { path: { kind: kindPath(item), name: item.name } },
+          body: { use },
+        }),
+      ),
     onSuccess: invalidate,
   });
   const release = useMutation({
-    mutationFn: (item: Ownership) => unwrap(client.DELETE("/config/ownership/{kind}/{name}", { params: { path: { kind: kindPath(item), name: item.name } } })),
+    mutationFn: (item: Ownership) =>
+      unwrap(
+        client.DELETE("/config/ownership/{kind}/{name}", {
+          params: { path: { kind: kindPath(item), name: item.name } },
+        }),
+      ),
     onSuccess: invalidate,
   });
 
@@ -63,30 +73,34 @@ export function OwnershipPanel() {
                 <StatusLine tone="ok" headline={s.settings.ownership.noConflicts} facts={[s.settings.ownership.managed(items.length)]} />
               )}
               {items.length > 0 && (
-                <ItemList label={s.settings.tabs.ownership}>
+                <LogList
+                  label={s.settings.tabs.ownership}
+                  columns="minmax(8em, 14em) auto auto minmax(10em, 20em) auto auto"
+                  heads={[s.settings.ownership.name, s.settings.ownership.kind, s.settings.ownership.source, s.config.path, s.settings.ownership.state, ""]}
+                  fit
+                >
                   {items.map((o) => (
-                    <ItemRow
+                    <LogRow
                       key={`${o.kind}/${o.name}`}
-                      title={
+                      cells={[
                         o.kind === "Resource" && !o.missing ? (
-                          <Link to={`/resources/${encodeURIComponent(o.name)}/config`}>{o.name}</Link>
+                          <Link key="n" to={`/resources/${encodeURIComponent(o.name)}/config`}>
+                            {o.name}
+                          </Link>
                         ) : o.kind === "Policy" && !o.missing ? (
-                          <Link to={`/automation/policies/${encodeURIComponent(o.name)}`}>{o.name}</Link>
+                          <Link key="n" to={`/automation/policies/${encodeURIComponent(o.name)}`}>
+                            {o.name}
+                          </Link>
                         ) : (
-                          o.name
-                        )
-                      }
-                      badges={<StateBadges o={o} />}
-                      meta={
-                        <>
-                          <span>{o.kind}</span>
-                          <span>
-                            {s.settings.ownership.source}: {o.source}
-                          </span>
-                        </>
-                      }
-                      actions={
-                        <>
+                          <b key="n">{o.name}</b>
+                        ),
+                        s.settings.ownership.kinds[o.kind] ?? o.kind,
+                        o.source,
+                        <code key="p" title={`${s.settings.ownership.commit} ${shortVersion(o.commit)}`}>
+                          {o.path}
+                        </code>,
+                        <OwnershipState key="s" o={o} />,
+                        <span key="a" className="row snug">
                           {(o.drifted || o.conflict) && (
                             <>
                               <button type="button" className="btn small" onClick={() => setPending({ kind: "git", item: o })}>
@@ -97,30 +111,19 @@ export function OwnershipPanel() {
                               </button>
                             </>
                           )}
-                          <ActionMenu compact items={[{ key: "release", label: s.config.release, danger: true, onSelect: () => setPending({ kind: "release", item: o }) }]} />
-                        </>
-                      }
-                      details={
-                        <dl className="kv">
-                          <dt>{s.config.path}</dt>
-                          <dd>
-                            <code>{o.path}</code>
-                          </dd>
-                          <dt>{s.settings.ownership.commit}</dt>
-                          <dd>
-                            <code title={o.commit}>{shortVersion(o.commit)}</code>
-                          </dd>
-                        </dl>
-                      }
+                          <button type="button" className="btn small danger" onClick={() => setPending({ kind: "release", item: o })}>
+                            {s.config.release}
+                          </button>
+                        </span>,
+                      ]}
                     />
                   ))}
-                </ItemList>
+                </LogList>
               )}
             </>
           );
         }}
       </Async>
-      <About>{s.settings.ownership.help}</About>
       {pending && (
         <ConfirmDialog
           title={`${pending.kind === "git" ? s.config.resolveGit : pending.kind === "current" ? s.config.resolveCurrent : s.config.release}: ${pending.item.name}`}

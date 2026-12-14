@@ -33,6 +33,7 @@
 | `LCM_SECRET_<NAME>` | 無 | 環境變數是機密的備援來源 |
 | `LCM_CALENDAR_DIR` / `--calendar-dir` | `<data dir>/calendars` | `trigger.cron` 的行事曆檔案所限定的目錄 |
 | `LCM_CONNECTIONS_FILE` / `--connections-file` | 空 | 供路由器等經網路連線的資源使用的主機連線檔案（[resources.md](resources.md#連線)）；啟動時讀取一次。檔案必須由 root 擁有，並位於 root 擁有的目錄中。無效的檔案或無法解析的密碼機密會讓啟動失敗；為空代表沒有連線 |
+| `LCM_HOST_CONFIG` / `--host-config` | `/etc/lcm/host.json` | LCM 只讀取的主機設定，用來顯示主機給了資源哪些授權（[resources.md](resources.md#主機授權)）。若檔案不是 root 擁有、或沒有照 helper 要求的方式保護，會視為讀不到 |
 | `LCM_SYSTEMCTL`、`LCM_DOCKER`、`LCM_GIT` / `--systemctl`、`--docker`、`--git` | `systemctl`、`docker`、`git` | 程式路徑。缺少程式時，啟動時只會記錄警告 |
 | `LCM_JOURNALCTL` / `--journalctl` | `journalctl` | 用於有界的本機機器 journal 讀取的程式；無法存取時會顯示為來源涵蓋範圍 |
 | `LCM_SYSTEMCTL_PRIVILEGE` / `--systemctl-privilege` | `sudo -n` | 系統層級 `systemctl` start、stop 與 restart 的前綴。`none`（或空的旗標值）會直接執行 |
@@ -63,8 +64,8 @@
 | `LCM_RUN_RETENTION_AGE` / `--run-retention-age` | `720h` | 比這個時間新的已完成 run 會保留；較舊的，超出最新 N 筆之外的會被刪除 |
 | `LCM_DEPLOYMENT_RETENTION_KEEP` / `--deployment-retention-keep` | `100` | 每個服務保留的部署紀錄數量。已完成動作的冪等性紀錄依 run 的保留時間處理 |
 | `LCM_VERSION_RETENTION_KEEP` / `--version-retention-keep` | `50` | 每份 Resource、Policy 與 Module 文件保留的版本數量。較舊的版本會被刪除，除非仍在使用中：目前版本或已部署的版本、已儲存的 run 所使用的版本，以及設定同步最後套用的版本 |
-| `LCM_OPERATION_RETENTION` / `--operation-retention` | `2160h` | 已完成的機器/路由器操作、資安元件的主機操作與通知測試 episode，在最後一次更新之後的保留時間。未解決、執行中與無法判定的操作會保留到它們結束為止 |
-| `LCM_FAILED_LOGIN_RETENTION_KEEP` / `--failed-login-retention-keep` | `10000` | 保留的登入失敗稽核項目數量，最舊的先移除。其他每一筆稽核項目都永久保留 |
+| `LCM_OPERATION_RETENTION` / `--operation-retention` | `2160h` | 已完成的機器/路由器操作、資安元件的主機操作與通知測試 episode 在最後一次更新之後的保留時間，也是稽核日誌中例行資安項目（收集、接收與清理，包括本機與遠端機器）的保留時間。未解決、執行中與無法判定的操作會保留到它們結束為止 |
+| `LCM_FAILED_LOGIN_RETENTION_KEEP` / `--failed-login-retention-keep` | `10000` | 保留的登入失敗稽核項目數量，最舊的先移除。其他每一筆稽核項目都永久保留，但例行資安項目除外（見 `LCM_OPERATION_RETENTION`） |
 | `LCM_SELF_BACKUP_KEEP` / `--self-backup-keep` | `7` | LCM 自己的資料庫與機密備份保留在 `<data dir>/backups` 的天數，每天一份（0 到 366）；`0` 會關閉備份（[備份與還原](#備份與還原)） |
 
 ### 元件
@@ -72,6 +73,8 @@
 | 變數 / 旗標 | 預設值 | 意義 |
 |---|---|---|
 | `LCM_MACHINE_POWER` / `--machine-power` | `false` | 只有在另外安裝的 helper 與復原前置條件都通過後，才允許新的機器電源請求。停用時仍可查詢收據（[host-components.md](host-components.md#machine-power-helper)） |
+| `LCM_AGENT_URL` / `--agent-url` | 空 | [遠端機器](machines.md#遠端機器)加入指令中的 LCM 位址，格式 `https://host[:port]`，填機器連到 LCM 用的位址（通常是 `tailscale serve` 的位址）。留空時使用建立代碼那個請求所連到的位址，但絕不使用 loopback 位址（透過 SSH 通道連到 LCM 的管理者必須用 `--server-url` 傳入位址）；只有 loopback IP 可以用 `http`。LCM 監聽 loopback 位址而此設定是非 loopback 位址時，除非 `LCM_TRUSTED_PROXIES` 列出該 proxy，否則啟動失敗：不然所有機器會共用 proxy 的用戶端位址，20 次錯誤的加入代碼就會讓所有加入被封鎖十分鐘 |
+| `LCM_AGENT_NETWORKS` / `--agent-networks` | `100.64.0.0/10,fd7a:115c:a1e0::/48` | 可以下載 agent 執行檔的用戶端網段，預設是 Tailscale 的位址範圍。用戶端位址依 `LCM_TRUSTED_PROXIES` 判斷：在 `tailscale serve` 後方要設成 `127.0.0.1/32,::1/128`，否則所有下載都會被拒。無效的項目會讓啟動失敗 |
 | `LCM_SECURITY_ENABLED`、`LCM_SECURITY_MACHINE_ID`、`LCM_SECURITY_KONATA_URL`、`LCM_SECURITY_TOKEN_SECRET`、`LCM_SECURITY_WEBHOOK_URL_SECRET`、`LCM_SECURITY_WEBHOOK_TOKEN_SECRET` | `false`、空、空、空、空、空 | 選用的安全模組。僅限環境變數（沒有旗標）；說明見 [security.md](security.md#設定) |
 
 ## 元件狀態
@@ -304,6 +307,17 @@ systemctl list-units --failed 'lcm-self-update-*'      # rejected updates; clear
 | 症狀 | 原因 | 解法 |
 |---|---|---|
 | 對本機儲存庫的部署以 `fatal: repository ... does not exist` 失敗 | `lcm` 無法存取它：上層目錄 `lcm` 無法搜尋，或檔案無法讀取（例如位於權限為 `0750` 的家目錄底下的儲存庫） | 把儲存庫放在共用位置，例如 `/srv`（[services.md](services.md#來源)） |
+
+### 遠端機器
+
+| 症狀 | 原因 | 解法 |
+|---|---|---|
+| 加入指令在下載時以 `403` 停止 | 用戶端位址不在 `LCM_AGENT_NETWORKS` 內，常見原因是 `LCM_TRUSTED_PROXIES` 沒有列出 `tailscale serve` | 兩者都設定（[元件](#元件)） |
+| `lcm resource enroll` 回應 422 `the request came to a loopback address` | 管理者是透過 loopback 位址（SSH 通道）連到 LCM，且未設定 `LCM_AGENT_URL` | 傳入 `--server-url https://host`，或設定 `LCM_AGENT_URL`（[元件](#元件)） |
+| `lcm resource enroll` 回應 409 | 機器已有有效憑證 | 先撤銷（[machines.md](machines.md#撤銷-agent)） |
+| 加入以 `no report reached LCM` 結束 | agent 連不到 LCM，或 LCM 拒絕它的報告 | 在那台機器上執行 `journalctl -u lcm-agent` 與 `sudo /usr/local/lib/lcm-agent/lcm agent status` |
+| 加入以 `relay socket did not start` 或 `security relay is unavailable` 結束 | `lcm-agent.socket` 沒有啟動（例如 collector 的群組不存在），或讀不到 relay token；agent 仍會回報 | 在那台機器上執行 `journalctl -u lcm-agent.socket -u lcm-agent` 與 `sudo /usr/local/lib/lcm-agent/lcm agent status` |
+| 遠端機器的健康狀態是 `unknown` | agent 停止回報 | 在那台機器上執行同樣兩個指令；`lcm resource agent <name>` 會顯示最後一次回報 |
 
 ### 在 reverse proxy 後方
 

@@ -2,7 +2,7 @@
 
 # 安裝
 
-說明如何在主機上安裝 LCM、用 `lcm host apply` 讓主機保持在最新狀態，以及如何移除。已安裝主機的日常維運見 [operations.md](operations.md)，選用的 root 元件見 [host-components.md](host-components.md)，把既有主機搬到另一台機器見 [migration.md](migration.md)。若想在自己的機器上試用 LCM、不做主機安裝，請看[快速開始](../../README.md#quick-start)。
+說明如何在主機上安裝 LCM、用 `lcm host apply` 讓主機保持在最新狀態、讓其他機器加入，以及如何移除。已安裝主機的日常維運見 [operations.md](operations.md)，選用的 root 元件見 [host-components.md](host-components.md)，把既有主機搬到另一台機器見 [migration.md](migration.md)。若想在自己的機器上試用 LCM、不做主機安裝，請看[快速開始](../../README.md#quick-start)。
 
 範例以 `alice` 作為 operator 帳號、`example.org` 作為網域、`<svc>` 作為被管理的服務。
 
@@ -315,6 +315,58 @@ CI 閘門使用 GitHub API，所以需要位於 `https://github.com/OWNER/REPO` 
 使用 Discord 時，把 webhook URL 存成機密，並在 policy 的 `spec.params` 中設定 `notifyTarget: discord` 與 `notifySecret: <secret-name>`。
 
 已設定的目的地若缺少機密，它的 notify 節點會失敗，整個 run 也會跟著失敗。
+
+## 加入另一台機器
+
+另一台 Linux 機器的管理者執行 LCM 印出的一行 root 指令後，這台機器就會以[遠端機器](machines.md#遠端機器)的身分回報給 LCM。機器需要 systemd、`curl`、`sha256sum`，並且能連到 LCM 的 `tailscale serve` 位址；`--security` 另外需要 Python 3 與 Debian 或 Ubuntu 系列的系統，條件和[資安元件](host-components.md#security-component)相同。
+
+1. 在 LCM 建立 `adapter: agent` 的機器文件（[遠端機器文件](machines.md#遠端機器文件)），再建立加入代碼：`lcm resource enroll <name>`，加上 `--security` 會一併安裝資安元件。代碼只能用一次，效期一小時。
+2. 檢查印出的指令，格式是 `echo <code> | sudo sh -c '...'`：把 `lcm` 從 LCM 下載到暫存目錄，執行前先核對指令裡寫的 SHA-256，再執行 `lcm host join`，由它從標準輸入讀取代碼。`echo` 是 shell 內建指令，所以代碼不會出現在任何程序的參數裡（下載期間本機每個使用者都讀得到程序參數），也不會出現在 sudo 的紀錄。和任何指令一樣，它會留在 shell 歷史紀錄中；代碼用過或過期後就沒有作用。
+3. 在那台機器上執行。LCM 接受 agent 的第一份報告後指令就會結束；60 秒內沒有成功則顯示 agent 最後的錯誤。
+
+LCM 只把執行檔提供給 `LCM_AGENT_NETWORKS` 內的用戶端，預設是 tailnet（[設定](operations.md#元件)）。不要讓任何公開的 proxy 轉發 `/api/v1/agent/`。
+
+### host join 做了什麼
+
+`lcm host join` 會先檢查所有條件，再做任何變更；檢查通過後才用掉代碼。以下情況會拒絕執行：
+
+- 不是 root，或是在 LCM 自己的主機上（`/etc/lcm/host.json` 存在）。
+- 缺少 `systemctl` 與 `systemd-analyze`，或用了 `--security` 卻沒有 `python3`。
+- `/etc`、`/etc/systemd/system`、`/usr/local/lib` 或既有的 agent 檔案不是 root 擁有。
+- 這台機器已經加入另一個 LCM。
+
+代碼透過 HTTPS 交換，使用系統的憑證機構，不採用環境變數中的 proxy，也不跟隨重新導向。接著寫入以下檔案，擁有者都是 root：
+
+| 路徑 | 權限 | 內容 |
+|---|---|---|
+| `/etc/lcm-agent/` | 0755 | 設定目錄 |
+| `/etc/lcm-agent/agent.json` | 0644 | LCM 的位址、機器的 ID 與名稱、relay socket 與已授予的項目 |
+| `/etc/lcm-agent/credential` | 0600 | 這台機器的憑證 |
+| `/etc/lcm-agent/relay-token` | 0600 | 使用 `--security` 時：collector 連到 agent relay 用的 token |
+| `/usr/local/lib/lcm-agent/lcm` | 0755 | 核對過的執行檔 |
+| `/etc/systemd/system/lcm-agent.service` | 0644 | agent 的 unit，使用前先以 `systemd-analyze verify` 檢查 |
+| `/etc/systemd/system/lcm-agent.socket` | 0644 | 使用 `--security` 時：relay socket 的 unit，以同樣方式檢查 |
+
+- unit 以沒有 capability 的動態使用者執行 `lcm agent run`，系統唯讀，加入 `systemd-journal` 群組，憑證由 systemd 傳入（`LoadCredential=`）。狀態存放在 `/var/lib/lcm-agent`。
+- 使用 `--security` 時會安裝資安元件，collector 送往 agent 的 relay socket `/run/lcm-agent/relay.sock`，這個 socket 由 systemd 建立，只有 root 與 collector 的群組能使用（[遠端機器上的 collector](security.md#遠端機器上的-collector)）。不會寫入 sudoers 規則或 LCM 環境檔。
+- 最後啟用並啟動 `lcm-agent`（使用 `--security` 時還有 `lcm-agent.socket`），等待第一份報告。使用 `--security` 時，agent 的 relay 沒有在監聽也會讓加入失敗；這種情況下 agent 仍會繼續回報。
+
+已授予的項目（`monitor`，加上 `--security` 時的 `security`）寫在 `agent.json`。LCM 與文件都無法擴大授權；要授予更多項目，必須執行新的加入指令。失敗後再執行同一行指令會沿用已安裝的憑證繼續，前提是該憑證屬於同一個 LCM。
+
+### 移除已加入的機器
+
+在那台機器上：
+
+```sh
+sudo systemctl disable --now lcm-agent.socket lcm-agent.service   # without --security there is no socket; disable lcm-agent alone
+sudo /usr/local/lib/lcm-agent/lcm host security revert --apply   # only after a join with --security
+sudo rm -rf /etc/lcm-agent /usr/local/lib/lcm-agent /etc/systemd/system/lcm-agent.service /etc/systemd/system/lcm-agent.socket /var/lib/private/lcm-agent /var/lib/lcm-agent
+sudo systemctl daemon-reload
+```
+
+使用 `--security` 加入後，revert 會保留元件之後寫入的內容（`/var/lib/workstation-security` 的報告與交易記錄，以及 Nginx 的 `/var/log/nginx/workstation-security.jsonl`）、`workstation-security` 帳號與已安裝的套件（[Transactions and revert](host-components.md#transactions-and-revert)）。要讓機器完全乾淨，請手動刪除。
+
+在 LCM 撤銷憑證（`lcm resource revoke-agent <name> --reason <text> --confirm <name>`），再將機器退役或解除納管（[撤銷 agent](machines.md#撤銷-agent)）。解除納管也會撤銷憑證。
 
 ## 遠端存取
 

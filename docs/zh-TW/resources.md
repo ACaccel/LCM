@@ -47,6 +47,59 @@ spec:
 
 `GET /api/v1/resource-types` 會列出各類型、其 adapter、`needsConnection` 與每個類型的動作。主控台的表單由它產生，驗證則一律以伺服器為準。
 
+## 加入資源
+
+主控台精靈（[console.md](console.md#加入資源)）與 `lcm add`（[cli.md](cli.md#lcm-add)）共用同一份計畫。一份簡短的草稿會變成 Resource 文件，LCM 列出文件需要主機提供哪些管理項目，以及補齊缺少授權的那一行指令。整個流程本身不授予任何權限：計畫只讀取，指令只是給管理者以 root 執行的文字。
+
+| 種類 | 文件 | 要填的內容 |
+|---|---|---|
+| `managed` | 由 deploy helper 建置並執行的[受管服務](services.md#managed-服務) | 名稱、repository、建置指令、啟動檔（或要發布的目錄）、連接埠；可選分支、artifact 目錄、runtime、健康檢查網址、對外路由、備份路徑。 |
+| `existing` | 已在 `systemd` 或 `docker` 下執行的服務 | 名稱、unit（與 scope）或 container；可選健康檢查網址、連接埠與對外路由。 |
+| `external` | LCM 只監看的服務 | 名稱，以及要檢查的 HTTP 網址或 `host:port`；可選連接埠與對外路由。 |
+| `machine` | 本機[機器](machines.md)，或加上 `remote` 時的另一台 Linux 機器（[遠端機器](machines.md#遠端機器)） | 名稱；可選要監看的 unit、journal 收集。 |
+| `router` | [路由器](routers.md) | 名稱與連線（預設為同名）。 |
+
+`POST /api/v1/onboarding/plan`（CLI：`lcm add --dry-run`）接收草稿，回傳文件內容、儲存時會執行的檢查、每個項目的狀態與指令。建立資源仍是一般的 `POST /api/v1/resources`，和其他建立動作一樣會稽核。文件以兩個 annotation 記下當初的要求：`lcm.dev/management-items`（選了哪些可選項目）與 `lcm.dev/host-grant`（要求的連接埠、runtime 與路由），之後可以重新計算計畫。它們只是要求，不是權限。
+
+### 管理項目
+
+| 項目 | 種類 | 讓 LCM 能做什麼 | 主機上需要什麼 |
+|---|---|---|---|
+| `monitor` | 全部 | 執行檢查與觀測 | 不需要；路由器需要它的連線列出該資源。 |
+| `run` | managed | 啟動、停止、重新啟動 | `host.json` 中有帶連接埠的 `services.<name>`，以及 `components.deploy`。 |
+| `deploy` | managed | 從原始碼建置與發行 | 同一個項目，且包含文件指定的 runtime；`components.deploy`。 |
+| `backup` | 有 `backup` 的 managed | 備份與還原資料 | 同一個項目；`components.deploy` 與 `backup.dir`。 |
+| `route` | 服務 | 發布到主機 nginx 站台的某個路徑 | 項目中的 `route`（LCM 不負責執行的服務：`external` 與它的連接埠），以及 `components.ingress`。 |
+| `control` | existing | 啟動、停止、重新啟動 | systemd system scope：sudoers 規則。Docker：`lcm` 帳號在 `docker` 群組。LCM 兩者都讀不到。 |
+| `security`、`power` | machine | 資安監控；重新開機與關機 | `components.security`；`components.machinePower` 與 `LCM_MACHINE_POWER`。遠端機器只提供 `security`，由它的加入指令授予。 |
+| `maintenance` | machine | 維護模式 | 不需要。 |
+| `reboot` | router | 透過路由器重新開機 | 連線的 `allowActions` 列出 `reboot`。 |
+
+項目處於下列其中一種狀態：
+
+| 狀態 | 意義 |
+|---|---|
+| `notRequired` | 不需要主機提供任何東西。 |
+| `granted` | 主機已開放。 |
+| `waiting` | 需要，但主機尚未開放。計畫會顯示做法。 |
+| `off` | 不需要，也沒有開放。 |
+| `unused` | 主機有開放，但資源沒有使用。請檢視：授權可以縮小。 |
+| `manual` | LCM 讀不到的主機設定（sudoers 規則、docker 群組）。計畫只說明，不產生指令。 |
+| `unknown` | 讀不到主機設定。 |
+
+### 主機授權
+
+LCM 以自己的非特權帳號執行，並以 root helper 使用的檢查讀取 `/etc/lcm/host.json`（由 root 擁有、其他人不可寫入、不是 symlink）；路徑由 `LCM_HOST_CONFIG` 決定（[operations.md](operations.md#檔案機密與程式)）。當 `services.<name>` 的項目包含該項目所需，且它依賴的元件已啟用時，該項目為 `granted`。helper 仍是最終依據，會再次檢查每個請求。讀不到檔案時，項目為 `unknown`，計畫仍會顯示指令。
+
+- 指令是在已審查的建置上執行的 `sudo bin/lcm host allow <name> ...`（[host-components.md](host-components.md#service-grants)）。`host allow` 會取代整個項目，所以指令會重複現有項目的所有內容再加上缺少的部分；`changes` 清單說明新增了什麼。指令已做 shell 引號處理，解析回來正好是它描述的授權。
+- 其他服務已佔用的連接埠、未知的 runtime，或 `host.json` 的其他規則，會在執行指令前就列為計畫的問題。
+- 縮小授權就是同一個指令少掉該項目的旗標；資源的授權檢視會為 `route` 與 `deploy` 顯示它。要收回 `run` 或 `backup`，需要從 `host.json` 移除 `services.<name>` 並執行 `sudo bin/lcm host apply`。
+- 元件（`deploy`、`ingress`、`backup.dir`、`security`、`machinePower`）在 `host.json` 啟用並以 `host apply` 安裝，不是用 `host allow`。需要的項目若其元件未啟用，會維持 `waiting` 並指出元件。
+- 遠端機器的項目（`monitor`、`security`）來自它的 agent，與 `host.json` 無關：在 agent 帶著該項目加入並回報之前都是 `waiting`，計畫也沒有指令。加入指令來自機器建立後建立的登記（[machines.md](machines.md#加入流程)）。
+- 路由器需要先有連線（[連線](#連線)）。計畫會顯示要加入或修改連線檔案的 YAML、儲存密碼 secret 的指令（密碼由管理者自己輸入，不會經過 LCM 的 API 或記錄），以及讓 LCM 重新讀取檔案的重新啟動指令。連線允許該路由器之前，儲存會被拒絕。
+
+`GET /api/v1/resources/{resource}/grants` 對已儲存的資源回傳同樣的項目，依它的文件與 annotation 推導。主控台會在資源頁顯示（[console.md](console.md#資源詳情)），並在項目為 `waiting` 時定期更新。
+
 ## 版本
 
 文件有版本。`PUT` 需要帶有目前版本的 `If-Match`，不符時回應 409。還原舊版本會建立新版本。

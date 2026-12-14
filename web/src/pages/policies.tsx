@@ -4,6 +4,7 @@ import type { FormEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import type { PolicySummary, RunSummary } from "../api/types";
 import { Dialog } from "../components/dialog";
+import { Card, CardGrid, Facts, StateLine } from "../components/layout-blocks";
 import { Async, Empty, ErrorBox, Field } from "../components/ui";
 import { isFailedRun, triggersText, weekCells, whenLabel } from "../lib/automation";
 import type { DayCell } from "../lib/automation";
@@ -65,38 +66,63 @@ function WeekStrip({ cells }: { cells: readonly DayCell[] }) {
   );
 }
 
-function PolicyRow({ policy: p, runs }: { policy: PolicySummary; runs: readonly RunSummary[] }) {
-  const failed = !!p.lastRun && isFailedRun(p.lastRun.status);
-  const tone = failed ? "bad" : !p.deployed ? "idle" : p.paused ? "warn" : "ok";
-  const last = p.lastRun ? s.automation.lastRun(whenLabel(p.lastRun.createdAt), s.runStatus[p.lastRun.status]) : s.automation.neverRun;
-  const parts = !p.deployed
-    ? [s.automation.notEnabled(p.latestVersion)]
-    : [triggersText(p.triggers), ...(p.paused ? [s.policies.paused] : []), last, ...(runs.length > 0 ? [s.automation.weekRuns(runs.length)] : [])];
+/** The policy's state as a sentence: a failed last run first, then whether it is enabled and paused. */
+function policyState(p: PolicySummary): { tone: "ok" | "warn" | "bad" | "idle"; value: string } {
+  if (p.lastRun && isFailedRun(p.lastRun.status)) return { tone: "bad", value: s.policies.states.failed };
+  if (!p.deployed) return { tone: "idle", value: s.policies.states.draft };
+  if (p.paused) return { tone: "warn", value: s.policies.paused };
+  if (p.lastRun) return { tone: "ok", value: s.policies.states.lastRun(s.runStatus[p.lastRun.status]) };
+  return { tone: "ok", value: s.policies.states.enabled };
+}
+
+function PolicyCard({ policy: p, runs }: { policy: PolicySummary; runs: readonly RunSummary[] }) {
+  const state = policyState(p);
+  const items = !p.deployed
+    ? [{ label: s.policies.facts.version, value: s.policies.facts.draftVersion(p.latestVersion) }]
+    : [
+        { label: s.policies.facts.starts, value: triggersText(p.triggers) },
+        {
+          label: s.policies.facts.lastRun,
+          value: p.lastRun ? <Link to={`/automation/runs/${encodeURIComponent(p.lastRun.id)}`}>{whenLabel(p.lastRun.createdAt)}</Link> : s.automation.neverRun,
+        },
+        {
+          label: s.policies.facts.week,
+          value: (
+            <span>
+              <WeekStrip cells={weekCells(runs)} /> {runs.length > 0 ? s.automation.weekRuns(runs.length) : s.policies.facts.noRuns}
+            </span>
+          ),
+        },
+      ];
   return (
-    <li className={`policy-row${failed ? " crit" : ""}`}>
-      <span className={`dot d-${tone}`} aria-hidden="true" />
-      <div className="main">
-        <Link className="name" to={`/automation/policies/${encodeURIComponent(p.name)}`}>
-          {p.name}
-        </Link>
-        <div className="meta sub">{parts.join(" · ")}</div>
-      </div>
-      {p.deployed && <WeekStrip cells={weekCells(runs)} />}
-      {failed && p.lastRun && (
-        <Link className="btn small" to={`/automation/runs/${encodeURIComponent(p.lastRun.id)}`}>
-          {s.automation.viewFailure}
-        </Link>
-      )}
-    </li>
+    <Card
+      title={<Link to={`/automation/policies/${encodeURIComponent(p.name)}`}>{p.name}</Link>}
+      state={<StateLine tone={state.tone} value={state.value} />}
+      actions={
+        state.tone === "bad" && p.lastRun ? (
+          <Link className="btn small" to={`/automation/runs/${encodeURIComponent(p.lastRun.id)}`}>
+            {s.automation.viewFailure}
+          </Link>
+        ) : undefined
+      }
+    >
+      <Facts items={items} />
+    </Card>
   );
 }
 
 /**
- * One row per policy: what starts it, how its last run went and a strip of
- * the last seven days. The strip and the weekly count come from the newest
- * runs, grouped by policy here.
+ * One card per policy, failing ones first: its state in words, what starts
+ * it, its last run and the last seven days. The strip and the weekly count
+ * come from the newest runs, grouped by policy here.
  */
-export function PolicyList({ query, recent }: { query: UseQueryResult<PolicySummary[]>; recent: { runs: readonly RunSummary[]; error: unknown; refetch: () => void } }) {
+export function PolicyList({
+  query,
+  recent,
+}: {
+  query: UseQueryResult<PolicySummary[]>;
+  recent: { runs: readonly RunSummary[]; error: unknown; refetch: () => void };
+}) {
   return (
     <>
       <ErrorBox error={recent.error} onRetry={recent.refetch} />
@@ -105,11 +131,11 @@ export function PolicyList({ query, recent }: { query: UseQueryResult<PolicySumm
           all.length === 0 ? (
             <Empty>{s.policies.empty}</Empty>
           ) : (
-            <ul className="policy-list">
+            <CardGrid min={420}>
               {[...all].sort(byAttention).map((p) => (
-                <PolicyRow key={p.name} policy={p} runs={recent.runs.filter((r) => r.policy === p.name)} />
+                <PolicyCard key={p.name} policy={p} runs={recent.runs.filter((r) => r.policy === p.name)} />
               ))}
-            </ul>
+            </CardGrid>
           )
         }
       </Async>

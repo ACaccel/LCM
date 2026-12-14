@@ -47,12 +47,13 @@ export function HostDriftNotice() {
     <div className="banner warn stack" role="status">
       <strong>{s.hostDrift.title}</strong>
       <FileList rows={drift} />
-      <p>{s.hostDrift.help}</p>
       <pre className="block">{s.hostDrift.command}</pre>
-      <p className="meta">{s.hostDrift.warning}</p>
-      <a href={updateGuide} target="_blank" rel="noreferrer">
-        {s.hostDrift.docs}
-      </a>
+      <p className="meta">
+        {s.hostDrift.warning}{" "}
+        <a href={updateGuide} target="_blank" rel="noreferrer">
+          {s.hostDrift.docs}
+        </a>
+      </p>
     </div>
   );
 }

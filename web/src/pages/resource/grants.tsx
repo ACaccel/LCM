@@ -1,0 +1,160 @@
+import { useQuery } from "@tanstack/react-query";
+import { resourceGrantsQuery } from "../../api/queries";
+import type { GrantCommand, GrantConnection, GrantItem, ResourceDetail, ResourceGrants } from "../../api/types";
+import { Disclosure } from "../../components/disclosure";
+import { Card, CardGrid, StateLine } from "../../components/layout-blocks";
+import type { Tone } from "../../components/layout-blocks";
+import { useToast } from "../../components/toast";
+import { ErrorBox } from "../../components/ui";
+import { translate } from "../../lib/messages";
+import { s } from "../../strings";
+
+const TONE: Record<GrantItem["state"], Tone> = {
+  granted: "ok",
+  waiting: "warn",
+  manual: "warn",
+  notRequired: "idle",
+  off: "idle",
+  unused: "idle",
+  unknown: "idle",
+};
+
+/** The name of an item, or its key for one this console does not know (a newer server). */
+export function itemName(key: string): string {
+  return (s.grants.item as Record<string, { name: string } | undefined>)[key]?.name ?? key;
+}
+
+function itemHelp(key: string): string {
+  return (s.grants.item as Record<string, { help: string } | undefined>)[key]?.help ?? "";
+}
+
+/** A line of text to copy, shown in a block with its copy button. */
+export function CommandLine({ text }: { text: string }) {
+  const toast = useToast();
+  return (
+    <div className="command-line">
+      <pre className="block">{text}</pre>
+      <button type="button" className="btn small" onClick={() => void navigator.clipboard?.writeText(text).then(() => toast.success(s.common.copied))}>
+        {s.common.copy}
+      </button>
+    </div>
+  );
+}
+
+function CommandBlock({ command }: { command: GrantCommand }) {
+  const names = command.items.map(itemName).join(s.punct.list);
+  return (
+    <div className="stack tight">
+      <p>{s.grants.commandOpens(names)}</p>
+      <CommandLine text={command.line} />
+      <p className="meta">
+        {command.existing ? s.grants.commandReplaces : s.grants.commandNew}
+        {command.existing && command.changes.length > 0 && ` ${s.grants.commandAdds(command.changes.join(s.punct.list))}`}
+      </p>
+    </div>
+  );
+}
+
+function ConnectionBlock({ connection }: { connection: GrantConnection }) {
+  const ok = connection.state === "ok";
+  return (
+    <section className="stack tight">
+      <h3>{s.grants.connection.title}</h3>
+      <StateLine tone={ok ? "ok" : "warn"} value={s.grants.connection.state[connection.state]} />
+      {!ok && (
+        <>
+          <p className="meta">{s.grants.connection.help}</p>
+          {connection.snippet && (
+            <>
+              <p>{s.grants.connection.snippet}</p>
+              <CommandLine text={connection.snippet} />
+            </>
+          )}
+          {connection.secretCommand && (
+            <>
+              <p>{s.grants.connection.secret}</p>
+              <CommandLine text={connection.secretCommand} />
+            </>
+          )}
+          {connection.restartCommand && (
+            <>
+              <p>{s.grants.connection.restart}</p>
+              <CommandLine text={connection.restartCommand} />
+            </>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+/**
+ * The items of a resource and what the host grants for each, with the one
+ * root command that opens what is missing. The plan of the wizard and the
+ * grants of a created resource have this shape, so both show it here. Grants
+ * are set only by root on the host: this view reads them and shows the
+ * command, and never runs it.
+ */
+export function GrantsView({ grants }: { grants: Pick<ResourceGrants, "host" | "items" | "commands" | "connection"> }) {
+  const { host, items, commands, connection } = grants;
+  const revokes = items.filter((i) => i.revoke);
+  return (
+    <div className="stack">
+      {!host.readable && host.reason && <div className="banner warn">{translate(host.reason)}</div>}
+      <CardGrid min={230}>
+        {items.map((i) => (
+          <Card key={i.key} title={itemName(i.key)} state={<StateLine tone={TONE[i.state]} value={s.grants.state[i.state]} />}>
+            <p className="meta">{itemHelp(i.key)}</p>
+            {i.detail && <p className="meta">{translate(i.detail)}</p>}
+          </Card>
+        ))}
+      </CardGrid>
+      {commands.length > 0 && (
+        <section className="stack tight">
+          <h3>{s.grants.commandTitle}</h3>
+          <p className="meta">{s.grants.commandHelp}</p>
+          {commands.map((c) => (
+            <CommandBlock key={c.id} command={c} />
+          ))}
+        </section>
+      )}
+      {connection && <ConnectionBlock connection={connection} />}
+      {revokes.length > 0 && (
+        <Disclosure summary={s.grants.revokeTitle}>
+          <div className="stack tight">
+            {revokes.map((i) => (
+              <div key={i.key} className="stack tight">
+                <b>{itemName(i.key)}</b>
+                {i.revoke?.kind === "command" ? (
+                  <>
+                    <p className="meta">{s.grants.revokeCommand}</p>
+                    <CommandLine text={i.revoke.command ?? ""} />
+                  </>
+                ) : (
+                  <p className="meta">{s.grants.revokeEntry}</p>
+                )}
+              </div>
+            ))}
+          </div>
+        </Disclosure>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The granted management items of a resource, first on its manage tab. Items the
+ * operator waits for are read again every few seconds, so a command run in a
+ * terminal shows up here without a reload.
+ */
+export function GrantsPanel({ detail, selector }: { detail: ResourceDetail; selector: string }) {
+  const q = useQuery({ ...resourceGrantsQuery(selector), enabled: detail.phase === "managed" });
+  if (detail.phase !== "managed") return null;
+  return (
+    <section className="stack">
+      <h2>{s.grants.title}</h2>
+      <p className="meta">{s.grants.help}</p>
+      {q.error ? <ErrorBox error={q.error} onRetry={() => void q.refetch()} /> : q.data && <GrantsView grants={q.data} />}
+    </section>
+  );
+}

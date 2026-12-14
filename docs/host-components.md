@@ -593,7 +593,7 @@ Afterwards verify the component through the `lcm` account's `GET /api/v1/securit
 - records, then disables, the vendor AIDE timers (`vendor-timers.json`);
 - records, then sets, `/var/log/audit` to root:workstation-security 0750 and its logs to 0640, leaving the read-only 0440 that auditd gives rotated logs (`audit-dir.json`);
 - loads only the managed audit watches: it never flushes other runtime rules and generates boot rules without `augenrules --load`;
-- validates (`nginx -t`) and reloads Nginx, and checks that the helper answers a status request.
+- validates (`nginx -t`) and reloads Nginx when it runs (a stopped Nginx loads the files when it starts), and checks that the helper answers a status request.
 
 `apply` refuses, changing nothing, while:
 

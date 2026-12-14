@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	"github.com/ACaccel/lcm/internal/config"
 	"github.com/ACaccel/lcm/internal/events"
 	"github.com/ACaccel/lcm/internal/execx"
+	"github.com/ACaccel/lcm/internal/hostsetup"
 )
 
 var epoch = time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
@@ -97,6 +99,10 @@ func newSiteWith(t *testing.T, extra []app.Option, configure ...func(*config.Con
 		app.WithClock(x.clk), app.WithRunner(x.runner), app.WithHTTPClient(client), app.WithRouterHTTPClient(client), app.WithGitRunner(x.git),
 		// Test files belong to the test user, not root.
 		app.WithConnectionsTrust(func(string, os.FileInfo) error { return nil }),
+		// Never read the host configuration of the machine the tests run on.
+		app.WithHostConfig(func() (hostsetup.Config, error) {
+			return hostsetup.Config{}, errors.New("no host configuration in tests")
+		}),
 		app.WithLogger(slog.New(slog.NewTextHandler(testWriter{t}, &slog.HandlerOptions{Level: slog.LevelWarn})))}, extra...)
 	a, err := app.New(x.ctx, cfg, opts...)
 	if err != nil {

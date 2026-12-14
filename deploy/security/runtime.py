@@ -7,13 +7,16 @@ import argparse
 import datetime as dt
 import fcntl
 import hashlib
+import http.client
 import json
 import math
 import os
 from pathlib import Path
 import re
 import resource
+import socket
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -50,6 +53,14 @@ PERMANENT_REJECTIONS = {400, 409, 413, 422}
 # executable does not say who drove them.
 LCM_PROGRAMS = frozenset({"/usr/local/libexec/lcm-deploy-helper"})
 UNSET_AUID = 4294967295
+# The LCM agent's relay on a machine that joined a remote LCM: a Unix
+# socket systemd (lcm-agent.socket) creates as root in a root-owned
+# directory, reachable by root and this account's group only.
+RELAY_SOCKET = "/run/lcm-agent/relay.sock"
+RELAY_ENDPOINT = "unix:" + RELAY_SOCKET
+RELAY_URL = "http://localhost/api/v1/hooks/security"
+# The account that must have created the relay socket.
+RELAY_OWNER = 0
 # Health keys that report a one-time gap rather than a lasting condition: the
 # data is already lost when they fire, and nothing else ever clears them. The
 # server treats their events as one-shot (it ends the incident after a quiet
@@ -107,6 +118,74 @@ def trusted_root_path(path: Path) -> None:
         if stat.S_ISLNK(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
             raise ValueError("Untrusted privileged helper path")
         current = current.parent
+
+
+class RelayConnection(http.client.HTTPConnection):
+    """HTTP over the agent relay's Unix socket. The token is sent only after
+    the kernel confirmed that RELAY_OWNER created the listening socket, so a
+    socket another account bound in its place never receives it."""
+
+    def __init__(self, path: str, timeout: float):
+        super().__init__("localhost", timeout=timeout)
+        self.socket_path = path
+
+    def connect(self) -> None:
+        directory = os.lstat(os.path.dirname(self.socket_path))
+        node = os.lstat(self.socket_path)
+        if (not stat.S_ISDIR(directory.st_mode) or directory.st_uid != RELAY_OWNER or directory.st_mode & 0o022
+                or not stat.S_ISSOCK(node.st_mode) or node.st_uid != RELAY_OWNER):
+            raise ConnectionError("Relay socket is not the root-owned agent relay")
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
+        try:
+            sock.settimeout(self.timeout)
+            sock.connect(self.socket_path)
+            # The credentials of the process that called listen(): systemd.
+            _pid, uid, _gid = struct.unpack("iII", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("iII")))
+            if uid != RELAY_OWNER:
+                raise ConnectionError("Relay peer is not verified")
+        except BaseException:
+            sock.close()
+            raise
+        self.sock = sock
+
+
+class RelayResponse:
+    """The part of urllib's response that delivery reads."""
+
+    def __init__(self, connection: RelayConnection, response: http.client.HTTPResponse):
+        self.connection = connection
+        self.response = response
+        self.status = response.status
+
+    def read(self, limit: int) -> bytes:
+        return self.response.read(limit)
+
+    def __enter__(self) -> "RelayResponse":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.connection.close()
+
+
+class RelayOpener:
+    """Sends delivery requests to the agent relay like urllib's opener: an
+    answer other than 2xx raises HTTPError."""
+
+    def __init__(self, path: str):
+        self.path = path
+
+    def open(self, request: urllib.request.Request, timeout: float) -> RelayResponse:
+        connection = RelayConnection(self.path, timeout)
+        try:
+            connection.request(request.get_method(), urllib.parse.urlsplit(request.full_url).path,
+                               body=request.data, headers=dict(request.header_items()))
+            response = connection.getresponse()
+            if not 200 <= response.status < 300:
+                raise urllib.error.HTTPError(request.full_url, response.status, response.reason, response.headers, None)
+        except BaseException:
+            connection.close()
+            raise
+        return RelayResponse(connection, response)
 
 
 def protected_root_file(path: Path):
@@ -699,14 +778,18 @@ class Collector:
             self.state["deliveryError"] = "token unavailable or invalid"
             return
         endpoint = self.config["endpoint"]
-        parsed = urllib.parse.urlsplit(endpoint)
-        if parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "::1"} or parsed.path != "/api/v1/hooks/security" or parsed.username or parsed.password or parsed.query or parsed.fragment:
-            raise ValueError("Collector endpoint must be loopback security ingest")
-        # Disable environment proxy handling and redirects to prevent credential forwarding.
-        class NoRedirect(urllib.request.HTTPRedirectHandler):
-            def redirect_request(self, req, fp, code, msg, headers, newurl):
-                return None
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+        if endpoint == RELAY_ENDPOINT:
+            opener = RelayOpener(RELAY_SOCKET)
+            endpoint = RELAY_URL
+        else:
+            parsed = urllib.parse.urlsplit(endpoint)
+            if parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "::1"} or parsed.path != "/api/v1/hooks/security" or parsed.username or parsed.password or parsed.query or parsed.fragment:
+                raise ValueError("Collector endpoint must be loopback security ingest")
+            # Disable environment proxy handling and redirects to prevent credential forwarding.
+            class NoRedirect(urllib.request.HTTPRedirectHandler):
+                def redirect_request(self, req, fp, code, msg, headers, newurl):
+                    return None
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
         sent = 0
         # Audit, AIDE and health events go before anything from the Nginx log.
         for row in sorted(self.state["queue"], key=is_low):

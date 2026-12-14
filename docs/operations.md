@@ -33,6 +33,7 @@ Secrets are never configured here: the admin password is set through the CLI onl
 | `LCM_SECRET_<NAME>` | none | Environment variables are the fallback for secrets |
 | `LCM_CALENDAR_DIR` / `--calendar-dir` | `<data dir>/calendars` | Directory that `trigger.cron` calendar files are confined to |
 | `LCM_CONNECTIONS_FILE` / `--connections-file` | empty | Host connections file for network-reached resources such as routers ([resources.md](resources.md#connections)); read once at startup. The file must be owned by root in root-owned directories. An invalid file or an unresolvable password secret stops startup; empty means no connections |
+| `LCM_HOST_CONFIG` / `--host-config` | `/etc/lcm/host.json` | Host configuration that LCM only reads, to show which grants the host has given a resource ([resources.md](resources.md#host-grants)). A file that is not root-owned and protected like the helpers require is treated as unreadable |
 | `LCM_SYSTEMCTL`, `LCM_DOCKER`, `LCM_GIT` / `--systemctl`, `--docker`, `--git` | `systemctl`, `docker`, `git` | Program paths. A missing program only logs a warning at startup |
 | `LCM_JOURNALCTL` / `--journalctl` | `journalctl` | Program used for bounded local Machine journal reads; unavailable access is shown as source coverage |
 | `LCM_SYSTEMCTL_PRIVILEGE` / `--systemctl-privilege` | `sudo -n` | Prefix for system-scope `systemctl` start, stop and restart. `none` (or an empty flag value) runs it directly |
@@ -63,8 +64,8 @@ The retention jobs run every `LCM_PRUNE_INTERVAL` (see [Resource use](#resource-
 | `LCM_RUN_RETENTION_AGE` / `--run-retention-age` | `720h` | Finished runs younger than this are kept; older ones beyond the newest N are deleted |
 | `LCM_DEPLOYMENT_RETENTION_KEEP` / `--deployment-retention-keep` | `100` | Deployment records kept per service. Idempotency records of finished actions follow the run retention age |
 | `LCM_VERSION_RETENTION_KEEP` / `--version-retention-keep` | `50` | Versions kept per Resource, Policy and Module document. Older versions are deleted unless still in use: the current or deployed version, a version a stored run uses, the version config sync last applied |
-| `LCM_OPERATION_RETENTION` / `--operation-retention` | `2160h` | How long finished machine/router operations, security host operations and notification test episodes are kept after their last update. Unresolved, running and indeterminate ones are kept until they finish |
-| `LCM_FAILED_LOGIN_RETENTION_KEEP` / `--failed-login-retention-keep` | `10000` | Failed-login audit entries kept, oldest removed first. Every other audit entry is kept forever |
+| `LCM_OPERATION_RETENTION` / `--operation-retention` | `2160h` | How long finished machine/router operations, security host operations and notification test episodes are kept after their last update, and the routine security entries in the audit log (collection, intake and pruning, from this host and from remote machines). Unresolved, running and indeterminate ones are kept until they finish |
+| `LCM_FAILED_LOGIN_RETENTION_KEEP` / `--failed-login-retention-keep` | `10000` | Failed-login audit entries kept, oldest removed first. Every other audit entry is kept forever, except the routine security entries (see `LCM_OPERATION_RETENTION`) |
 | `LCM_SELF_BACKUP_KEEP` / `--self-backup-keep` | `7` | Days of backups of LCM's own database and secrets kept in `<data dir>/backups`, one per day (0 to 366); `0` turns them off ([Backup and restore](#backup-and-restore)) |
 
 ### Components
@@ -72,6 +73,8 @@ The retention jobs run every `LCM_PRUNE_INTERVAL` (see [Resource use](#resource-
 | Variable / flag | Default | Meaning |
 |---|---|---|
 | `LCM_MACHINE_POWER` / `--machine-power` | `false` | Permits new Machine power submissions only after the separately installed helper and recovery prerequisites pass. Receipt queries remain available when disabled ([host-components.md](host-components.md#machine-power-helper)) |
+| `LCM_AGENT_URL` / `--agent-url` | empty | LCM's address in the join commands of [remote machines](machines.md#remote-machines), `https://host[:port]` as the machines reach it (usually the `tailscale serve` address). Empty uses the address of the request that creates the code, never a loopback one (an administrator reaching LCM through an SSH tunnel must pass the address with `--server-url`); `http` is accepted only for a loopback IP. When LCM listens on a loopback address and this is a non-loopback address, startup fails unless `LCM_TRUSTED_PROXIES` names the proxy: otherwise every machine shares the proxy's client address, so 20 wrong join codes block all joins for ten minutes |
+| `LCM_AGENT_NETWORKS` / `--agent-networks` | `100.64.0.0/10,fd7a:115c:a1e0::/48` | Client networks allowed to download the agent binary, by default the Tailscale address ranges. The client address follows `LCM_TRUSTED_PROXIES`: behind `tailscale serve` set it to `127.0.0.1/32,::1/128`, or every download is refused. Invalid entries stop startup |
 | `LCM_SECURITY_ENABLED`, `LCM_SECURITY_MACHINE_ID`, `LCM_SECURITY_KONATA_URL`, `LCM_SECURITY_TOKEN_SECRET`, `LCM_SECURITY_WEBHOOK_URL_SECRET`, `LCM_SECURITY_WEBHOOK_TOKEN_SECRET` | `false`, empty, empty, empty, empty, empty | Optional security module. Environment only (no flags); described in [security.md](security.md#configuration) |
 
 ## Component status
@@ -304,6 +307,17 @@ A manual binary-only rollback is appropriate only for a verified equal-schema up
 | Symptom | Cause | Fix |
 |---|---|---|
 | A deploy fails with `fatal: repository ... does not exist` for a local repository | `lcm` cannot reach it: a parent directory is not searchable by `lcm`, or the files are not readable (for example a repository below a home directory with mode `0750`) | Put the repository in a shared location such as `/srv` ([services.md](services.md#source)) |
+
+### Remote machines
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| The join command stops at the download with `403` | The client address is not in `LCM_AGENT_NETWORKS`, often because `LCM_TRUSTED_PROXIES` does not name `tailscale serve` | Set both ([Components](#components)) |
+| `lcm resource enroll` answers 422 `the request came to a loopback address` | LCM was reached through a loopback address (an SSH tunnel) and `LCM_AGENT_URL` is not set | Pass `--server-url https://host` or set `LCM_AGENT_URL` ([Components](#components)) |
+| `lcm resource enroll` answers 409 | The machine already has an active credential | Revoke it first ([machines.md](machines.md#revoking-an-agent)) |
+| The join ends with `no report reached LCM` | The agent cannot reach LCM or LCM refuses its reports | On the machine: `journalctl -u lcm-agent` and `sudo /usr/local/lib/lcm-agent/lcm agent status` |
+| The join ends with `relay socket did not start` or `security relay is unavailable` | `lcm-agent.socket` did not start (for example the collector's group is missing) or the relay token is unreadable; the agent reports anyway | On the machine: `journalctl -u lcm-agent.socket -u lcm-agent` and `sudo /usr/local/lib/lcm-agent/lcm agent status` |
+| A remote machine's health is `unknown` | Its agent stopped reporting | The same two commands on the machine; `lcm resource agent <name>` shows the last report |
 
 ### Behind a reverse proxy
 

@@ -163,3 +163,40 @@ func TestSnapshotAndPointCeilingsArePerResource(t *testing.T) {
 		t.Errorf("oldest kept snapshot at %d, want %d", got, at+6)
 	}
 }
+
+// TestRemoteAgentMachinesHaveLowerCeilings shows that a machine observed
+// through an agent keeps fewer rows than a local one, so that what a
+// compromised machine pushes stays bounded.
+func TestRemoteAgentMachinesHaveLowerCeilings(t *testing.T) {
+	lowerCeilings(t, 8, 4)
+	old := []int64{maxRemoteSnapshots, maxRemotePoints, maxRemoteEvents}
+	maxRemoteSnapshots, maxRemotePoints, maxRemoteEvents = 3, 3, 3
+	t.Cleanup(func() { maxRemoteSnapshots, maxRemotePoints, maxRemoteEvents = old[0], old[1], old[2] })
+	e := newCeilingEnv(t)
+	e.exec(t, `INSERT INTO resources(id,name,type,adapter,phase,version,created_at,updated_at) VALUES('machine-2','machine-2','machine','agent','managed',1,0,0)`)
+	at := e.clk.Now().UnixMilli()
+	for _, id := range []string{"machine-1", "machine-2"} {
+		for i := range 6 {
+			e.exec(t, `INSERT INTO resource_snapshots(resource_id,observed_at,body) VALUES(?,?,'{}')`, id, at+int64(i))
+			e.exec(t, `INSERT INTO resource_points(resource_id,bucket_at,boot_id,samples,cpu_sum,cpu_count,body) VALUES(?,?,'',1,0,0,'{}')`, id, at+int64(i))
+			e.exec(t, `INSERT INTO resource_events(resource_id,source,source_key,occurred_at,ingested_at,kind,body) VALUES(?,'journal',?,?,?,'k','{}')`, id, i, at, at)
+		}
+	}
+	if err := e.db.Write(e.ctx, func(tx *sql.Tx) error { return TrimEvents(e.ctx, tx, "machine-2") }); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.count(t, `SELECT COUNT(*) FROM resource_events WHERE resource_id='machine-2'`); n != 3 {
+		t.Fatalf("the ingestion trim left %d agent events, want 3", n)
+	}
+	if _, err := e.store.PruneObservations(e.ctx, ObservationRetention{Snapshots: time.Hour, Points: time.Hour, Events: time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"resource_snapshots", "resource_points", "resource_events"} {
+		if n := e.count(t, `SELECT COUNT(*) FROM `+table+` WHERE resource_id='machine-2'`); n != 3 {
+			t.Errorf("%s of the agent machine = %d, want 3", table, n)
+		}
+		if n := e.count(t, `SELECT COUNT(*) FROM `+table+` WHERE resource_id='machine-1'`); n != 6 {
+			t.Errorf("%s of the local machine = %d, want 6", table, n)
+		}
+	}
+}

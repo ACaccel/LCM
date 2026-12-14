@@ -13,6 +13,8 @@ const (
 const (
 	AdapterLocal  = "local"
 	AdapterXiaomi = "xiaomi"
+	// AdapterAgent is a remote machine that reports through its own agent.
+	AdapterAgent = "agent"
 )
 
 // ResourceConfig is the typed config of a resource: *ServiceConfig,
@@ -54,8 +56,8 @@ var resourceTypes = []resourceType{
 	{
 		ResourceTypeInfo: ResourceTypeInfo{
 			Type:        ResourceMachine,
-			Adapters:    []string{AdapterLocal},
-			Description: "The local Linux host LCM runs on: bounded native observation, maintenance and power operations.",
+			Adapters:    []string{AdapterLocal, AdapterAgent},
+			Description: "A Linux host: the one LCM runs on (local: bounded native observation, maintenance and power operations), or another machine that reports through its agent (agent: observation only).",
 		},
 		codec: codec[MachineConfig, *MachineConfig]{},
 	},

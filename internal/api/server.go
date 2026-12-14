@@ -10,17 +10,20 @@ import (
 
 	"github.com/ACaccel/lcm/internal/audit"
 	"github.com/ACaccel/lcm/internal/auth"
+	"github.com/ACaccel/lcm/internal/buildinfo"
 	"github.com/ACaccel/lcm/internal/catalog"
 	"github.com/ACaccel/lcm/internal/clock"
 	"github.com/ACaccel/lcm/internal/configsync"
 	"github.com/ACaccel/lcm/internal/connection"
 	"github.com/ACaccel/lcm/internal/engine"
+	"github.com/ACaccel/lcm/internal/enroll"
 	"github.com/ACaccel/lcm/internal/events"
 	"github.com/ACaccel/lcm/internal/lock"
 	"github.com/ACaccel/lcm/internal/machine"
 	"github.com/ACaccel/lcm/internal/modules"
 	"github.com/ACaccel/lcm/internal/monitor"
 	"github.com/ACaccel/lcm/internal/node"
+	"github.com/ACaccel/lcm/internal/onboard"
 	"github.com/ACaccel/lcm/internal/resource"
 	"github.com/ACaccel/lcm/internal/secret"
 	"github.com/ACaccel/lcm/internal/security"
@@ -49,11 +52,27 @@ type Deps struct {
 	// HostStatus compares the root-owned host files with the embedded ones
 	// without changing anything; nil reports no components.
 	HostStatus HostStatusFunc
-	DB         *store.DB
-	Auth       *auth.Service
-	Audit      *audit.Log
-	Logger     *slog.Logger
-	Version    string
+	// Onboarding reads what the host grants, for the plan of a new resource
+	// and the grants of a stored one; nil turns both endpoints off.
+	Onboarding onboard.Host
+	// Agents enrolls remote machines and verifies their credentials; nil
+	// turns the agent endpoints off.
+	Agents *enroll.Enroller
+	// AgentBinary returns LCM's own executable for joining machines; nil
+	// serves none and refuses new enrollments.
+	AgentBinary func() (*AgentBinary, error)
+	// AgentURL is the address join commands name; empty takes the address
+	// of the request that creates the enrollment.
+	AgentURL string
+	// AgentNetworks are the client networks the binary is served to.
+	AgentNetworks []netip.Prefix
+	// Build is the server's own build, compared with each agent's.
+	Build   buildinfo.Info
+	DB      *store.DB
+	Auth    *auth.Service
+	Audit   *audit.Log
+	Logger  *slog.Logger
+	Version string
 
 	// CookieSecure sets the Secure attribute on the session cookie.
 	CookieSecure bool
@@ -112,17 +131,25 @@ type Deps struct {
 
 // Server is the HTTP API.
 type Server struct {
-	security     *security.Manager
-	securityHost *securityhost.Client
-	machines     *machine.Manager
-	connections  *connection.Set
-	hostStatus   HostStatusFunc
-	hostCache    hostStatusCache
-	db           *store.DB
-	auth         *auth.Service
-	audit        *audit.Log
-	log          *slog.Logger
-	version      string
+	security      *security.Manager
+	securityHost  *securityhost.Client
+	machines      *machine.Manager
+	connections   *connection.Set
+	hostStatus    HostStatusFunc
+	onboardHost   onboard.Host
+	agents        *enroll.Enroller
+	agentBinary   func() (*AgentBinary, error)
+	agentURL      string
+	agentNetworks []netip.Prefix
+	build         buildinfo.Info
+	joinLimiter   *failureLimiter
+	intakeLimiter *bucketLimiter
+	hostCache     hostStatusCache
+	db            *store.DB
+	auth          *auth.Service
+	audit         *audit.Log
+	log           *slog.Logger
+	version       string
 
 	cookieSecure   bool
 	now            func() time.Time
@@ -161,9 +188,11 @@ type Server struct {
 // New builds a Server.
 func New(d Deps) *Server {
 	s := &Server{
-		machines:     d.Machines,
-		connections:  d.Connections,
-		hostStatus:   d.HostStatus,
+		machines:    d.Machines,
+		connections: d.Connections,
+		hostStatus:  d.HostStatus,
+		onboardHost: d.Onboarding,
+		agents:      d.Agents, agentBinary: d.AgentBinary, agentURL: d.AgentURL, agentNetworks: d.AgentNetworks, build: d.Build,
 		security:     d.Security,
 		securityHost: d.SecurityHost,
 		db:           d.DB, auth: d.Auth, audit: d.Audit, log: d.Logger, version: d.Version,
@@ -213,6 +242,8 @@ func New(d Deps) *Server {
 		window = defaultLoginWindow
 	}
 	s.limiter = newFailureLimiter(s.now, maxFailures, window)
+	s.joinLimiter = newFailureLimiter(s.now, joinMaxFailures, joinWindow)
+	s.intakeLimiter = newBucketLimiter(s.now, intakeBurst, intakeRefill)
 	return s
 }
 

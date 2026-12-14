@@ -1,6 +1,9 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
 import type { ResourceDetail } from "../../api/types";
+import { Line, Lines } from "../../components/layout-blocks";
+import { actionLabel } from "../../lib/actions";
+import { s } from "../../strings";
 import { PowerDialog } from "./machine/dialogs";
 import { useDurableOperation } from "./operations";
 import type { DurableOperation } from "./operations";
@@ -18,6 +21,8 @@ export interface PowerControl {
   reason: (action: string) => string;
   /** Whether the button of the action is disabled. */
   disabled: (action: string) => boolean;
+  /** Why the action is refused now, in words to show in place of its button; empty when it is offered or only disabled by a storage fault. */
+  refusal: (action: string) => string;
   /** Opens the confirmation at the resource's current version. */
   request: (action: string) => void;
   /** The confirmation dialog while one is open, else null. */
@@ -60,7 +65,36 @@ export function usePowerRequest(resource: ResourceDetail, config: PowerConfig): 
     offered: config.offered,
     reason: config.reason,
     disabled: (action) => !!config.reason(action) || !!op.attempt || !!op.storageError || config.blocked(action),
+    refusal: (action) => {
+      const reason = config.reason(action);
+      if (reason) return reason;
+      if (config.blocked(action)) return config.unavailable(action) || s.action.unavailable.notOffered;
+      return op.attempt ? s.operation.attemptKept : "";
+    },
     request: (action) => setConfirm({ action, version: resource.version }),
     dialog,
   };
+}
+
+/**
+ * One line per power request: its button, or in the button's place the one
+ * reason it is refused now.
+ */
+export function PowerLines({ power, children }: { power: PowerControl; children?: ReactNode }) {
+  return (
+    <Lines>
+      {children}
+      {power.offered.map((action) => {
+        const refused = power.refusal(action);
+        return (
+          <Line
+            key={action}
+            label={actionLabel(action)}
+            value=""
+            control={refused ? { refused } : { label: actionLabel(action), danger: true, disabled: power.disabled(action), onClick: () => power.request(action) }}
+          />
+        );
+      })}
+    </Lines>
+  );
 }

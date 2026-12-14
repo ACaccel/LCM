@@ -8,7 +8,7 @@
 
 ## 連線與驗證
 
-用戶端指令 `apply`、`export`、`validate`、`get`、`resource`、`policy`、`source` 與 `run` 透過 API 與執行中的伺服器溝通。其他指令都在本機檔案或資料目錄上運作（[本機指令](#本機指令)）。
+用戶端指令 `add`、`apply`、`export`、`validate`、`get`、`resource`、`policy`、`source` 與 `run` 透過 API 與執行中的伺服器溝通。其他指令都在本機檔案或資料目錄上運作（[本機指令](#本機指令)）。
 
 旗標可以放在位置參數之前或之後，例如 `lcm run web-deploy --wait`。
 
@@ -51,9 +51,9 @@ bin/lcm token create --name cli > token && chmod 600 token
 
 ## 主機指令
 
-`lcm host` 安裝並維護主機元件（[install.md](install.md)、[host-components.md](host-components.md)）。除 `host status` 外，全部都必須以 root 執行，且來自本儲存庫經過審查的 build。會改變機器的指令（`apply`、`upgrade`、`cert`、`ingress`）也會處理 `SIGHUP` 並忽略終端機關閉，所以 SSH 連線中斷不會讓變更停在一半。
+`lcm host` 安裝並維護主機元件（[install.md](install.md)、[host-components.md](host-components.md)）。除 `host status` 外，全部都必須以 root 執行，且來自本儲存庫經過審查的 build。會改變機器的指令（`apply`、`upgrade`、`cert`、`ingress`、`join`）也會處理 `SIGHUP` 並忽略終端機關閉，所以 SSH 連線中斷不會讓變更停在一半。
 
-帶 `--check` 的指令不會改變任何東西，只回報會變更的內容，並在仍有待處理事項時以狀態 3 結束（[結束狀態與輸出](#結束狀態與輸出)）。除 `host status` 與 `host security` 外，每個指令都可用 `--config path` 指定主機設定檔（預設 `/etc/lcm/host.json`）。
+帶 `--check` 的指令不會改變任何東西，只回報會變更的內容，並在仍有待處理事項時以狀態 3 結束（[結束狀態與輸出](#結束狀態與輸出)）。除 `host status`、`host security` 與 `host join` 外，每個指令都可用 `--config path` 指定主機設定檔（預設 `/etc/lcm/host.json`）。
 
 ### host init
 
@@ -144,6 +144,43 @@ sudo bin/lcm host allow <service> --port N [--runtime R]... [--input NAME=PATH].
 
 `lcm host security revert (--check|--apply) [--transaction id]` 以 root 執行。它會復原資安安裝程式最後一筆記錄的 transaction（`--transaction` 可指定另一筆），包含它所移除的安裝周邊的 sudoers 規則與設定（[host-components.md](host-components.md#security-component)）。`--check` 與 `--apply` 必須恰好給一個。
 
+### host join
+
+`lcm host join --server URL [--security]` 讓這台機器以[遠端機器](machines.md#遠端機器)的身分加入 LCM。它以 root 執行，執行檔來自加入指令下載並核對過的檔案；`lcm resource enroll` 會印出完整的指令。一次性代碼從標準輸入讀取（在終端機上輸入時不顯示），絕不經由參數傳入。它會安裝並啟動 `lcm-agent` 服務，等待第一份報告（[host join 做了什麼](install.md#host-join-做了什麼)）。`--security` 會一併安裝資安元件，以及 agent 給 collector 用的 relay socket。
+
+## lcm add
+
+`lcm add [kind] [name] [flags]` 在一個流程中加入資源：建立文件、列出文件需要這台主機提供哪些管理項目，並印出補齊缺少授權的那一行 root 指令（[resources.md](resources.md#加入資源)）。
+
+```sh
+lcm add managed web --repo https://github.com/acme/web.git --build 'npm ci && npm run build' \
+  --start server/main.mjs --artifact dist/ --runtime node24 --port 3200 --route /web/
+lcm add existing site --adapter systemd --unit site.service --check-url http://127.0.0.1:8080/
+lcm add external api --check-address 127.0.0.1:9000
+lcm add machine workstation --watch-unit lcm.service --journal --with security
+lcm add machine nas --remote --watch-unit smbd.service --with security
+lcm add router gateway --connection home --address http://192.168.31.1 --with reboot
+```
+
+| 旗標 | 種類 | 意義 |
+|---|---|---|
+| `--repo`、`--branch`、`--build` | managed | 原始碼網址、分支（預設 `main`）與 deploy helper 執行的建置指令。 |
+| `--artifact`、`--start`、`--publish-dir` | managed | 要安裝的發行目錄（預設 `.`）、啟動服務的檔案；只發布靜態內容的服務則是要發布的目錄。 |
+| `--runtime`、`--backup-path` | managed | 主機設定中的 runtime 名稱；`/var/lib/<name>` 底下要備份的目錄（可重複）。 |
+| `--adapter`、`--unit`、`--scope`、`--container` | existing | `systemd` 或 `docker`，以及要控制的對象。 |
+| `--port`、`--check-url`、`--check-address`、`--route` | 服務 | 服務監聽的連接埠、要檢查的對象（預設檢查是 `http://127.0.0.1:<port>/`）與對外路徑。 |
+| `--watch-unit`、`--journal` | machine | 要監看的 unit（可重複）與 journal 收集，需要有 unit。 |
+| `--remote`、`--server-url` | machine | 透過 agent 回報的另一台 Linux 機器（[machines.md](machines.md#遠端機器)）。建立後，指令會建立加入代碼並印出要在那台機器上執行的 root 指令；加上 `--wait` 會等待它的 agent。`--server-url` 指定指令中的 LCM 位址。 |
+| `--connection`、`--address` | router | 主機連線的名稱（預設與資源同名），以及只用來產生連線檔案範例的位址。 |
+| `--with ITEM` | machine、router | 要開放的可選項目：`security` 與 `power`（machine；遠端機器只接受 `security`）、`reboot`（router）。可重複。 |
+| `--dry-run` | 全部 | 印出計畫後停止。計畫有問題時以 3 結束。 |
+| `--yes` | 全部 | 不詢問直接建立。沒有終端機時必須使用。 |
+| `--wait`、`--wait-timeout D` | 全部 | 建立後持續檢查，直到主機開放所有項目（預設逾時 `10m`）。 |
+
+- 在終端機中，沒有給的種類、名稱與該種類的欄位會逐一詢問，並附預設值。沒有終端機時則是錯誤，所以只用旗標在腳本中一定能執行。
+- 計畫會印出文件、每個項目與其狀態，以及 root 指令。回答 `y` 或給了 `--yes` 之前不會建立任何東西。之後資源經由 API 建立（與 `apply` 相同），並寫入稽核。
+- 路由器密碼絕不是旗標或提示：計畫印出儲存它的指令，由管理者在那裡輸入。
+
 ## 文件指令
 
 `-f` 接受檔案或目錄，可重複；`-` 讀取標準輸入。目錄會遞迴搜尋 `*.yaml` 與 `*.yml` 檔案，依名稱排序，並略過 `*.test.yaml` 與 `*.test.yml`。一個檔案可以包含多份以 `---` 分隔的文件。
@@ -197,6 +234,9 @@ sudo bin/lcm host allow <service> --port N [--runtime R]... [--input NAME=PATH].
 | `retire`, `resume`, `unmanage <name>` | 全部 | 變更管理階段（[resources.md](resources.md#身分與階段)）。退役執行中的服務時，若其 runtime 能停止，會先停止它。 |
 | `rebind-identity <name>` | 機器 | 在機器的資料庫被還原到其他硬體後，接受機器目前回報的裝置身分作為預期身分。只有身分顯示為已變更時可用（[machines.md](machines.md#設備身分變更)）。 |
 | `impact <name>` | 全部 | 顯示相依於此資源，或經由它控制的資源。 |
+| `enroll <name>` | 遠端機器 | 建立一次性加入代碼，並印出要在機器上執行的 root 指令（[machines.md](machines.md#加入流程)）。`--security` 一併安裝資安元件；`--server-url` 指定指令中的 LCM 位址。`-o yaml` 印出完整回應。 |
+| `agent <name>` | 遠端機器 | 顯示 agent：登記狀態、憑證、最後一次回報、版本、平台與已授予的項目。 |
+| `revoke-agent <name>` | 遠端機器 | 撤銷機器的憑證並取消尚未使用的代碼。需要 `--reason`（最多 200 個字元）與 `--confirm <name>`。 |
 
 ### 旗標
 
@@ -217,6 +257,7 @@ sudo bin/lcm host allow <service> --port N [--runtime R]... [--input NAME=PATH].
 | `--restore-users` | 關閉 | `action restore` 同時還原 MongoDB 的使用者與角色，並取代 mongod 實例的所有帳號。需要 `--confirm <name>`；會印出計畫並詢問，除非給 `--yes`。 |
 | `--dry-run` | 關閉 | 印出動作的計畫與影響範圍，但不執行。 |
 | `--wait` | 關閉 | 等待動作結束；失敗時以 1 結束。 |
+| `--security`、`--server-url u` | 關閉、伺服器的設定 | 只用於 `enroll`：隨 agent 安裝資安元件；加入指令中的 LCM 位址，格式 `https://host[:port]`。 |
 | `--label k=v`, `--type service` | 無 | `group-action` 的選擇器。`--label` 必填且可重複；它只會執行 service 型別。 |
 
 ### 確認與影響範圍
@@ -273,6 +314,7 @@ sudo bin/lcm host allow <service> --port N [--runtime R]... [--input NAME=PATH].
 | `storage-schema` | 執行檔，或加上 `--data-dir` 時為資料庫（唯讀）。 |
 | `convert` | 只處理輸入檔案。 |
 | `host ...` | 主機檔案與 `host.json`（[主機指令](#主機指令)）。 |
+| `agent run\|enroll\|status` | 遠端機器上 agent 的檔案（[Agent 指令](#agent-指令)）。 |
 
 `admin` 與 `token` 直接開啟資料庫，所以對資料目錄的本機檔案系統存取，就等於管理員存取。它們讀取與 `serve` 相同的 `LCM_*` 設定，遇到無效的值就會失敗。請以擁有資料目錄的帳號執行；資料目錄不是預設的 `./data` 時，加上 `--data-dir`：
 
@@ -283,6 +325,16 @@ sudo -u lcm /usr/local/bin/lcm admin set-password --data-dir /var/lib/lcm
 - 它們以 actor `system`、來源 `cli` 記錄在稽核日誌。
 - 它們絕不遷移既有資料庫。資料庫的 schema 與執行檔不同時（用 `lcm storage-schema` 比較），它們會拒絕並且不變更任何東西。請先啟動伺服器，它會在啟動時遷移；或改用執行中伺服器的執行檔。
 - 全新安裝時，資料目錄中沒有任何資料表，`admin set-password` 會建立並遷移資料庫。
+
+### Agent 指令
+
+這些指令在[遠端機器](machines.md#遠端機器)上執行，不是在 LCM 的主機上。
+
+| 指令 | 用途 |
+|---|---|
+| `lcm agent run` | 執行 agent。`lcm-agent` 服務以 `--config /etc/lcm-agent/agent.json` 執行它；憑證與 relay token 來自 systemd（`$CREDENTIALS_DIRECTORY`），relay socket 來自 `lcm-agent.socket`，狀態目錄來自 `$STATE_DIRECTORY`，沒有時用 `/var/lib/lcm-agent`。`--credential-file`、`--relay-token-file` 與 `--state-dir` 可以覆寫。systemd 沒有交出 socket 時，agent 自己建立 relay socket，但只會建在自己帳號擁有、群組與其他人無法存取的目錄。relay 無法啟動不會讓 agent 停止。 |
+| `lcm agent status [--state-dir D]` | 印出投遞狀態：最後一次回報、最後的錯誤、暫存與丟棄的報告數、下一次嘗試時間，以及 relay 的狀態（`listening`，或 `unavailable` 加上 `relayError`）。 |
+| `lcm agent enroll --server URL --config F --credential-file F --state-dir D [--security --relay-token-file F [--relay SOCKET]]` | 不需要 root、也不安裝任何東西，用從標準輸入讀取的代碼換取憑證，供測試機器或預覽環境使用。它以 0600 權限建立檔案，絕不覆寫既有檔案，最後印出使用這些檔案的 `lcm agent run` 指令。relay socket 預設為狀態目錄中的 `relay.sock`。 |
 
 另有三個進入點供主機元件使用，不是給互動使用：`lcm machine-helper` 與 `lcm deploy-helper` 從 root 擁有的 wrapper 讀取標準輸入上的單一請求（[host-components.md](host-components.md)），`lcm backup-worker <input> <output>` 是 deploy helper 為備份啟動的非特權程序。它們不接受其他參數。
 

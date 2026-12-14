@@ -219,13 +219,16 @@ func TestComponentSettings(t *testing.T) {
 		EnvMonitorConcurrency: "2", EnvMonitorRawRetention: "24h", EnvMonitorRollupRetention: "48h",
 		EnvAlertResourceLabels: "svc, app ,", EnvTimelineRetention: "720h", EnvRunRetentionKeep: "5",
 		EnvRunRetentionAge: "48h", EnvDeploymentKeep: "7", EnvPruneInterval: "10m", EnvGitHubWebhookSecret: "gh-hook",
-		EnvVersionKeep: "9", EnvOperationRetention: "240h", EnvFailedLoginKeep: "30", EnvSelfBackupKeep: "3",
+		EnvVersionKeep: "9", EnvOperationRetention: "240h", EnvFailedLoginKeep: "30", EnvSelfBackupKeep: "3", EnvHostConfig: "/srv/host.json",
 	}, "--git", "/usr/bin/git", "--alert-resource-labels", "a,b")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c.SecretsPath() != "/s" || c.CalendarPath() != "/c" || c.Systemctl != "/bin/sc" || c.Docker != "/bin/dk" {
 		t.Errorf("paths: %+v", c)
+	}
+	if c.HostConfigPath() != "/srv/host.json" || Default().HostConfigPath() != DefaultHostConfig {
+		t.Errorf("host config = %q", c.HostConfigPath())
 	}
 	if c.Git != "/usr/bin/git" {
 		t.Errorf("flag must override env, git = %q", c.Git)
@@ -441,6 +444,44 @@ func TestTrustedProxies(t *testing.T) {
 	for _, bad := range []string{"localhost", "10.0.0.0/33", "fe80::1%eth0"} {
 		if _, err := load(t, map[string]string{EnvTrustedProxies: bad}); err == nil || !strings.Contains(err.Error(), "trusted proxies") {
 			t.Errorf("%q: err = %v", bad, err)
+		}
+	}
+}
+
+func TestAgentSettings(t *testing.T) {
+	c, err := load(t, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.AgentNetworkPrefixes()
+	if err != nil || c.AgentURL != "" || fmt.Sprint(got) != "[100.64.0.0/10 fd7a:115c:a1e0::/48]" {
+		t.Fatalf("defaults = %q %v, %v", c.AgentURL, got, err)
+	}
+	c, err = load(t, map[string]string{EnvAgentURL: "https://lcm.tail1234.ts.net:9443", EnvAgentNetworks: "100.64.0.0/10, 127.0.0.1", EnvTrustedProxies: "127.0.0.1/32,::1/128"})
+	if err != nil || c.AgentURL != "https://lcm.tail1234.ts.net:9443" || len(c.AgentNetworks) != 2 {
+		t.Fatalf("env = %+v, %v", c, err)
+	}
+	if c, err = load(t, nil, "--agent-url", "http://127.0.0.1:7950", "--agent-networks", "127.0.0.0/8"); err != nil || c.AgentURL != "http://127.0.0.1:7950" || len(c.AgentNetworks) != 1 {
+		t.Fatalf("flags = %+v, %v", c, err)
+	}
+	// Review finding 8: behind a proxy every client is the proxy's address.
+	_, err = load(t, map[string]string{EnvAgentURL: "https://lcm.tail1234.ts.net:9443"})
+	if err == nil || !strings.Contains(err.Error(), EnvTrustedProxies) {
+		t.Fatalf("a remote agent url on a loopback listener without trusted proxies: %v", err)
+	}
+	for name, env := range map[string]map[string]string{
+		"listening on all interfaces": {EnvAgentURL: "https://lcm.tail1234.ts.net:9443", EnvListen: ":7800"},
+		"a loopback agent url":        {EnvAgentURL: "http://127.0.0.1:7950"},
+	} {
+		if _, err := load(t, env); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for env, bad := range map[string]string{
+		EnvAgentURL: "http://lcm.example", EnvAgentNetworks: "tailnet",
+	} {
+		if _, err := load(t, map[string]string{env: bad}); err == nil || !strings.Contains(err.Error(), "agent") {
+			t.Errorf("%s=%q: err = %v", env, bad, err)
 		}
 	}
 }

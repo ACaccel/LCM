@@ -955,6 +955,240 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/onboarding/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Plan how a resource is added
+         * @description Turns a short draft into the Resource document and compares what the document asks
+         *     for with what the host grants. Nothing is stored and nothing is granted: the answer
+         *     holds the document text, the checks a save would run, each management item with its
+         *     state on this host, and the root command (`lcm host allow`) or the connections file
+         *     entry that closes the difference. The server reads `/etc/lcm/host.json` as its own
+         *     unprivileged account; when it cannot, the items are `unknown` and `host.readable` is
+         *     false. Create the resource with `POST /resources` (audited like any resource
+         *     creation). Secrets never belong in a draft: a router's password is stored by the
+         *     operator with the command of `connection.secretCommand`.
+         */
+        post: operations["planOnboarding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resources/{resource}/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Management items of a resource and what the host grants
+         * @description The same items, commands and connection plan as `POST /onboarding/plan`, derived from
+         *     the stored document (its `lcm.dev/management-items` and `lcm.dev/host-grant`
+         *     annotations record what was asked for at creation). An item is `waiting` while the
+         *     resource needs something the host does not grant, `granted` once it does, and
+         *     `unused` when the host grants something the resource no longer uses. Read only.
+         */
+        get: operations["getResourceGrants"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resources/{resource}/enrollments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Issue a one-time join code for a remote machine
+         * @description For a managed machine with adapter `agent`. Answers the code and the one root command
+         *     to run on the machine; the code is valid for one hour and one use, and is returned only
+         *     here. An open code of the machine is cancelled; while the machine has an active
+         *     credential the request is 409 `precondition_failed` (revoke it first). The command names
+         *     `serverUrl` (else `LCM_AGENT_URL`, else the address of this request; https, or http on a
+         *     loopback address) and the SHA-256 of the binary it downloads.
+         */
+        post: operations["createEnrollment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resources/{resource}/agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Enrollment state of a remote machine
+         * @description The newest credential (active or revoked, without its secret) and the open code, if any. Read only.
+         */
+        get: operations["getAgentState"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resources/{resource}/agent/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke a remote machine's credential
+         * @description Revokes the active credential and cancels an open code; the agent's next request is
+         *     refused with 401. 409 `precondition_failed` when there is neither. Moving the machine
+         *     to `unmanaged` revokes too.
+         */
+        post: operations["revokeAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Exchange a join code for a machine credential
+         * @description Called by `lcm host join`. Needs no other authentication. An unknown, used, cancelled or
+         *     expired code is 401 alike; wrong codes are rate limited per client address (429).
+         *     The credential is returned only here.
+         */
+        post: operations["joinAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Store an observation of the credential's machine
+         * @description Machine credential only. Maximum body 512 KiB. A report taken with an outdated document
+         *     is 409 `version_conflict`, a report not newer than the stored observation 409 `conflict`;
+         *     both carry `details.documentVersion` and `details.config`, the configuration to observe
+         *     with next. A report closer to the stored observation than half the machine's interval (at
+         *     least 5 s) is also 409 `conflict`. Reports that arrive faster than that rate (after a
+         *     burst of 120) and a boot ID that changes twice within a minute are 429 `rate_limited`
+         *     with `Retry-After`: the agent keeps the report and retries. Only the selected items of
+         *     the machine's configuration and at most 16 KiB of encoded snapshot are accepted (422).
+         */
+        post: operations["reportAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/security/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ingest a security event of the credential's machine
+         * @description Machine credential only; otherwise as `POST /hooks/security`. An event naming another
+         *     machine is 403. A credential may send a burst of 120 items, then two per second; beyond
+         *     that is 429 `rate_limited` with `Retry-After`. A machine that holds its share of the
+         *     conditions is 503.
+         */
+        post: operations["ingestAgentSecurityEvent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/security/traffic": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ingest traffic measurements of the credential's machine
+         * @description Machine credential only; otherwise as `POST /hooks/security/traffic`. A window naming
+         *     another machine is 403. Rate limited like `POST /agent/security/events`.
+         */
+        post: operations["ingestAgentSecurityTraffic"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/binary/{platform}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download LCM's own binary for a joining machine
+         * @description Served only to clients in `LCM_AGENT_NETWORKS` (the Tailscale ranges by default; behind a
+         *     proxy the client address needs `LCM_TRUSTED_PROXIES`), 403 otherwise. The join command
+         *     checks its SHA-256 before running it. 404 for a platform this server is not built for.
+         */
+        get: operations["getAgentBinary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/policies": {
         parameters: {
             query?: never;
@@ -1830,7 +2064,7 @@ export interface paths {
         };
         /**
          * Incidents of each condition in a window, most recently observed first
-         * @description At most 200 groups. Counts use the latest observation time of each incident.
+         * @description At most 200 groups. Counts use the latest observation time of each incident. With `machineId`, only that machine's incidents are grouped and counted.
          */
         get: operations["listSecurityIncidentGroups"];
         put?: never;
@@ -2462,6 +2696,135 @@ export interface components {
                 state: string;
                 autostart: string;
             }[];
+        };
+        EnrollmentRequest: {
+            /** @description https://host[:port] the machine reaches LCM at; http only for a loopback address. */
+            serverUrl?: string;
+            /** @description Install the security component on the machine (adds `--security`). */
+            security?: boolean;
+        };
+        Enrollment: {
+            id: string;
+            resourceId: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        AgentBinaryInfo: {
+            platform: string;
+            sha256: string;
+            /** Format: int64 */
+            size: number;
+        };
+        EnrollmentCreated: {
+            resource: string;
+            enrollment: components["schemas"]["Enrollment"];
+            /** @description The one-time code; shown once. */
+            code: string;
+            serverUrl: string;
+            binary: components["schemas"]["AgentBinaryInfo"];
+            /** @description The root command to run on the machine; it contains the code. */
+            command: string;
+        };
+        /** @description What an agent reports about itself; untrusted and only displayed. */
+        AgentInfo: {
+            version: string;
+            commit: string;
+            platform: string;
+            /** @description Items the machine's root-owned agent configuration grants. */
+            grants: ("monitor" | "security")[];
+            /**
+             * Format: int64
+             * @description Reports the agent's buffer lost in total.
+             */
+            dropped: number;
+        };
+        AgentCredential: {
+            id: string;
+            /** Format: date-time */
+            createdAt: string;
+            lastSeenAt: string | null;
+            revokedAt: string | null;
+            revokeReason: string;
+            agent: components["schemas"]["AgentInfo"];
+        };
+        AgentState: {
+            resource: string;
+            /** @enum {string} */
+            state: "notEnrolled" | "pending" | "active" | "revoked";
+            /** @description LCM's own build. */
+            server: {
+                version: string;
+                commit: string;
+            };
+            /** @description Whether the agent runs LCM's build (the commits when both are known, else the versions); null without a credential. A mismatch is a warning, not a health reason. */
+            versionMatches: boolean | null;
+            credential: components["schemas"]["AgentCredential"] | null;
+            enrollment: components["schemas"]["Enrollment"] | null;
+        };
+        AgentRevokeRequest: {
+            reason?: string;
+        };
+        AgentRevoked: {
+            resource: string;
+            /** @description The revoked credential; empty when only a code was cancelled. */
+            credentialId: string;
+            /**
+             * Format: int64
+             * @description Open codes cancelled.
+             */
+            cancelled: number;
+        };
+        AgentJoinRequest: {
+            code: string;
+            agent: components["schemas"]["AgentInfo"];
+        };
+        AgentConfig: {
+            documentVersion: number;
+            /** @description The machine document's `config` (interval, filesystems, interfaces, units, journal, thresholds). */
+            config: Record<string, never>;
+        };
+        AgentJoined: {
+            /** @description The machine credential; returned only here. */
+            credential: string;
+            machineId: string;
+            machine: string;
+            documentVersion: number;
+            config: Record<string, never>;
+        };
+        AgentEvent: {
+            /** @description Stable per event; deduplicates retried reports. */
+            key: string;
+            /** @enum {string} */
+            kind: "machine.journal.unit" | "machine.collector.gap";
+            severity: string;
+            /** Format: date-time */
+            occurredAt: string;
+            bootId?: string;
+            unit?: string;
+            historical: boolean;
+            reason?: string;
+        };
+        AgentReport: {
+            documentVersion: number;
+            /** @description `id` and `cpuPercent` are computed by the server and ignored. */
+            snapshot: components["schemas"]["MachineSnapshot"];
+            /** @description SHA-256 of the machine-id. */
+            deviceHash: string;
+            journal?: {
+                coverage: components["schemas"]["MachineCoverage"];
+                events: components["schemas"]["AgentEvent"][] | null;
+            };
+            /**
+             * Format: int64
+             * @description Reports dropped from the agent's buffer since the last delivered one.
+             */
+            lost: number;
+        };
+        AgentReportRequest: {
+            agent: components["schemas"]["AgentInfo"];
+            report: components["schemas"]["AgentReport"];
         };
         MachineCoverage: {
             state: string;
@@ -3722,6 +4085,8 @@ export interface components {
             since: string;
             /** @description How many times the source saw the condition. */
             count: number;
+            /** @description The machine a security item comes from; absent for other kinds. */
+            machineId?: string;
         };
         Overview: {
             /** Format: date-time */
@@ -4178,6 +4543,122 @@ export interface components {
             state: components["schemas"]["HostComponentState"];
             files: components["schemas"]["HostFile"][];
         };
+        /** @description What the operator fills in; fields that do not belong to the `kind` are ignored. */
+        OnboardingDraft: {
+            /** @enum {string} */
+            kind: "managed" | "existing" | "external" | "machine" | "router";
+            name: string;
+            /** @description managed: Git URL of the source. */
+            repository?: string;
+            /** @description managed: default `main`. */
+            branch?: string;
+            /** @description managed: command the deploy helper runs to build. */
+            build?: string;
+            /** @description managed: build output directory installed as a release; default `.`. */
+            artifact?: string;
+            /** @description managed: release-relative file that starts the service. */
+            start?: string;
+            /** @description managed: release directory of a static-only service, instead of `start`. */
+            publishDir?: string;
+            /** @description managed: runtime named in the host configuration. */
+            runtime?: string;
+            /** @description managed: directories below `/var/lib/<name>` saved as a `files` backup source. */
+            backupPaths?: string[];
+            /**
+             * @description existing: how the service runs.
+             * @enum {string}
+             */
+            adapter?: "systemd" | "docker";
+            unit?: string;
+            /** @enum {string} */
+            scope?: "system" | "user";
+            container?: string;
+            /** @description The port the service listens on; the grant and the default check use it. */
+            port?: number;
+            checkUrl?: string;
+            /** @description `host:port` of a TCP check (external). */
+            checkAddress?: string;
+            /** @description Publish the service at this path of the host's site; `/` or ending with `/`. */
+            routePrefix?: string;
+            units?: string[];
+            journal?: boolean;
+            /** @description machine: another Linux machine that reports through an agent (`adapter: agent`) instead of the one LCM runs on. Its only optional item is `security`. */
+            remote?: boolean;
+            /** @description router: name of the host connection; default the resource name. */
+            connection?: string;
+            /** @description router: address shown in the connections snippet only; never stored. */
+            address?: string;
+            /** @description Optional items to open: `security` and `power` for a machine, `reboot` for a router. */
+            items?: ("security" | "power" | "reboot")[];
+        };
+        OnboardingDocument: {
+            kind: string;
+            name: string;
+            yaml: string;
+        };
+        OnboardingValidation: {
+            valid: boolean;
+            issues: components["schemas"]["Issue"][];
+            warnings: components["schemas"]["Issue"][];
+        };
+        GrantRevoke: {
+            /**
+             * @description `command`: run it as root to narrow the entry. `entry`: remove `services.<name>` from `host.json` and run `host apply`.
+             * @enum {string}
+             */
+            kind: "command" | "entry";
+            command?: string;
+        };
+        GrantItem: {
+            /** @enum {string} */
+            key: "monitor" | "run" | "deploy" | "backup" | "route" | "control" | "security" | "maintenance" | "power" | "reboot";
+            /** @enum {string} */
+            state: "notRequired" | "granted" | "waiting" | "off" | "unused" | "manual" | "unknown";
+            /** @enum {string} */
+            via: "none" | "hostAllow" | "component" | "connection" | "sudoers" | "dockerGroup" | "join";
+            /** @description ID of the command in `commands` that opens the item. */
+            command?: string;
+            detail?: components["schemas"]["Message"];
+            revoke?: components["schemas"]["GrantRevoke"];
+        };
+        GrantCommand: {
+            id: string;
+            /** @description A shell line for root: `sudo bin/lcm host allow ...`, quoted and exactly what the command accepts. */
+            line: string;
+            items: string[];
+            /** @description What the command adds to an existing entry; empty for a new one. */
+            changes: string[];
+            /** @description The command replaces an entry of `host.json`. */
+            existing: boolean;
+        };
+        GrantHost: {
+            readable: boolean;
+            reason?: components["schemas"]["Message"];
+        };
+        /** @description What a router needs in the host's connections file. It never holds a password. */
+        GrantConnection: {
+            name: string;
+            /** @enum {string} */
+            state: "ok" | "missing" | "resourceNotAllowed" | "actionNotAllowed";
+            snippet?: string;
+            secretFile?: string;
+            secretCommand?: string;
+            restartCommand?: string;
+        };
+        ResourceGrants: {
+            host: components["schemas"]["GrantHost"];
+            items: components["schemas"]["GrantItem"][];
+            commands: components["schemas"]["GrantCommand"][];
+            connection?: components["schemas"]["GrantConnection"];
+        };
+        OnboardingPlan: {
+            documents: components["schemas"]["OnboardingDocument"][];
+            validation: components["schemas"]["OnboardingValidation"];
+            host: components["schemas"]["GrantHost"];
+            items: components["schemas"]["GrantItem"][];
+            commands: components["schemas"]["GrantCommand"][];
+            connection?: components["schemas"]["GrantConnection"];
+        };
         HostComponentList: {
             items: components["schemas"]["HostComponent"][];
             /**
@@ -4295,7 +4776,7 @@ export interface components {
                 "application/json": components["schemas"]["ValidationErrorEnvelope"];
             };
         };
-        /** @description Too many failed attempts. */
+        /** @description Too many failed attempts, or requests faster than the limit; Retry-After says when to retry. */
         TooManyRequests: {
             headers: {
                 [name: string]: unknown;
@@ -4577,7 +5058,7 @@ export interface operations {
                 action?: string;
                 /** @description Only entries whose target is exactly this, such as a resource name. */
                 target?: string;
-                /** @description `false` leaves out routine collection entries (the security component's `security.ingest`, `security.observe` and `security.traffic`). Default `true`. */
+                /** @description `false` leaves out routine collection and housekeeping entries (the security component's `security.ingest`, `security.observe`, `security.traffic` and `security.prune`). Default `true`. */
                 routine?: boolean;
             };
             header?: never;
@@ -5937,6 +6418,312 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    planOnboarding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OnboardingDraft"];
+            };
+        };
+        responses: {
+            /** @description The plan. A draft with problems still gets a plan whose `validation` lists them. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingPlan"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getResourceGrants: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name of an active resource, or `@<id>` for any incarnation including archives. */
+                resource: components["parameters"]["Resource"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Items in display order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResourceGrants"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    createEnrollment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name of an active resource, or `@<id>` for any incarnation including archives. */
+                resource: components["parameters"]["Resource"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["EnrollmentRequest"];
+            };
+        };
+        responses: {
+            /** @description The code and the join command. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnrollmentCreated"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getAgentState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name of an active resource, or `@<id>` for any incarnation including archives. */
+                resource: components["parameters"]["Resource"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentState"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    revokeAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name of an active resource, or `@<id>` for any incarnation including archives. */
+                resource: components["parameters"]["Resource"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AgentRevokeRequest"];
+            };
+        };
+        responses: {
+            /** @description Revoked. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRevoked"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    joinAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentJoinRequest"];
+            };
+        };
+        responses: {
+            /** @description The credential and the configuration to observe with. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentJoined"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    reportAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentReportRequest"];
+            };
+        };
+        responses: {
+            /** @description Stored; the configuration to observe with next. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentConfig"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["TooLarge"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    ingestAgentSecurityEvent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecurityEvent"];
+            };
+        };
+        responses: {
+            /** @description Persisted event or an identical retry */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityReceipt"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["TooLarge"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["Internal"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    ingestAgentSecurityTraffic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecurityTraffic"];
+            };
+        };
+        responses: {
+            /** @description Persisted observation or an identical retry */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        accepted: boolean;
+                        duplicate: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["TooLarge"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["Internal"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getAgentBinary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                platform: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The executable. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
         };
     };
     listPolicies: {
@@ -7307,6 +8094,7 @@ export interface operations {
     listSecurityIncidentGroups: {
         parameters: {
             query?: {
+                machineId?: string;
                 tier?: components["schemas"]["SecurityTier"];
                 from?: string;
                 to?: string;

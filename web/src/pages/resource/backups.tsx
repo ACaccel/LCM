@@ -41,7 +41,6 @@ function BackupTable({ items, canRestore, onRestore }: { items: Backup[]; canRes
             <th>{s.backups.columns.sources}</th>
             <th>{s.backups.columns.size}</th>
             <th>{s.backups.columns.outcome}</th>
-            <th>{s.common.actor}</th>
             <th>{s.common.actions}</th>
           </tr>
         </thead>
@@ -59,7 +58,10 @@ function BackupTable({ items, canRestore, onRestore }: { items: Backup[]; canRes
                   )}
                   {b.prunedAt && <div className="meta">{s.backups.removed}</div>}
                 </td>
-                <td title={formatDateTime(b.startedAt)}>{formatTime(b.startedAt)}</td>
+                <td title={formatDateTime(b.startedAt)}>
+                  {formatTime(b.startedAt)}
+                  {b.actor.name && <div className="meta">{b.actor.name}</div>}
+                </td>
                 <td>
                   {b.sources.length === 0 ? (
                     "-"
@@ -86,7 +88,6 @@ function BackupTable({ items, canRestore, onRestore }: { items: Backup[]; canRes
                     </details>
                   )}
                 </td>
-                <td>{b.actor.name}</td>
                 <td>
                   {(b.kind === "backup" || b.kind === "pre-restore") && !b.prunedAt && (
                     <button
@@ -131,7 +132,6 @@ export function BackupsTab({ resource, canRestore, onRestore }: { resource: stri
       )}
       {items.length > 0 && (
         <>
-          <p className="meta">{s.backups.help}</p>
           {kept.length > 0 ? <BackupTable items={kept} canRestore={canRestore} onRestore={onRestore} /> : <Empty>{s.backups.noneKept}</Empty>}
           {removed.length > 0 && (
             <details>

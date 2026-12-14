@@ -63,6 +63,9 @@ export function DeploymentsTab({ resource, deployedVersion, hasSource, onDeploy 
         if (items.length === 0) return <Empty>{s.deployments.empty}</Empty>;
         const done = items.filter((d) => d.outcome !== "running");
         const ok = done.filter((d) => d.outcome === "succeeded").length;
+        const canRollback = (d: Deployment) => hasSource && d.outcome === "succeeded" && !!d.version && d.version !== deployedVersion;
+        // A column of buttons that are never offered (no source, nothing older that succeeded) is left out.
+        const rollbackColumn = items.some((d) => canRollback(d) || d.runId);
         return (
           <div className="stack">
             {done.length > 0 && (
@@ -80,13 +83,11 @@ export function DeploymentsTab({ resource, deployedVersion, hasSource, onDeploy 
                     <th>{s.deployments.started}</th>
                     <th>{s.common.duration}</th>
                     <th>{s.deployments.outcome}</th>
-                    <th>{s.common.actor}</th>
-                    <th>{s.common.actions}</th>
+                    {rollbackColumn && <th>{s.common.actions}</th>}
                   </tr>
                 </thead>
                 <tbody>
                   {items.map((d) => {
-                    const canRollback = hasSource && d.outcome === "succeeded" && d.version && d.version !== deployedVersion;
                     return (
                       <tr key={d.id}>
                         <td>
@@ -98,7 +99,10 @@ export function DeploymentsTab({ resource, deployedVersion, hasSource, onDeploy 
                             </div>
                           )}
                         </td>
-                        <td title={formatDateTime(d.startedAt)}>{formatTime(d.startedAt)}</td>
+                        <td title={formatDateTime(d.startedAt)}>
+                          {formatTime(d.startedAt)}
+                          {d.actor.name && <div className="meta">{d.actor.name}</div>}
+                        </td>
                         <td>{formatDuration(spanMs(d.startedAt, d.finishedAt))}</td>
                         <td>
                           <Pill view={deploymentOutcomeView(d.outcome)} />
@@ -110,18 +114,21 @@ export function DeploymentsTab({ resource, deployedVersion, hasSource, onDeploy 
                             </details>
                           )}
                         </td>
-                        <td>{d.actor.name}</td>
-                        <td>
-                          <button type="button" className="btn small" disabled={!canRollback} title={canRollback ? undefined : s.deployments.rollbackDisabled} onClick={() => onDeploy(d.version)}>
-                            {s.deployments.rollbackTo}
-                          </button>
-                          {d.runId && (
-                            <>
-                              {" "}
-                              <Link to={`/automation/runs/${encodeURIComponent(d.runId)}`}>{s.common.run}</Link>
-                            </>
-                          )}
-                        </td>
+                        {rollbackColumn && (
+                          <td>
+                            {canRollback(d) && (
+                              <button type="button" className="btn small" onClick={() => onDeploy(d.version)}>
+                                {s.deployments.rollbackTo}
+                              </button>
+                            )}
+                            {d.runId && (
+                              <>
+                                {" "}
+                                <Link to={`/automation/runs/${encodeURIComponent(d.runId)}`}>{s.common.run}</Link>
+                              </>
+                            )}
+                          </td>
+                        )}
                       </tr>
                     );
                   })}

@@ -1,9 +1,13 @@
 """Collector tests: temporary files only, no host writes or network."""
+import http.server
 import importlib.util
 import json
 import os
 from pathlib import Path
+import socketserver
+import struct
 import tempfile
+import threading
 import time
 from types import SimpleNamespace
 import unittest
@@ -566,6 +570,105 @@ class CollectorTests(unittest.TestCase):
         self.config['endpoint'] = 'https://example.org/api/v1/hooks/security'
         with self.assertRaises(ValueError):
             self.collector.delivery()
+
+
+class RelayDeliveryTests(unittest.TestCase):
+    """Delivery to the LCM agent's relay socket on a joined machine."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.relay_dir = self.root / 'relay'
+        self.relay_dir.mkdir()
+        os.chmod(self.relay_dir, 0o755)
+        self.socket = self.relay_dir / 'relay.sock'
+        self.requests = []
+        self.status = 202
+        test = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers['Content-Length']))
+                test.requests.append((self.path, self.headers['Authorization'], body))
+                answer = json.dumps({'accepted': True}).encode()
+                self.send_response(test.status)
+                self.send_header('Content-Length', str(len(answer)))
+                self.end_headers()
+                self.wfile.write(answer)
+
+            def address_string(self):
+                return 'relay'
+
+            def log_message(self, *args):
+                pass
+
+        self.server = socketserver.UnixStreamServer(str(self.socket), Handler)
+        thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        for name, value in (('RELAY_SOCKET', str(self.socket)), ('RELAY_OWNER', os.getuid())):
+            patcher = mock.patch.object(runtime, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        (self.root / 'token').write_text('relay-token')
+        self.config = {'machineId': 'machine-a', 'tokenFile': str(self.root / 'token'), 'endpoint': runtime.RELAY_ENDPOINT}
+        self.collector = runtime.Collector(self.config, self.root / 'state.json')
+
+    def deliver(self):
+        self.collector.enqueue(runtime.event(self.config, 'collector', 'test', 'Test summary', identity='id'))
+        self.collector.delivery()
+
+    def assert_kept_without_sending(self):
+        self.assertEqual(self.requests, [])
+        self.assertEqual(len(self.collector.state['queue']), 1)
+        self.assertEqual(self.collector.state['queue'][0]['attempts'], 1)
+        self.assertEqual(self.collector.state['deliveryError'], 'ingest unavailable or rejected sanitized event')
+
+    def test_delivers_through_the_root_owned_relay(self):
+        self.deliver()
+        self.assertEqual(self.collector.state['queue'], [])
+        self.assertIsNotNone(self.collector.state['lastDelivery'])
+        [(path, authorization, body)] = self.requests
+        self.assertEqual(path, '/api/v1/hooks/security')
+        self.assertEqual(authorization, 'Bearer relay-token')
+        self.assertEqual(json.loads(body)['machineId'], 'machine-a')
+
+    def test_relay_answers_keep_or_drop_like_the_loopback_endpoint(self):
+        self.status = 503
+        self.deliver()
+        self.assertEqual(len(self.collector.state['queue']), 1)
+        self.assertEqual(self.collector.state['dropped'], 0)
+        self.status = 409
+        self.collector.state['queue'][0]['retryAt'] = 0
+        self.collector.delivery()
+        self.assertEqual(self.collector.state['queue'], [])
+        self.assertEqual(self.collector.state['dropped'], 1)
+
+    def test_a_socket_of_another_account_gets_no_token(self):
+        with mock.patch.object(runtime, 'RELAY_OWNER', os.getuid() + 1):
+            self.deliver()
+        self.assert_kept_without_sending()
+
+    def test_a_peer_that_is_not_the_owner_gets_no_token(self):
+        # The path checks pass, but the kernel reports another account
+        # behind the listening socket.
+        forged = struct.pack('iII', 1, os.getuid() + 1, 0)
+        with mock.patch.object(runtime.socket.socket, 'getsockopt', return_value=forged):
+            self.deliver()
+        self.assert_kept_without_sending()
+
+    def test_a_directory_others_can_write_is_refused(self):
+        os.chmod(self.relay_dir, 0o777)
+        self.deliver()
+        self.assert_kept_without_sending()
+
+    def test_a_missing_relay_keeps_the_item(self):
+        self.server.server_close()
+        os.unlink(self.socket)
+        self.deliver()
+        self.assert_kept_without_sending()
 
 
 class RootHelperTests(unittest.TestCase):

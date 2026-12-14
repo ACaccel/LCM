@@ -215,6 +215,7 @@ class InstallerTests(unittest.TestCase):
                          {line for line in rules.splitlines() if line.startswith('-w')})
 
     def test_nginx_observation_uses_ingress_variables(self):
+        self.system.units['nginx.service'] = {'enabled': True, 'active': True}
         self.install()
         conf = self.read(H.NGINX_CONF).decode()
         self.assertIn('"service":"$lcm_service","category":"$lcm_category"', conf)
@@ -226,6 +227,27 @@ class InstallerTests(unittest.TestCase):
         self.assertIn([str(I.NGINX), '-t'], self.system.calls)
         self.assertIn(['/usr/bin/systemctl', 'reload', 'nginx.service'], self.system.calls)
         self.assertEqual(self.mode(H.NGINX_LOG), 0o640)
+
+    def test_stopped_nginx_is_validated_but_not_reloaded(self):
+        # Joined machines often have Nginx installed but not running; the
+        # install must not fail on it, and Nginx reads the files when it starts.
+        self.install()
+        self.assertIn([str(I.NGINX), '-t'], self.system.calls)
+        self.assertNotIn(['/usr/bin/systemctl', 'reload', 'nginx.service'], self.system.calls)
+        self.assertTrue(self.exists(H.NGINX_CONF))
+        self.system.calls.clear()
+        self.run_action('revert')
+        self.assertIn([str(I.NGINX), '-t'], self.system.calls)
+        self.assertNotIn(['/usr/bin/systemctl', 'reload', 'nginx.service'], self.system.calls)
+        self.assertFalse(self.exists(H.NGINX_CONF))
+
+    def test_removal_with_stopped_nginx_does_not_reload_it(self):
+        self.install()
+        self.system.calls.clear()
+        self.run_action('remove')
+        self.assertIn([str(I.NGINX), '-t'], self.system.calls)
+        self.assertNotIn(['/usr/bin/systemctl', 'reload', 'nginx.service'], self.system.calls)
+        self.assertFalse(self.exists(H.NGINX_CONF))
 
     def test_policy_pins_exactly_the_rendered_files(self):
         self.install()
@@ -520,11 +542,14 @@ class InstallerTests(unittest.TestCase):
 
     def test_inputs_are_validated(self):
         for field, value in (('aideIgnore', ['/opt/../etc']), ('aideIgnore', '/opt/web/releases'), ('machineId', '../x'), ('endpoint', 'http://192.0.2.10:7800/api/v1/hooks/security'),
+                             ('endpoint', 'unix:/tmp/relay.sock'), ('endpoint', 'unix:/run/lcm-agent/../relay.sock'), ('endpoint', None),
                              ('services', ['web', 'Bad']), ('services', ['web', 'site']),
                              ('watch', {'probe': ['/opt/x']}), ('watch', {'deploy': ['/opt/../etc']}),
                              ('watch', {'deploy': ['relative']}), ('token', 'two words')):
             with self.subTest(field=field, value=value), self.assertRaises(I.Failure):
                 I.validate_inputs(dict(INPUT, **{field: value}), 'apply')
+        # A joined machine's collector sends to the agent's relay socket.
+        I.validate_inputs(dict(INPUT, endpoint='unix:/run/lcm-agent/relay.sock'), 'apply')
 
     # -- upgrade of an existing installation ---------------------------------------
 

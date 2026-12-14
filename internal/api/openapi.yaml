@@ -228,7 +228,7 @@ paths:
           schema: { type: string }
         - name: routine
           in: query
-          description: "`false` leaves out routine collection entries (the security component's `security.ingest`, `security.observe` and `security.traffic`). Default `true`."
+          description: "`false` leaves out routine collection and housekeeping entries (the security component's `security.ingest`, `security.observe`, `security.traffic` and `security.prune`). Default `true`."
           schema: { type: boolean }
       responses:
         "200":
@@ -1406,6 +1406,293 @@ paths:
               schema: { $ref: "#/components/schemas/HostComponentList" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+
+  /onboarding/plan:
+    post:
+      tags: [Resources]
+      operationId: planOnboarding
+      summary: Plan how a resource is added
+      description: |
+        Turns a short draft into the Resource document and compares what the document asks
+        for with what the host grants. Nothing is stored and nothing is granted: the answer
+        holds the document text, the checks a save would run, each management item with its
+        state on this host, and the root command (`lcm host allow`) or the connections file
+        entry that closes the difference. The server reads `/etc/lcm/host.json` as its own
+        unprivileged account; when it cannot, the items are `unknown` and `host.readable` is
+        false. Create the resource with `POST /resources` (audited like any resource
+        creation). Secrets never belong in a draft: a router's password is stored by the
+        operator with the command of `connection.secretCommand`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OnboardingDraft" }
+      responses:
+        "200":
+          description: The plan. A draft with problems still gets a plan whose `validation` lists them.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OnboardingPlan" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /resources/{resource}/grants:
+    get:
+      tags: [Resources]
+      operationId: getResourceGrants
+      summary: Management items of a resource and what the host grants
+      description: |
+        The same items, commands and connection plan as `POST /onboarding/plan`, derived from
+        the stored document (its `lcm.dev/management-items` and `lcm.dev/host-grant`
+        annotations record what was asked for at creation). An item is `waiting` while the
+        resource needs something the host does not grant, `granted` once it does, and
+        `unused` when the host grants something the resource no longer uses. Read only.
+      parameters:
+        - $ref: "#/components/parameters/Resource"
+      responses:
+        "200":
+          description: Items in display order.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResourceGrants" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /resources/{resource}/enrollments:
+    post:
+      tags: [Resources]
+      operationId: createEnrollment
+      summary: Issue a one-time join code for a remote machine
+      description: |
+        For a managed machine with adapter `agent`. Answers the code and the one root command
+        to run on the machine; the code is valid for one hour and one use, and is returned only
+        here. An open code of the machine is cancelled; while the machine has an active
+        credential the request is 409 `precondition_failed` (revoke it first). The command names
+        `serverUrl` (else `LCM_AGENT_URL`, else the address of this request; https, or http on a
+        loopback address) and the SHA-256 of the binary it downloads.
+      parameters:
+        - $ref: "#/components/parameters/Resource"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EnrollmentRequest" }
+      responses:
+        "201":
+          description: The code and the join command.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnrollmentCreated" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /resources/{resource}/agent:
+    get:
+      tags: [Resources]
+      operationId: getAgentState
+      summary: Enrollment state of a remote machine
+      description: The newest credential (active or revoked, without its secret) and the open code, if any. Read only.
+      parameters:
+        - $ref: "#/components/parameters/Resource"
+      responses:
+        "200":
+          description: The state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentState" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /resources/{resource}/agent/revoke:
+    post:
+      tags: [Resources]
+      operationId: revokeAgent
+      summary: Revoke a remote machine's credential
+      description: |
+        Revokes the active credential and cancels an open code; the agent's next request is
+        refused with 401. 409 `precondition_failed` when there is neither. Moving the machine
+        to `unmanaged` revokes too.
+      parameters:
+        - $ref: "#/components/parameters/Resource"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentRevokeRequest" }
+      responses:
+        "200":
+          description: Revoked.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentRevoked" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /agent/join:
+    post:
+      tags: [Ingest]
+      operationId: joinAgent
+      summary: Exchange a join code for a machine credential
+      description: |
+        Called by `lcm host join`. Needs no other authentication. An unknown, used, cancelled or
+        expired code is 401 alike; wrong codes are rate limited per client address (429).
+        The credential is returned only here.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentJoinRequest" }
+      responses:
+        "201":
+          description: The credential and the configuration to observe with.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentJoined" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /agent/report:
+    post:
+      tags: [Ingest]
+      operationId: reportAgent
+      summary: Store an observation of the credential's machine
+      description: |
+        Machine credential only. Maximum body 512 KiB. A report taken with an outdated document
+        is 409 `version_conflict`, a report not newer than the stored observation 409 `conflict`;
+        both carry `details.documentVersion` and `details.config`, the configuration to observe
+        with next. A report closer to the stored observation than half the machine's interval (at
+        least 5 s) is also 409 `conflict`. Reports that arrive faster than that rate (after a
+        burst of 120) and a boot ID that changes twice within a minute are 429 `rate_limited`
+        with `Retry-After`: the agent keeps the report and retries. Only the selected items of
+        the machine's configuration and at most 16 KiB of encoded snapshot are accepted (422).
+      security:
+        - machineCredential: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentReportRequest" }
+      responses:
+        "200":
+          description: Stored; the configuration to observe with next.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentConfig" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /agent/security/events:
+    post:
+      tags: [Ingest]
+      operationId: ingestAgentSecurityEvent
+      summary: Ingest a security event of the credential's machine
+      description: |
+        Machine credential only; otherwise as `POST /hooks/security`. An event naming another
+        machine is 403. A credential may send a burst of 120 items, then two per second; beyond
+        that is 429 `rate_limited` with `Retry-After`. A machine that holds its share of the
+        conditions is 503.
+      security:
+        - machineCredential: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SecurityEvent' }
+      responses:
+        '202':
+          description: Persisted event or an identical retry
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecurityReceipt' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /agent/security/traffic:
+    post:
+      tags: [Ingest]
+      operationId: ingestAgentSecurityTraffic
+      summary: Ingest traffic measurements of the credential's machine
+      description: |
+        Machine credential only; otherwise as `POST /hooks/security/traffic`. A window naming
+        another machine is 403. Rate limited like `POST /agent/security/events`.
+      security:
+        - machineCredential: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SecurityTraffic' }
+      responses:
+        '202':
+          description: Persisted observation or an identical retry
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accepted, duplicate]
+                properties:
+                  accepted: { type: boolean }
+                  duplicate: { type: boolean }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /agent/binary/{platform}:
+    get:
+      tags: [Ingest]
+      operationId: getAgentBinary
+      summary: Download LCM's own binary for a joining machine
+      description: |
+        Served only to clients in `LCM_AGENT_NETWORKS` (the Tailscale ranges by default; behind a
+        proxy the client address needs `LCM_TRUSTED_PROXIES`), 403 otherwise. The join command
+        checks its SHA-256 before running it. 404 for a platform this server is not built for.
+      security: []
+      parameters:
+        - name: platform
+          in: path
+          required: true
+          schema: { type: string, example: linux-amd64 }
+      responses:
+        "200":
+          description: The executable.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 
   /policies:
     get:
@@ -2646,8 +2933,11 @@ paths:
       tags: [Monitoring]
       operationId: listSecurityIncidentGroups
       summary: Incidents of each condition in a window, most recently observed first
-      description: At most 200 groups. Counts use the latest observation time of each incident.
+      description: At most 200 groups. Counts use the latest observation time of each incident. With `machineId`, only that machine's incidents are grouped and counted.
       parameters:
+        - name: machineId
+          in: query
+          schema: { type: string }
         - name: tier
           in: query
           schema: { $ref: '#/components/schemas/SecurityTier' }
@@ -3279,6 +3569,10 @@ components:
       in: header
       name: X-Hub-Signature-256
       description: Hex HMAC-SHA256 of the body, optionally prefixed `sha256=`.
+    machineCredential:
+      type: http
+      scheme: bearer
+      description: A remote machine's credential (`lcm_agent_...`), issued by `POST /agent/join`. Accepted by the `/agent` routes only.
 
   headers:
     ETag:
@@ -3443,7 +3737,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/ValidationErrorEnvelope" }
     TooManyRequests:
-      description: Too many failed attempts.
+      description: Too many failed attempts, or requests faster than the limit; Retry-After says when to retry.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -4309,6 +4603,173 @@ components:
                 type: string
               autostart:
                 type: string
+    EnrollmentRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        serverUrl: { type: string, description: "https://host[:port] the machine reaches LCM at; http only for a loopback address." }
+        security: { type: boolean, description: "Install the security component on the machine (adds `--security`)." }
+    Enrollment:
+      type: object
+      additionalProperties: false
+      required: [id, resourceId, createdAt, expiresAt]
+      properties:
+        id: { type: string }
+        resourceId: { type: string }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+    AgentBinaryInfo:
+      type: object
+      additionalProperties: false
+      required: [platform, sha256, size]
+      properties:
+        platform: { type: string }
+        sha256: { type: string }
+        size: { type: integer, format: int64 }
+    EnrollmentCreated:
+      type: object
+      additionalProperties: false
+      required: [resource, enrollment, code, serverUrl, binary, command]
+      properties:
+        resource: { type: string }
+        enrollment: { $ref: "#/components/schemas/Enrollment" }
+        code: { type: string, description: "The one-time code; shown once." }
+        serverUrl: { type: string }
+        binary: { $ref: "#/components/schemas/AgentBinaryInfo" }
+        command: { type: string, description: "The root command to run on the machine; it contains the code." }
+    AgentInfo:
+      type: object
+      additionalProperties: false
+      required: [version, commit, platform, grants, dropped]
+      description: What an agent reports about itself; untrusted and only displayed.
+      properties:
+        version: { type: string, minLength: 1, maxLength: 64 }
+        commit: { type: string, maxLength: 64 }
+        platform: { type: string }
+        grants:
+          type: array
+          description: Items the machine's root-owned agent configuration grants.
+          items: { type: string, enum: [monitor, security] }
+        dropped: { type: integer, format: int64, description: "Reports the agent's buffer lost in total." }
+    AgentCredential:
+      type: object
+      additionalProperties: false
+      required: [id, createdAt, lastSeenAt, revokedAt, revokeReason, agent]
+      properties:
+        id: { type: string }
+        createdAt: { type: string, format: date-time }
+        lastSeenAt: { anyOf: [{ type: string, format: date-time }, { type: "null" }] }
+        revokedAt: { anyOf: [{ type: string, format: date-time }, { type: "null" }] }
+        revokeReason: { type: string }
+        agent: { $ref: "#/components/schemas/AgentInfo" }
+    AgentState:
+      type: object
+      additionalProperties: false
+      required: [resource, state, credential, enrollment, server, versionMatches]
+      properties:
+        resource: { type: string }
+        state: { type: string, enum: [notEnrolled, pending, active, revoked] }
+        server:
+          type: object
+          additionalProperties: false
+          required: [version, commit]
+          description: LCM's own build.
+          properties:
+            version: { type: string }
+            commit: { type: string }
+        versionMatches:
+          type: [boolean, "null"]
+          description: Whether the agent runs LCM's build (the commits when both are known, else the versions); null without a credential. A mismatch is a warning, not a health reason.
+        credential:
+          anyOf:
+            - $ref: "#/components/schemas/AgentCredential"
+            - type: "null"
+        enrollment:
+          anyOf:
+            - $ref: "#/components/schemas/Enrollment"
+            - type: "null"
+    AgentRevokeRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        reason: { type: string, maxLength: 200 }
+    AgentRevoked:
+      type: object
+      additionalProperties: false
+      required: [resource, credentialId, cancelled]
+      properties:
+        resource: { type: string }
+        credentialId: { type: string, description: "The revoked credential; empty when only a code was cancelled." }
+        cancelled: { type: integer, format: int64, description: "Open codes cancelled." }
+    AgentJoinRequest:
+      type: object
+      additionalProperties: false
+      required: [code, agent]
+      properties:
+        code: { type: string }
+        agent: { $ref: "#/components/schemas/AgentInfo" }
+    AgentConfig:
+      type: object
+      additionalProperties: false
+      required: [documentVersion, config]
+      properties:
+        documentVersion: { type: integer }
+        config:
+          type: object
+          description: The machine document's `config` (interval, filesystems, interfaces, units, journal, thresholds).
+    AgentJoined:
+      type: object
+      additionalProperties: false
+      required: [credential, machineId, machine, documentVersion, config]
+      properties:
+        credential: { type: string, description: "The machine credential; returned only here." }
+        machineId: { type: string }
+        machine: { type: string }
+        documentVersion: { type: integer }
+        config: { type: object }
+    AgentEvent:
+      type: object
+      additionalProperties: false
+      required: [key, kind, severity, occurredAt, historical]
+      properties:
+        key: { type: string, maxLength: 4096, description: "Stable per event; deduplicates retried reports." }
+        kind: { type: string, enum: [machine.journal.unit, machine.collector.gap] }
+        severity: { type: string }
+        occurredAt: { type: string, format: date-time }
+        bootId: { type: string }
+        unit: { type: string }
+        historical: { type: boolean }
+        reason: { type: string, maxLength: 100 }
+    AgentReport:
+      type: object
+      additionalProperties: false
+      required: [documentVersion, snapshot, deviceHash, lost]
+      properties:
+        documentVersion: { type: integer }
+        snapshot:
+          $ref: "#/components/schemas/MachineSnapshot"
+          description: "`id` and `cpuPercent` are computed by the server and ignored."
+        deviceHash: { type: string, description: "SHA-256 of the machine-id." }
+        journal:
+          type: object
+          additionalProperties: false
+          required: [coverage, events]
+          properties:
+            coverage: { $ref: "#/components/schemas/MachineCoverage" }
+            events:
+              anyOf:
+                - type: array
+                  maxItems: 1000
+                  items: { $ref: "#/components/schemas/AgentEvent" }
+                - type: "null"
+        lost: { type: integer, format: int64, description: "Reports dropped from the agent's buffer since the last delivered one." }
+    AgentReportRequest:
+      type: object
+      additionalProperties: false
+      required: [agent, report]
+      properties:
+        agent: { $ref: "#/components/schemas/AgentInfo" }
+        report: { $ref: "#/components/schemas/AgentReport" }
     MachineCoverage:
       type: object
       additionalProperties: false
@@ -6003,6 +6464,7 @@ components:
         detail: { $ref: "#/components/schemas/Message" }
         since: { type: string, format: date-time, description: When the condition started; for a failed run, when it finished. }
         count: { type: integer, minimum: 1, description: How many times the source saw the condition. }
+        machineId: { type: string, description: The machine a security item comes from; absent for other kinds. }
     Overview:
       type: object
       required: [generatedAt, types, attention, resources, activeRuns, deploys, firingAlerts]
@@ -6564,6 +7026,150 @@ components:
         files:
           type: array
           items: { $ref: "#/components/schemas/HostFile" }
+    OnboardingDraft:
+      type: object
+      additionalProperties: false
+      description: What the operator fills in; fields that do not belong to the `kind` are ignored.
+      required: [kind, name]
+      properties:
+        kind: { type: string, enum: [managed, existing, external, machine, router] }
+        name: { type: string }
+        repository: { type: string, description: "managed: Git URL of the source." }
+        branch: { type: string, description: "managed: default `main`." }
+        build: { type: string, description: "managed: command the deploy helper runs to build." }
+        artifact: { type: string, description: "managed: build output directory installed as a release; default `.`." }
+        start: { type: string, description: "managed: release-relative file that starts the service." }
+        publishDir: { type: string, description: "managed: release directory of a static-only service, instead of `start`." }
+        runtime: { type: string, description: "managed: runtime named in the host configuration." }
+        backupPaths:
+          type: array
+          items: { type: string }
+          description: "managed: directories below `/var/lib/<name>` saved as a `files` backup source."
+        adapter: { type: string, enum: [systemd, docker], description: "existing: how the service runs." }
+        unit: { type: string }
+        scope: { type: string, enum: [system, user] }
+        container: { type: string }
+        port: { type: integer, description: "The port the service listens on; the grant and the default check use it." }
+        checkUrl: { type: string }
+        checkAddress: { type: string, description: "`host:port` of a TCP check (external)." }
+        routePrefix: { type: string, description: "Publish the service at this path of the host's site; `/` or ending with `/`." }
+        units:
+          type: array
+          items: { type: string }
+        journal: { type: boolean }
+        remote: { type: boolean, description: "machine: another Linux machine that reports through an agent (`adapter: agent`) instead of the one LCM runs on. Its only optional item is `security`." }
+        connection: { type: string, description: "router: name of the host connection; default the resource name." }
+        address: { type: string, description: "router: address shown in the connections snippet only; never stored." }
+        items:
+          type: array
+          items: { type: string, enum: [security, power, reboot] }
+          description: "Optional items to open: `security` and `power` for a machine, `reboot` for a router."
+    OnboardingDocument:
+      type: object
+      additionalProperties: false
+      required: [kind, name, yaml]
+      properties:
+        kind: { type: string }
+        name: { type: string }
+        yaml: { type: string }
+    OnboardingValidation:
+      type: object
+      additionalProperties: false
+      required: [valid, issues, warnings]
+      properties:
+        valid: { type: boolean }
+        issues:
+          type: array
+          items: { $ref: "#/components/schemas/Issue" }
+        warnings:
+          type: array
+          items: { $ref: "#/components/schemas/Issue" }
+    GrantRevoke:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      properties:
+        kind: { type: string, enum: [command, entry], description: "`command`: run it as root to narrow the entry. `entry`: remove `services.<name>` from `host.json` and run `host apply`." }
+        command: { type: string }
+    GrantItem:
+      type: object
+      additionalProperties: false
+      required: [key, state, via]
+      properties:
+        key: { type: string, enum: [monitor, run, deploy, backup, route, control, security, maintenance, power, reboot] }
+        state:
+          type: string
+          enum: [notRequired, granted, waiting, off, unused, manual, unknown]
+        via:
+          type: string
+          enum: [none, hostAllow, component, connection, sudoers, dockerGroup, join]
+        command: { type: string, description: "ID of the command in `commands` that opens the item." }
+        detail: { $ref: "#/components/schemas/Message" }
+        revoke: { $ref: "#/components/schemas/GrantRevoke" }
+    GrantCommand:
+      type: object
+      additionalProperties: false
+      required: [id, line, items, changes, existing]
+      properties:
+        id: { type: string }
+        line: { type: string, description: "A shell line for root: `sudo bin/lcm host allow ...`, quoted and exactly what the command accepts." }
+        items:
+          type: array
+          items: { type: string }
+        changes:
+          type: array
+          items: { type: string }
+          description: What the command adds to an existing entry; empty for a new one.
+        existing: { type: boolean, description: "The command replaces an entry of `host.json`." }
+    GrantHost:
+      type: object
+      additionalProperties: false
+      required: [readable]
+      properties:
+        readable: { type: boolean }
+        reason: { $ref: "#/components/schemas/Message" }
+    GrantConnection:
+      type: object
+      additionalProperties: false
+      description: What a router needs in the host's connections file. It never holds a password.
+      required: [name, state]
+      properties:
+        name: { type: string }
+        state: { type: string, enum: [ok, missing, resourceNotAllowed, actionNotAllowed] }
+        snippet: { type: string }
+        secretFile: { type: string }
+        secretCommand: { type: string }
+        restartCommand: { type: string }
+    ResourceGrants:
+      type: object
+      additionalProperties: false
+      required: [host, items, commands]
+      properties:
+        host: { $ref: "#/components/schemas/GrantHost" }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/GrantItem" }
+        commands:
+          type: array
+          items: { $ref: "#/components/schemas/GrantCommand" }
+        connection: { $ref: "#/components/schemas/GrantConnection" }
+    OnboardingPlan:
+      type: object
+      additionalProperties: false
+      required: [documents, validation, host, items, commands]
+      properties:
+        documents:
+          type: array
+          items: { $ref: "#/components/schemas/OnboardingDocument" }
+        validation: { $ref: "#/components/schemas/OnboardingValidation" }
+        host: { $ref: "#/components/schemas/GrantHost" }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/GrantItem" }
+        commands:
+          type: array
+          items: { $ref: "#/components/schemas/GrantCommand" }
+        connection: { $ref: "#/components/schemas/GrantConnection" }
     HostComponentList:
       type: object
       additionalProperties: false

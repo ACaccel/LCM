@@ -40,7 +40,18 @@ func nameValues(cmd, flagName string, values []string) (map[string]string, error
 	return out, nil
 }
 
-func (a *app) hostAllow(ctx context.Context, fs *flag.FlagSet, args []string) error {
+// allowRequest is what the arguments of "host allow" ask for.
+type allowRequest struct {
+	name   string
+	grant  hostsetup.ServiceGrant
+	check  bool
+	config string
+}
+
+// parseAllow reads the arguments of "host allow" into the grant they
+// describe; the generated commands of the onboarding flow are tested
+// against it.
+func parseAllow(fs *flag.FlagSet, args []string) (allowRequest, error) {
 	port := fs.Int("port", 0, "port the service listens on, on 127.0.0.1 (1024-65535); optional with --external --static, and with --publish for a service that only publishes static content")
 	route := fs.String("route", "", "publish the service through the ingress component at this path prefix (\"/\" or ending with \"/\")")
 	static := fs.String("static", "", "root-owned directory the route serves (needs --route)")
@@ -58,28 +69,28 @@ func (a *app) hostAllow(ctx context.Context, fs *flag.FlagSet, args []string) er
 	path := fs.String("config", hostsetup.ConfigPath, "host configuration file")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
-		return err
+		return allowRequest{}, err
 	}
 	if len(pos) != 1 {
-		return usagef("host allow: expected one service name")
+		return allowRequest{}, usagef("host allow: expected one service name")
 	}
 	switch {
 	case *static != "" && *route == "":
-		return usagef("host allow: --static needs --route")
+		return allowRequest{}, usagef("host allow: --static needs --route")
 	case *external && *route == "":
-		return usagef("host allow: --external needs --route")
+		return allowRequest{}, usagef("host allow: --external needs --route")
 	case *publish && (*route == "" || *external):
-		return usagef("host allow: --publish needs --route and is only for a managed service, not with --external")
+		return allowRequest{}, usagef("host allow: --publish needs --route and is only for a managed service, not with --external")
 	case *publish && *static != "" && *static != hostsetup.ServicePublishDir(pos[0]):
-		return usagef("host allow: --publish serves %s; leave out --static", hostsetup.ServicePublishDir(pos[0]))
+		return allowRequest{}, usagef("host allow: --publish serves %s; leave out --static", hostsetup.ServicePublishDir(pos[0]))
 	case len(instances) > 0 && *port != 0:
-		return usagef("host allow: --port and --instance exclude each other: each instance has its own port")
+		return allowRequest{}, usagef("host allow: --port and --instance exclude each other: each instance has its own port")
 	case len(instances) > 0 && *external:
-		return usagef("host allow: --instance is not for an --external service")
+		return allowRequest{}, usagef("host allow: --instance is not for an --external service")
 	case len(instanceGroups) > 0 && len(instances) == 0:
-		return usagef("host allow: --instance-group needs --instance")
+		return allowRequest{}, usagef("host allow: --instance-group needs --instance")
 	case *port == 0 && len(instances) == 0 && !*publish && (!*external || *static == ""):
-		return usagef("host allow: --port or --instance is required (unless --external with --static, or --publish for a service that only publishes static content)")
+		return allowRequest{}, usagef("host allow: --port or --instance is required (unless --external with --static, or --publish for a service that only publishes static content)")
 	}
 	grant := hostsetup.ServiceGrant{Port: *port, Runtimes: runtimes, External: *external, Groups: groups, After: after, Wants: wants}
 	for _, in := range instances {
@@ -88,7 +99,7 @@ func (a *app) hostAllow(ctx context.Context, fs *flag.FlagSet, args []string) er
 		if hasPort {
 			n, err := strconv.Atoi(p)
 			if err != nil || n <= 0 {
-				return usagef("host allow: --instance must be NAME or NAME:PORT (got %q)", in)
+				return allowRequest{}, usagef("host allow: --instance must be NAME or NAME:PORT (got %q)", in)
 			}
 			ig.Port = n
 		}
@@ -96,7 +107,7 @@ func (a *app) hostAllow(ctx context.Context, fs *flag.FlagSet, args []string) er
 			grant.Instances = map[string]hostsetup.InstanceGrant{}
 		}
 		if _, dup := grant.Instances[name]; dup || name == "" {
-			return usagef("host allow: instance %q is empty or given twice", name)
+			return allowRequest{}, usagef("host allow: instance %q is empty or given twice", name)
 		}
 		grant.Instances[name] = ig
 	}
@@ -105,9 +116,9 @@ func (a *app) hostAllow(ctx context.Context, fs *flag.FlagSet, args []string) er
 		in, listed := grant.Instances[name]
 		switch {
 		case !ok || group == "":
-			return usagef("host allow: --instance-group must be NAME=GROUP (got %q)", ig)
+			return allowRequest{}, usagef("host allow: --instance-group must be NAME=GROUP (got %q)", ig)
 		case !listed:
-			return usagef("host allow: --instance-group names %q, which is not given with --instance", name)
+			return allowRequest{}, usagef("host allow: --instance-group names %q, which is not given with --instance", name)
 		}
 		in.Groups = append(in.Groups, group)
 		grant.Instances[name] = in
@@ -120,19 +131,27 @@ func (a *app) hostAllow(ctx context.Context, fs *flag.FlagSet, args []string) er
 	}
 	inputMap, err := nameValues("host allow", "input", inputs)
 	if err != nil {
-		return err
+		return allowRequest{}, err
 	}
 	grant.Inputs = inputMap
+	return allowRequest{name: pos[0], grant: grant, check: *check, config: *path}, nil
+}
+
+func (a *app) hostAllow(ctx context.Context, fs *flag.FlagSet, args []string) error {
+	req, err := parseAllow(fs, args)
+	if err != nil {
+		return err
+	}
 	h, err := a.hostEnv()
 	if err != nil {
 		return err
 	}
-	res, err := hostsetup.Allow(ctx, h, hostsetup.AllowOptions{ConfigPath: *path, Name: pos[0], Grant: grant, Check: *check, Out: a.stdout})
+	res, err := hostsetup.Allow(ctx, h, hostsetup.AllowOptions{ConfigPath: req.config, Name: req.name, Grant: req.grant, Check: req.check, Out: a.stdout})
 	if err != nil {
 		return err
 	}
 	switch {
-	case *check && res.Changes+res.Manual > 0:
+	case req.check && res.Changes+res.Manual > 0:
 		return problemError{fmt.Sprintf("%d changes pending and %d differences that need manual action", res.Changes, res.Manual)}
 	case res.Manual > 0:
 		return fmt.Errorf("%d differences need manual action; see the lines above", res.Manual)

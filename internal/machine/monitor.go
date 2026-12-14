@@ -30,6 +30,9 @@ func (m *Manager) observeLocked(ctx context.Context, name string, accept *identi
 	if r.Phase != resource.PhaseManaged {
 		return Record{}, precondition("machine is retired")
 	}
+	if r.Remote() {
+		return Record{}, errRemote
+	}
 	if m.observer == nil {
 		return Record{}, ErrUnsupported
 	}
@@ -59,7 +62,7 @@ func (m *Manager) observeLocked(ctx context.Context, name string, accept *identi
 	if len(batch.Events) > 1000 || len(batch.Cursor) > 4096 {
 		return Record{}, precondition("journal batch exceeds bounds")
 	}
-	events, err := m.commitSample(ctx, r, snap, batch, accept)
+	events, err := m.commit(ctx, r, snap, batch, accept, nil)
 	if err != nil {
 		return Record{}, err
 	}
@@ -72,7 +75,12 @@ func (m *Manager) observeLocked(ctx context.Context, name string, accept *identi
 	return latest, nil
 }
 
-func (m *Manager) commitSample(ctx context.Context, r Record, snap Snapshot, batch JournalBatch, accept *identityAccept) ([]Event, error) {
+// commit stores one sample with its journal batch. A pushed report passes
+// its limits in push: it is refused when it is not newer than the stored
+// sample, retries of a stored report included (ErrStale), or closer to it
+// than push.minGap (ErrTooClose), and when it changes the boot ID too soon
+// after the last change (RateLimitError).
+func (m *Manager) commit(ctx context.Context, r Record, snap Snapshot, batch JournalBatch, accept *identityAccept, push *pushedReport) ([]Event, error) {
 	snap.CPUPercent = nil
 	var published []Event
 	err := m.db.Write(ctx, func(tx *sql.Tx) error {
@@ -83,6 +91,20 @@ func (m *Manager) commitSample(ctx context.Context, r Record, snap Snapshot, bat
 		version, identity, old := cur.version, cur.identity, cur.status
 		if version != r.Version || cur.phase != resource.PhaseManaged {
 			return ErrConflict
+		}
+		if push != nil && old.Snapshot != nil {
+			switch gap := snap.ObservedAt.Sub(old.Snapshot.ObservedAt); {
+			case gap <= 0:
+				return ErrStale
+			case gap < push.minGap:
+				return ErrTooClose
+			}
+			if old.Snapshot.BootID != "" && snap.BootID != "" && old.Snapshot.BootID != snap.BootID {
+				if err := m.pushed.bootChangeAllowed(r.ID, m.clk.Now()); err != nil {
+					return err
+				}
+				push.bootChanged = true
+			}
 		}
 		if old.Baseline == nil || old.DocumentVersion != version {
 			old.Baseline = map[string]transition{}
@@ -206,6 +228,9 @@ func (m *Manager) commitSample(ctx context.Context, r Record, snap Snapshot, bat
 	})
 	if err != nil {
 		return nil, err
+	}
+	if push != nil && push.bootChanged {
+		m.pushed.bootChanged(r.ID, m.clk.Now())
 	}
 	return published, nil
 }
@@ -411,7 +436,9 @@ func (m *Manager) Run(ctx context.Context) {
 		rows, err := m.List(ctx)
 		if err == nil {
 			for _, r := range rows {
-				if r.Phase != resource.PhaseManaged {
+				if r.Phase != resource.PhaseManaged || r.Remote() {
+					// A remote machine's agent pushes its samples; the
+					// monitor still learns when they went stale.
 					m.feedNative(r)
 					continue
 				}

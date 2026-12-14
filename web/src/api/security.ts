@@ -122,7 +122,7 @@ export const incidentsQuery = (filter: IncidentFilter) =>
     ...poll,
   });
 
-export const incidentGroupsQuery = (range: { from: string; to?: string }) =>
+export const incidentGroupsQuery = (range: { from: string; to?: string; machineId?: string }) =>
   queryOptions({
     queryKey: [...sk.all, "incident-groups", range],
     queryFn: async ({ signal }): Promise<IncidentGroup[]> => {

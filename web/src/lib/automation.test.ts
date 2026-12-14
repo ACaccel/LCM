@@ -9,7 +9,8 @@ describe("trigger text", () => {
   it("says in plain words what starts a policy", () => {
     expect(triggerText({ type: "trigger.git", props: { repo: "x", branch: "main" } })).toBe(s.automation.trigger.git);
     expect(triggerText({ type: "trigger.cron", props: { schedule: "30 3 * * *" } })).toBe(s.automation.trigger.daily("03:30"));
-    expect(triggerText({ type: "trigger.cron", props: { schedule: "0 3 * * 1" } })).toBe(s.automation.trigger.cron("0 3 * * 1"));
+    expect(triggerText({ type: "trigger.cron", props: { schedule: "0 3 * * 1" } })).toBe(s.automation.trigger.weekly("星期一", "03:00"));
+    expect(triggerText({ type: "trigger.cron", props: { schedule: "0 3 */2 * *" } })).toBe(s.automation.trigger.cron("0 3 */2 * *"));
     expect(triggerText({ type: "trigger.signal", props: { kinds: ["health.changed"] } })).toBe(s.automation.trigger.signals.health);
     expect(triggerText({ type: "trigger.signal", props: {} })).toBe(s.automation.trigger.signals.any);
     expect(triggerText({ type: "trigger.webhook", props: { name: "x" } })).toBe(s.automation.trigger.webhook);

@@ -1,4 +1,5 @@
-import { Pill } from "../../components/ui";
+import { StateLine } from "../../components/layout-blocks";
+import { Pill, Tag } from "../../components/ui";
 import type { StatusView } from "../../lib/status";
 import { s } from "../../strings";
 
@@ -11,50 +12,43 @@ export interface CoverageRow {
   reason: string;
 }
 
-function CoverageTable({ rows, source }: { rows: readonly CoverageRow[]; source: string }) {
-  return (
-    <div className="table-wrap">
-      <table className="table">
-        <thead>
-          <tr>
-            <th>{source}</th>
-            <th>{s.common.status}</th>
-            <th>{s.machine.reason}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.key}>
-              <td>
-                {r.label}
-                {r.optional && <span className="meta"> ({s.common.optional})</span>}
-              </td>
-              <td>
-                <Pill view={r.view} />
-              </td>
-              <td>{r.reason || s.common.none}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
 /**
- * One line saying how many data sources answered; the table behind it lists
- * the ones that did not first. `note` explains how the sources are judged and
- * shows as a tooltip.
+ * How many data sources answered. The ones that did not are listed with their
+ * state and reason; the ones that did are one expandable line, because they
+ * need no decision. `note` explains how the sources are judged and shows as a
+ * tooltip.
  */
-export function CoverageSummary({ rows, source, note }: { rows: readonly CoverageRow[]; source: string; note?: string }) {
-  const ordered = [...rows.filter((r) => !r.available), ...rows.filter((r) => r.available)];
-  const ok = rows.length - rows.filter((r) => !r.available).length;
+export function CoverageSummary({ rows, note }: { rows: readonly CoverageRow[]; note?: string }) {
+  const problems = rows.filter((r) => !r.available);
+  const ok = rows.filter((r) => r.available);
+  const summary = s.machine.coverageSummary(ok.length, rows.length);
   return (
-    <details className="coverage-line">
-      <summary title={note}>
-        <b>{s.machine.coverageSummary(ok, rows.length)}</b>
-      </summary>
-      {rows.length > 0 && <CoverageTable rows={ordered} source={source} />}
-    </details>
+    <div className="stack">
+      <span title={note}>
+        <StateLine tone={problems.length === 0 ? "ok" : "warn"} value={summary} />
+      </span>
+      {problems.length > 0 && (
+        <ul className="plain-list coverage-problems">
+          {problems.map((r) => (
+            <li key={r.key}>
+              <Pill view={r.view} />
+              <b>{r.label}</b>
+              {r.optional && <span className="meta">({s.common.optional})</span>}
+              {r.reason && <span className="meta">{r.reason}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {ok.length > 0 && problems.length > 0 && (
+        <details className="coverage-line">
+          <summary>{s.machine.availableSources(ok.length)}</summary>
+          <div className="row tight">
+            {ok.map((r) => (
+              <Tag key={r.key}>{r.label}</Tag>
+            ))}
+          </div>
+        </details>
+      )}
+    </div>
   );
 }

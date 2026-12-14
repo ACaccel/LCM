@@ -13,7 +13,9 @@ describe("display language", () => {
   it("stores the choice for this browser and reloads", async () => {
     const reload = vi.fn();
     render(<LanguageSetting reload={reload} />);
-    await userEvent.selectOptions(screen.getByLabelText("介面語言"), "en");
+    await userEvent.click(screen.getByRole("button", { name: "變更" }));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "介面語言" }), "en");
+    await userEvent.click(screen.getByRole("button", { name: "儲存" }));
     expect(storedLocale()).toBe("en");
     expect(reload).toHaveBeenCalledOnce();
   });
@@ -24,7 +26,9 @@ describe("display language", () => {
     });
     const reload = vi.fn();
     render(<LanguageSetting reload={reload} />);
-    await userEvent.selectOptions(screen.getByLabelText("介面語言"), "en");
+    await userEvent.click(screen.getByRole("button", { name: "變更" }));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "介面語言" }), "en");
+    await userEvent.click(screen.getByRole("button", { name: "儲存" }));
     expect(reload).not.toHaveBeenCalled();
     expect(screen.getByText("這個瀏覽器不允許儲存設定，無法切換語言。")).toBeTruthy();
   });

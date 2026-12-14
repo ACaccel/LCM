@@ -6,6 +6,7 @@ import { resourceQuery } from "../api/queries";
 import type { ActionName, ResourceDetail, ResourceTypeName } from "../api/types";
 import { TimelinePanel } from "../components/timeline-panel";
 import { ErrorBox, PageHead, Spinner } from "../components/ui";
+import { isRemote } from "../lib/machine";
 import { translateAll } from "../lib/messages";
 import { s } from "../strings";
 import { ActionDialog } from "./resource/action-dialog";
@@ -13,37 +14,35 @@ import { BackupsTab } from "./resource/backups";
 import { ConfigTab, resourceRef } from "./resource/config-tab";
 import { DeploymentsTab } from "./resource/deployments";
 import { HeaderActions, resolveDeepLink } from "./resource/header-actions";
-import { LazySection } from "./resource/lazy-section";
+import { GrantsPanel } from "./resource/grants";
+import { AgentPanel } from "./resource/machine/agent";
 import { MachineOperationsTab, MachinePowerHost } from "./resource/machine/controls";
 import { OverviewTab } from "./resource/overview";
 import { PhaseDialog } from "./resource/phase";
 import type { PhaseAction } from "./resource/phase";
 import { PoliciesTab } from "./resource/policies";
 import type { PowerControl } from "./resource/power";
-import { RelationsTab } from "./resource/relations";
 import { RouterOperationsTab, RouterPowerHost } from "./resource/router";
 import { ResourceStateLine } from "./resource/state-line";
+import { monitorOnly } from "./resource/summary";
 
-export type Tab = "overview" | "delivery" | "history" | "config";
+export type Tab = "overview" | "manage" | "automation" | "history" | "config";
 
-/** The tabs of every resource type; `delivery` holds the panels of the type. */
-export const TABS: readonly Tab[] = ["overview", "delivery", "history", "config"];
+/** The tabs of every resource type; `manage` holds the management items and the panels of the type. */
+export const TABS: readonly Tab[] = ["overview", "manage", "automation", "history", "config"];
 
 /** Tab names of earlier versions and the tab that now holds their content. */
 const LEGACY_TABS: Readonly<Record<string, Tab>> = {
-  deployments: "delivery",
-  backups: "delivery",
-  maintenance: "delivery",
-  operations: "delivery",
+  delivery: "manage",
+  deployments: "manage",
+  backups: "manage",
+  maintenance: "manage",
+  operations: "manage",
   checks: "overview",
   timeline: "history",
-  policies: "history",
-  relations: "history",
+  policies: "automation",
+  relations: "config",
 };
-
-function tabLabel(tab: Tab, type: ResourceTypeName): string {
-  return tab === "delivery" ? s.resource.delivery[type] : s.resource.tabs[tab];
-}
 
 interface Pending {
   action: ActionName;
@@ -127,14 +126,14 @@ function Detail({ detail, tab, power }: { detail: ResourceDetail; tab: string | 
         {TABS.map((t) => (
           // A plain link: the shown tab is not always the URL's (unknown tabs fall back to the overview).
           <Link key={t} to={`${base}/${t}`} aria-current={active === t ? "page" : undefined} className={active === t ? "active" : undefined}>
-            {tabLabel(t, detail.type)}
+            {s.resource.tabs[t]}
           </Link>
         ))}
       </nav>
 
       {active === "overview" && <OverviewTab detail={detail} selector={selector} />}
-      {active === "delivery" && (
-        <DeliveryTab
+      {active === "manage" && (
+        <ManageTab
           detail={detail}
           selector={selector}
           power={power}
@@ -142,16 +141,9 @@ function Detail({ detail, tab, power }: { detail: ResourceDetail; tab: string | 
           onAction={setPending}
         />
       )}
+      {active === "automation" && <PoliciesTab detail={detail} />}
       {active === "history" && (
-        <div className="stack">
-          <LazySection summary={s.resource.historySections.policies}>
-            <PoliciesTab detail={detail} />
-          </LazySection>
-          <LazySection summary={s.resource.historySections.relations}>
-            <RelationsTab detail={detail} />
-          </LazySection>
-          <TimelinePanel resource={detail.name} observations={detail.type === "service" ? undefined : selector} note={detail.type === "machine" ? s.machine.journalNote : undefined} />
-        </div>
+        <TimelinePanel resource={detail.name} observations={detail.type === "service" ? undefined : selector} note={detail.type === "machine" ? s.machine.journalNote : undefined} />
       )}
       {active === "config" && <ConfigTab detail={detail} />}
 
@@ -161,8 +153,13 @@ function Detail({ detail, tab, power }: { detail: ResourceDetail; tab: string | 
   );
 }
 
-/** Deployments and backups of a service, the maintenance of a machine or the operations of a router. */
-function DeliveryTab({
+/**
+ * What LCM may do with the resource and whether the host grants it, then the
+ * panels of its type: deployments and backups of a service, maintenance and
+ * power of a machine, operations of a router. A remote machine has the agent
+ * panel instead: it is only observed, so it has no maintenance or power.
+ */
+function ManageTab({
   detail,
   selector,
   power,
@@ -175,36 +172,42 @@ function DeliveryTab({
   hasSource: boolean;
   onAction: (p: Pending) => void;
 }) {
-  if (detail.type === "machine" && power) return <MachineOperationsTab resource={detail} selector={selector} power={power} />;
-  if (detail.type === "router" && power) return <RouterOperationsTab resource={detail} selector={selector} power={power} />;
   const archived = detail.phase === "unmanaged";
   return (
     <div className="stack">
-      <section className="stack">
-        <h2>{s.deployments.title}</h2>
-        <DeploymentsTab
-          resource={selector}
-          deployedVersion={detail.service?.deployedVersion ?? ""}
-          hasSource={hasSource}
-          onDeploy={(version) => onAction({ action: "deploy", version })}
-        />
-      </section>
-      <section className="stack">
-        <h2>{s.backups.title}</h2>
-        <BackupsTab
-          resource={selector}
-          canRestore={!archived && detail.actions.some((a) => a.name === "restore" && a.available)}
-          onRestore={(backupId) => onAction({ action: "restore", backupId })}
-        />
-      </section>
+      <GrantsPanel detail={detail} selector={selector} />
+      {isRemote(detail) && <AgentPanel detail={detail} selector={selector} />}
+      {detail.type === "machine" && power && <MachineOperationsTab resource={detail} selector={selector} power={power} />}
+      {detail.type === "router" && power && <RouterOperationsTab resource={detail} selector={selector} power={power} />}
+      {detail.type === "service" && !monitorOnly(detail) && (
+        <>
+          <section className="stack">
+            <h2>{s.deployments.title}</h2>
+            <DeploymentsTab
+              resource={selector}
+              deployedVersion={detail.service?.deployedVersion ?? ""}
+              hasSource={hasSource}
+              onDeploy={(version) => onAction({ action: "deploy", version })}
+            />
+          </section>
+          <section className="stack">
+            <h2>{s.backups.title}</h2>
+            <BackupsTab
+              resource={selector}
+              canRestore={!archived && detail.actions.some((a) => a.name === "restore" && a.available)}
+              onRestore={(backupId) => onAction({ action: "restore", backupId })}
+            />
+          </section>
+        </>
+      )}
     </div>
   );
 }
 
-/** The page of a resource; machines and routers share one power request state between header and operations tab. */
+/** The page of a resource; the local machine and routers share one power request state between header and operations tab. */
 function DetailWithPower({ detail, tab }: { detail: ResourceDetail; tab: string | undefined }) {
   const selector = resourceRef(detail);
-  if (detail.type === "machine") {
+  if (detail.type === "machine" && !isRemote(detail)) {
     return (
       <MachinePowerHost resource={detail} selector={selector}>
         {(power) => <Detail detail={detail} tab={tab} power={power} />}

@@ -58,19 +58,21 @@ describe("relations tab graph", () => {
     expect(screen.getByRole("button", { name: /^開啟資源 api，服務，健康/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^開啟資源 web，服務，健康/ }).closest(".topo-node")?.className).toContain("focus");
     expect(container.querySelectorAll(".react-flow__edge")).toHaveLength(2);
-    // The tables stay below the graph.
-    const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    // The cards stay below the graph.
+    const headings = screen.getAllByRole("heading").map((h) => h.textContent);
     expect(headings.indexOf("依賴關係圖")).toBeLessThan(headings.indexOf("宣告的關係"));
+    expect(headings).toContain("依賴此資源的資源");
+    expect(headings).toContain("控制路徑依賴者");
   });
 
-  it("shows one short panel for a resource without any relation", async () => {
+  it("shows one short line for a resource without any relation", async () => {
     setup(withRelations([]));
     expect(await screen.findByText("沒有宣告關係，也沒有其他受管資源依賴它。")).toBeTruthy();
     expect(screen.queryByText("依賴關係圖")).toBeNull();
-    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["關係"]);
+    expect(screen.queryAllByRole("heading")).toHaveLength(0);
   });
 
-  it("keeps the tables when only others depend on the resource", async () => {
+  it("keeps the cards when only others depend on the resource", async () => {
     setup(withRelations([]), { ...noImpact("web"), dependents: [{ name: "api", type: "service", relation: "dependsOn", via: "web", depth: 1 }] });
     expect(await screen.findByText("這個資源沒有宣告關係。")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "依賴此資源的資源" })).toBeTruthy();

@@ -76,7 +76,7 @@ The server resolves the `resource` prop of `lifecycle.*` nodes when it is a lite
 
 ## Templates
 
-Five built-in templates (`examples/templates/`, embedded in the binary) cover the common loops. Pick one from *Apply template* on a service's *History* tab or *Create from template* on the policy list ([console.md](console.md#automation), [console.md](console.md#resource-detail)), or use the API:
+Five built-in templates (`examples/templates/`, embedded in the binary) cover the common loops. Pick one from *Apply template* on a service's *Automation* tab or *Create from template* on the policy list ([console.md](console.md#automation), [console.md](console.md#resource-detail)), or use the API:
 
 ```sh
 curl -H "Authorization: Bearer $LCM_TOKEN" localhost:7800/api/v1/templates          # parameters of each template

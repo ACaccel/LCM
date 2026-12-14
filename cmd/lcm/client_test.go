@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"github.com/ACaccel/lcm/internal/auth"
 	"github.com/ACaccel/lcm/internal/config"
 	"github.com/ACaccel/lcm/internal/execx"
+	"github.com/ACaccel/lcm/internal/hostsetup"
 )
 
 // server is a real app.App behind an httptest server.
@@ -30,7 +32,7 @@ type server struct {
 	runner *execx.Fake
 }
 
-func newServer(t *testing.T) *server {
+func newServer(t *testing.T, extra ...lcmapp.Option) *server {
 	t.Helper()
 	cfg := config.Default()
 	cfg.DataDir = filepath.Join(t.TempDir(), "data")
@@ -39,8 +41,13 @@ func newServer(t *testing.T) *server {
 	runner := &execx.Fake{}
 	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 	ctx := auth.WithActor(context.Background(), auth.CLI)
-	a, err := lcmapp.New(ctx, cfg, lcmapp.WithRunner(runner), lcmapp.WithHTTPClient(client),
-		lcmapp.WithLogger(slog.New(slog.DiscardHandler)))
+	opts := append([]lcmapp.Option{lcmapp.WithRunner(runner), lcmapp.WithHTTPClient(client),
+		// Never read the host configuration of the machine the tests run on.
+		lcmapp.WithHostConfig(func() (hostsetup.Config, error) {
+			return hostsetup.Config{}, errors.New("no host configuration in tests")
+		}),
+		lcmapp.WithLogger(slog.New(slog.DiscardHandler))}, extra...)
+	a, err := lcmapp.New(ctx, cfg, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}

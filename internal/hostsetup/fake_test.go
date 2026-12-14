@@ -404,7 +404,9 @@ type fakeRunner struct {
 	origin                      string
 	healthy                     bool
 
-	failVisudo, failVisudoStaged, failAnalyze       bool
+	failVisudo, failVisudoStaged, failAnalyze bool
+	// failLines fails the command lines it names with an exit status 1.
+	failLines                                       map[string]bool
 	visudoHook                                      func() error
 	versionOutput, installedVersion, systemdVersion string
 	passwordInput, goVersion, analyzeStderr         string
@@ -581,6 +583,9 @@ func (r *fakeRunner) Run(_ context.Context, c Command) ([]byte, error) {
 		line = "[" + c.As.Name + "] " + line
 	}
 	r.calls = append(r.calls, line)
+	if r.failLines[line] {
+		return nil, &ExitError{Command: line, Code: 1, Stderr: "failed"}
+	}
 	if _, isFile := c.Stdin.(*os.File); isFile {
 		return nil, fmt.Errorf("fake runner: %s got a file as stdin", line)
 	}
@@ -778,6 +783,7 @@ func (r *fakeRunner) systemctl(a []string) ([]byte, error) {
 	case "start", "restart":
 		r.active = true
 		r.healthy = true
+	case "stop", "disable":
 	default:
 		return nil, fmt.Errorf("fake systemctl: unexpected %v", a)
 	}

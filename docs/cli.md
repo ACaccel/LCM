@@ -8,7 +8,7 @@ Server settings are environment variables, listed in [operations.md](operations.
 
 ## Connection and authentication
 
-The client commands `apply`, `export`, `validate`, `get`, `resource`, `policy`, `source` and `run` talk to a running server over the API. Every other command works on local files or on the data directory ([Local commands](#local-commands)).
+The client commands `add`, `apply`, `export`, `validate`, `get`, `resource`, `policy`, `source` and `run` talk to a running server over the API. Every other command works on local files or on the data directory ([Local commands](#local-commands)).
 
 Flags may stand before or after positional arguments, as in `lcm run web-deploy --wait`.
 
@@ -51,9 +51,9 @@ Server errors are printed as one line. A validation failure (422) lists each iss
 
 ## Host commands
 
-`lcm host` installs and maintains the host components ([install.md](install.md), [host-components.md](host-components.md)). All of them except `host status` must run as root, from a reviewed build of this repository. The commands that change the machine (`apply`, `upgrade`, `cert`, `ingress`) also handle `SIGHUP` and ignore a closed terminal, so a dropped SSH session does not stop a change halfway.
+`lcm host` installs and maintains the host components ([install.md](install.md), [host-components.md](host-components.md)). All of them except `host status` must run as root, from a reviewed build of this repository. The commands that change the machine (`apply`, `upgrade`, `cert`, `ingress`, `join`) also handle `SIGHUP` and ignore a closed terminal, so a dropped SSH session does not stop a change halfway.
 
-Commands with `--check` change nothing, report what would change, and exit with status 3 while something is pending ([Exit status and output](#exit-status-and-output)). Except `host status` and `host security`, every command takes `--config path` for the host configuration file (default `/etc/lcm/host.json`).
+Commands with `--check` change nothing, report what would change, and exit with status 3 while something is pending ([Exit status and output](#exit-status-and-output)). Except `host status`, `host security` and `host join`, every command takes `--config path` for the host configuration file (default `/etc/lcm/host.json`).
 
 ### host init
 
@@ -144,6 +144,43 @@ One of `--port`, `--instance`, `--publish`, or `--external` with `--static` is r
 
 `lcm host security revert (--check|--apply) [--transaction id]` runs as root. It undoes the security installer's last recorded transaction (`--transaction` names another one), including the sudoers rule and settings around an installation it removes ([host-components.md](host-components.md#security-component)). Give exactly one of `--check` and `--apply`.
 
+### host join
+
+`lcm host join --server URL [--security]` joins this machine to an LCM as a [remote machine](machines.md#remote-machines). It runs as root, from the binary the join command downloaded and verified; `lcm resource enroll` prints that whole command. It reads the one-time code from standard input (without echo from a terminal), never from an argument. It installs and starts the `lcm-agent` service and waits for the first report ([What host join does](install.md#what-host-join-does)). `--security` also installs the security component and the agent's relay socket for its collector.
+
+## lcm add
+
+`lcm add [kind] [name] [flags]` adds a resource in one flow: it builds the document, lists the management items the document needs from this host and prints the one root command that grants what is missing ([resources.md](resources.md#adding-a-resource)).
+
+```sh
+lcm add managed web --repo https://github.com/acme/web.git --build 'npm ci && npm run build' \
+  --start server/main.mjs --artifact dist/ --runtime node24 --port 3200 --route /web/
+lcm add existing site --adapter systemd --unit site.service --check-url http://127.0.0.1:8080/
+lcm add external api --check-address 127.0.0.1:9000
+lcm add machine workstation --watch-unit lcm.service --journal --with security
+lcm add machine nas --remote --watch-unit smbd.service --with security
+lcm add router gateway --connection home --address http://192.168.31.1 --with reboot
+```
+
+| Flag | Kinds | Meaning |
+|---|---|---|
+| `--repo`, `--branch`, `--build` | managed | Source URL, branch (default `main`) and the build command the deploy helper runs. |
+| `--artifact`, `--start`, `--publish-dir` | managed | Release directory installed (default `.`), the file that starts the service, or for a service that only publishes static content the directory to publish. |
+| `--runtime`, `--backup-path` | managed | Runtime named in the host configuration; directory below `/var/lib/<name>` to back up (repeatable). |
+| `--adapter`, `--unit`, `--scope`, `--container` | existing | `systemd` or `docker`, and what to control. |
+| `--port`, `--check-url`, `--check-address`, `--route` | services | Port the service listens on, what to check (the default check is `http://127.0.0.1:<port>/`) and the public path. |
+| `--watch-unit`, `--journal` | machine | Units to watch (repeatable) and journal collection, which needs units. |
+| `--remote`, `--server-url` | machine | Another Linux machine that reports through an agent ([machines.md](machines.md#remote-machines)). After creating it, the command creates a join code and prints the root command for that machine; `--wait` then waits for its agent. `--server-url` sets LCM's address in the command. |
+| `--connection`, `--address` | router | Name of the host connection (default: the resource name) and the address that only shapes the snippet of the connections file. |
+| `--with ITEM` | machine, router | Optional item to open: `security` and `power` (machine; a remote machine takes `security` only), `reboot` (router). Repeatable. |
+| `--dry-run` | all | Print the plan and stop. Exits 3 when the plan has problems. |
+| `--yes` | all | Create without asking. Without a terminal it is required. |
+| `--wait`, `--wait-timeout D` | all | After creating, poll until the host has granted every item (default timeout `10m`). |
+
+- On a terminal, the kind, the name and the fields of the kind that were not given are asked for, with defaults. Without one they are errors, so flags alone always work in scripts.
+- The plan prints the document, every item with its state, and the root command. Nothing is created until the question is answered `y` or `--yes` is given. The resource is then created through the API like `apply`, and audited.
+- A router password is never a flag or a prompt: the plan prints the command that stores it, and the operator types it there.
+
 ## Document commands
 
 `-f` takes a file or a directory and may be repeated; `-` reads standard input. A directory is searched recursively for `*.yaml` and `*.yml` files in name order, skipping `*.test.yaml` and `*.test.yml`. A file may hold several documents separated by `---`.
@@ -197,6 +234,9 @@ One of `--port`, `--instance`, `--publish`, or `--external` with `--static` is r
 | `retire`, `resume`, `unmanage <name>` | all | Change the management phase ([resources.md](resources.md#identity-and-phases)). Retiring a running service stops it first when its runtime can. |
 | `rebind-identity <name>` | machine | Accept the device identity the machine reports now as the expected one, after its database was restored on other hardware. Only while the identity reads as changed ([machines.md](machines.md#changed-device-identity)). |
 | `impact <name>` | all | Show the resources that depend on this one or are controlled through it. |
+| `enroll <name>` | remote machine | Create a one-time join code and print the root command for the machine ([machines.md](machines.md#enrollment)). `--security` adds the security component; `--server-url` sets LCM's address in the command. `-o yaml` prints the whole answer. |
+| `agent <name>` | remote machine | Show the agent: enrollment state, credential, last report, version, platform and granted items. |
+| `revoke-agent <name>` | remote machine | Revoke the machine's credential and cancel an open code. Needs `--reason` (at most 200 characters) and `--confirm <name>`. |
 
 ### Flags
 
@@ -217,6 +257,7 @@ One of `--port`, `--instance`, `--publish`, or `--external` with `--static` is r
 | `--restore-users` | off | `action restore` also restores the MongoDB users and roles, replacing every account of the mongod instance. Needs `--confirm <name>`; prints the plan and asks, unless `--yes`. |
 | `--dry-run` | off | Print the plan and impact of an action without performing it. |
 | `--wait` | off | Wait for an action to finish; exit 1 when it failed. |
+| `--security`, `--server-url u` | off, the server's setting | `enroll` only: install the security component with the agent; LCM's address in the join command, `https://host[:port]`. |
 | `--label k=v`, `--type service` | none | Selector of `group-action`. `--label` is required and repeatable; services are the only type it runs. |
 
 ### Confirmation and impact
@@ -273,6 +314,7 @@ These commands do not use the API:
 | `storage-schema` | The binary, or with `--data-dir` the database (read only). |
 | `convert` | Input files only. |
 | `host ...` | Host files and `host.json` ([Host commands](#host-commands)). |
+| `agent run\|enroll\|status` | The agent's files on a remote machine ([Agent commands](#agent-commands)). |
 
 `admin` and `token` open the database directly, so local filesystem access to the data directory is administrator access. They read the same `LCM_*` configuration as `serve` and fail on an invalid value. Run them as the account that owns the data directory, with `--data-dir` when it is not the default `./data`:
 
@@ -283,6 +325,16 @@ sudo -u lcm /usr/local/bin/lcm admin set-password --data-dir /var/lib/lcm
 - They are recorded in the audit log with the actor `system` and the source `cli`.
 - They never migrate an existing database. When its schema differs from the binary's (compare `lcm storage-schema`), they refuse and change nothing. Start the server first, which migrates at startup, or use the binary of the running server.
 - On a fresh install, with no tables in the data directory, `admin set-password` creates and migrates the database.
+
+### Agent commands
+
+These run on a [remote machine](machines.md#remote-machines), not on LCM's host.
+
+| Command | Purpose |
+|---|---|
+| `lcm agent run` | Run the agent. The `lcm-agent` service runs it with `--config /etc/lcm-agent/agent.json`; the credential and relay token come from systemd (`$CREDENTIALS_DIRECTORY`), the relay socket from `lcm-agent.socket`, the state from `$STATE_DIRECTORY`, else `/var/lib/lcm-agent`. `--credential-file`, `--relay-token-file` and `--state-dir` override them. Without a socket from systemd the agent creates the relay socket itself, only in a directory of its own account that group and others cannot access. A relay that cannot start never stops the agent. |
+| `lcm agent status [--state-dir D]` | Print the delivery state: last report, last error, buffered and dropped reports, next attempt, and the relay's state (`listening` or `unavailable` with `relayError`). |
+| `lcm agent enroll --server URL --config F --credential-file F --state-dir D [--security --relay-token-file F [--relay SOCKET]]` | Trade a code, read from standard input, for a credential without root and without installing anything, for a test machine or a preview. It creates the files with mode 0600 and never overwrites one, then prints the `lcm agent run` command that uses them. The relay socket defaults to `relay.sock` in the state directory. |
 
 Three more entry points exist for the host components and are not for interactive use: `lcm machine-helper` and `lcm deploy-helper` read one request on standard input from their root-owned wrappers ([host-components.md](host-components.md)), and `lcm backup-worker <input> <output>` is the unprivileged process the deploy helper starts for backups. They accept no other arguments.
 

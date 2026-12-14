@@ -4,7 +4,8 @@ import { Link, useSearchParams } from "react-router";
 import { runsQuery } from "../api/queries";
 import type { PolicySummary, RunStatus, RunSummary } from "../api/types";
 import { ChipFilter } from "../components/chip-filter";
-import { Empty, ErrorBox, Spinner, Tag } from "../components/ui";
+import { LogList, LogRow } from "../components/log-list";
+import { Empty, ErrorBox, Pill, Spinner, Tag } from "../components/ui";
 import { daysAgo, triggerText, whenLabel } from "../lib/automation";
 import { foldRuns } from "../lib/fold";
 import type { RunGroup } from "../lib/fold";
@@ -30,71 +31,84 @@ function chipOf(status: readonly RunStatus[]): StatusChip {
   return "custom";
 }
 
-/** The trigger of a run in plain words, from the deployed policy's trigger nodes. */
+/**
+ * The trigger of a run in plain words, from the deployed policy's trigger nodes.
+ * A manual trigger is not listed among them, so a node the policy does not
+ * list was a manual start.
+ */
 function triggerOf(policies: readonly PolicySummary[], run: RunSummary): string {
-  const t = policies.find((p) => p.name === run.policy)?.triggers.find((x) => x.id === run.triggerNode);
-  return t ? triggerText(t) : "";
+  const policy = policies.find((p) => p.name === run.policy);
+  if (!policy) return "";
+  const t = policy.triggers.find((x) => x.id === run.triggerNode);
+  return t ? triggerText(t) : s.automation.trigger.manual;
 }
 
-function RunMeta({ run, policies, withStatus }: { run: RunSummary; policies: readonly PolicySummary[]; withStatus?: boolean }) {
-  const parts = [
-    ...(withStatus ? [s.runStatus[run.status]] : []),
-    whenLabel(run.createdAt),
-    ...(run.startedAt ? [s.run.took(formatDuration(spanMs(run.startedAt, run.finishedAt)))] : []),
-    triggerOf(policies, run),
-  ].filter(Boolean);
+function RunWhen({ run }: { run: RunSummary }) {
   return (
-    <div className="meta sub" title={formatDateTime(run.createdAt)}>
-      {parts.join(" · ")}
-      {run.mode === "dry" && (
-        <>
-          {" "}
-          <Tag>{s.runMode["dry"]}</Tag>
-        </>
-      )}
-    </div>
+    <time dateTime={run.createdAt} title={formatDateTime(run.createdAt)}>
+      {whenLabel(run.createdAt)}
+    </time>
   );
 }
 
+const took = (run: RunSummary) => (run.startedAt ? formatDuration(spanMs(run.startedAt, run.finishedAt)) : "-");
+
+/** A run is one row; consecutive successes of a policy are one row that opens to its runs. */
 function RunRow({ group, policies }: { group: RunGroup; policies: readonly PolicySummary[] }) {
   const first = group.runs[0]!;
   if (group.runs.length === 1) {
     const view = runStatusView(first.status);
     return (
-      <li className="run-row single">
-        <span className={`dot d-${view.tone === "neutral" ? "idle" : view.tone}`} aria-hidden="true" />
-        <div className="main">
-          <Link className="name" to={`/automation/runs/${encodeURIComponent(first.id)}`}>
-            {first.policy}
-          </Link>
-          <RunMeta run={first} policies={policies} withStatus />
-          {first.error && <div className="run-error clip" title={first.error}>{first.error}</div>}
-        </div>
-      </li>
+      <LogRow
+        cells={[
+          <RunWhen key="w" run={first} />,
+          <>
+            <Link className="name" to={`/automation/runs/${encodeURIComponent(first.id)}`}>
+              {first.policy}
+            </Link>
+            {first.mode === "dry" && (
+              <>
+                {" "}
+                <Tag>{s.runMode["dry"]}</Tag>
+              </>
+            )}
+            {first.error && (
+              <span className="log-clip error-text" title={first.error}>
+                {" "}
+                {first.error}
+              </span>
+            )}
+          </>,
+          <Pill key="s" view={view} />,
+          took(first),
+          triggerOf(policies, first),
+        ]}
+      />
     );
   }
   return (
-    <li className="run-row">
-      <details>
-        <summary>
-          <span className="dot d-ok" aria-hidden="true" />
-          <div className="main">
-            <span className="name">{group.policy}</span> <span>{s.runs.succeededTimes(group.runs.length)}</span>
-            <RunMeta run={first} policies={policies} />
-          </div>
-          <span className="count">{group.runs.length}</span>
-        </summary>
+    <LogRow
+      cells={[
+        <RunWhen key="w" run={first} />,
+        <b key="n">{group.policy}</b>,
+        <Pill key="s" view={{ tone: "ok", icon: "✓", label: s.runs.succeededTimes(group.runs.length) }} />,
+        took(first),
+        triggerOf(policies, first),
+      ]}
+      expand={
         <ul className="run-sub">
           {group.runs.map((r) => (
             <li key={r.id}>
               <Link to={`/automation/runs/${encodeURIComponent(r.id)}`}>{whenLabel(r.createdAt)}</Link>
-              {r.startedAt && <span className="meta"> · {formatDuration(spanMs(r.startedAt, r.finishedAt))}</span>}
-              <span className="meta"> · {triggerOf(policies, r)}</span>
+              <span className="meta">
+                {s.punct.comma}
+                {[took(r), triggerOf(policies, r)].filter(Boolean).join(s.punct.comma)}
+              </span>
             </li>
           ))}
         </ul>
-      </details>
-    </li>
+      }
+    />
   );
 }
 
@@ -160,7 +174,11 @@ export function RunList({ policies }: { policies: readonly PolicySummary[] }) {
           <div className="stack">
             <div className="field">
               <label htmlFor="r-policy">{s.runs.filterPolicy}</label>
-              <select id="r-policy" value={policy} onChange={(e) => update((next) => (e.target.value ? next.set("policy", e.target.value) : next.delete("policy")))}>
+              <select
+                id="r-policy"
+                value={policy}
+                onChange={(e) => update((next) => (e.target.value ? next.set("policy", e.target.value) : next.delete("policy")))}
+              >
                 <option value="">{s.common.all}</option>
                 {policy && !policies.some((p) => p.name === policy) && <option value={policy}>{policy}</option>}
                 {policies.map((p) => (
@@ -172,7 +190,11 @@ export function RunList({ policies }: { policies: readonly PolicySummary[] }) {
             </div>
             <div className="field">
               <label htmlFor="r-range">{s.runs.filterRange}</label>
-              <select id="r-range" value={range} onChange={(e) => update((next) => (e.target.value === "all" ? next.delete("range") : next.set("range", e.target.value)))}>
+              <select
+                id="r-range"
+                value={range}
+                onChange={(e) => update((next) => (e.target.value === "all" ? next.delete("range") : next.set("range", e.target.value)))}
+              >
                 {(["all", "today", "7d", "30d"] as const).map((r) => (
                   <option key={r} value={r}>
                     {s.runs.ranges[r]}
@@ -198,11 +220,16 @@ export function RunList({ policies }: { policies: readonly PolicySummary[] }) {
       <ErrorBox error={q.error} onRetry={() => void q.refetch()} />
       {q.data && groups.length === 0 && !hasNextPage && <Empty>{s.runs.empty}</Empty>}
       {groups.length > 0 && (
-        <ul className="run-list">
+        <LogList
+          label={s.runs.title}
+          columns="8.5em minmax(10em, 1.4fr) 12em 5em minmax(8em, 1fr)"
+          heads={[s.runs.heads.when, s.runs.heads.policy, s.runs.heads.result, s.runs.heads.took, s.runs.heads.trigger]}
+          expandable
+        >
           {groups.map((g) => (
             <RunRow key={g.key} group={g} policies={policies} />
           ))}
-        </ul>
+        </LogList>
       )}
       {hasNextPage && (
         <p>

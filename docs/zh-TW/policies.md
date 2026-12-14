@@ -76,7 +76,7 @@ Module（`kind: Module`）是可重複使用的子圖，具有 `spec.params`（�
 
 ## 範本
 
-五個內建範本（`examples/templates/`，內嵌於執行檔）涵蓋常見的迴圈。可從服務的 *紀錄* 分頁上的 *套用範本*，或 policy 清單上的 *從範本建立* 選用（[console.md](console.md#自動化)、[console.md](console.md#資源詳情)），也可以使用 API：
+五個內建範本（`examples/templates/`，內嵌於執行檔）涵蓋常見的迴圈。可從服務的 *自動化* 分頁上的 *套用範本*，或 policy 清單上的 *從範本建立* 選用（[console.md](console.md#自動化)、[console.md](console.md#資源詳情)），也可以使用 API：
 
 ```sh
 curl -H "Authorization: Bearer $LCM_TOKEN" localhost:7800/api/v1/templates          # parameters of each template

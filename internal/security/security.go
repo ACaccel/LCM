@@ -42,7 +42,10 @@ var (
 	ErrDisabled = errors.New("security: ingestion is disabled")
 	ErrConflict = errors.New("security: eventId already has a different payload")
 	ErrCapacity = errors.New("security: active condition capacity reached")
-	safeID      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$`)
+	// ErrOtherMachine refuses input that names another machine than the
+	// one its credential belongs to.
+	ErrOtherMachine = errors.New("security: the input names another machine than its credential")
+	safeID          = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$`)
 )
 
 var serviceName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
@@ -114,12 +117,15 @@ type Config struct {
 	MaxEvents    int
 	MaxIncidents int
 	MaxPending   int
+	// MaxTraffic is the row capacity of the traffic store.
+	MaxTraffic int
 }
 
 // Manager serializes polling and delivery, with all durable state in SQLite.
 type Manager struct {
-	cfg    Config
-	tickMu sync.Mutex
+	cfg     Config
+	tickMu  sync.Mutex
+	routine routineAudit
 }
 
 func New(cfg Config) (*Manager, error) {
@@ -153,7 +159,10 @@ func New(cfg Config) (*Manager, error) {
 	if cfg.MaxPending == 0 {
 		cfg.MaxPending = DefaultMaxPending
 	}
-	if cfg.Retention <= 0 || cfg.DeliveryTTL <= 0 || cfg.Freshness <= 0 || cfg.Cooldown <= 0 || cfg.MaxEvents < 1 || cfg.MaxIncidents < 1 || cfg.MaxPending < 1 {
+	if cfg.MaxTraffic == 0 {
+		cfg.MaxTraffic = MaxTrafficRows
+	}
+	if cfg.Retention <= 0 || cfg.DeliveryTTL <= 0 || cfg.Freshness <= 0 || cfg.Cooldown <= 0 || cfg.MaxEvents < 1 || cfg.MaxIncidents < 1 || cfg.MaxPending < 1 || cfg.MaxTraffic < 1 {
 		return nil, errors.New("security: durations and capacities must be positive")
 	}
 	m := &Manager{cfg: cfg}
@@ -203,9 +212,38 @@ func (m *Manager) validate(e Event, native bool) error {
 	return issues.Err()
 }
 
-// Ingest accepts a collector event. It never grants lifecycle privileges.
+// Ingest accepts an event of the local collector, which reports for the
+// configured machine only. It never grants lifecycle privileges.
 func (m *Manager) Ingest(ctx context.Context, e Event) (Receipt, error) {
+	return m.IngestFor(ctx, m.cfg.MachineID, e)
+}
+
+// IngestFor accepts a collector event for the machine with the immutable ID
+// machineID, which comes from the caller's credential. An event without a
+// machine is that machine's; one that names another is refused, so a
+// machine can only report for itself.
+func (m *Manager) IngestFor(ctx context.Context, machineID string, e Event) (Receipt, error) {
+	if !m.cfg.Enabled {
+		return Receipt{}, ErrDisabled
+	}
+	if e.MachineID == "" {
+		e.MachineID = machineID
+	}
+	if err := m.bound(ctx, "security.ingest", e.EventID, machineID, e.MachineID); err != nil {
+		return Receipt{}, err
+	}
 	return m.ingest(ctx, e, false)
+}
+
+// bound refuses, and audits as denied, input for another machine.
+func (m *Manager) bound(ctx context.Context, action, target, credential, named string) error {
+	if credential != "" && named == credential {
+		return nil
+	}
+	if err := m.auditRoutine(ctx, credential, action, target, audit.OutcomeDenied, map[string]any{"machineId": credential, "namedMachineId": named}); err != nil {
+		return err
+	}
+	return ErrOtherMachine
 }
 
 func (m *Manager) ingest(ctx context.Context, e Event, native bool) (Receipt, error) {
@@ -229,7 +267,7 @@ func (m *Manager) ingest(ctx context.Context, e Event, native bool) (Receipt, er
 	// operational details and belong solely to the restricted incident API.
 	err = m.cfg.DB.Write(ctx, func(tx *sql.Tx) error {
 		var existing string
-		err := tx.QueryRowContext(ctx, `SELECT digest,incident_id,historical FROM security_events WHERE event_id=?`, e.EventID).Scan(&existing, &receipt.IncidentID, &receipt.Historical)
+		err := tx.QueryRowContext(ctx, `SELECT digest,incident_id,historical FROM security_events WHERE machine_id=? AND event_id=?`, e.MachineID, e.EventID).Scan(&existing, &receipt.IncidentID, &receipt.Historical)
 		if err == nil {
 			if existing != hash {
 				return ErrConflict
@@ -268,21 +306,15 @@ func (m *Manager) ingest(ctx context.Context, e Event, native bool) (Receipt, er
 		}
 		if !historical {
 			if errors.Is(err, sql.ErrNoRows) {
-				if _, err = tx.ExecContext(ctx, `DELETE FROM security_conditions WHERE key IN (SELECT key FROM security_conditions WHERE state IN ('resolved','retired') ORDER BY updated_at LIMIT MAX(0,(SELECT COUNT(*)+1 FROM security_conditions)-?))`, m.cfg.MaxIncidents); err != nil {
+				if err = m.conditionRoom(ctx, tx, e.MachineID); err != nil {
 					return err
-				}
-				if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM security_conditions`).Scan(&count); err != nil {
-					return err
-				}
-				if count >= m.cfg.MaxIncidents {
-					return ErrCapacity
 				}
 			}
 			if state != "firing" {
 				active = ""
 			}
 			if e.Status == "firing" && active == "" {
-				if err = makeIncidentRoom(ctx, tx, m.cfg.MaxIncidents); err != nil {
+				if err = m.incidentRoom(ctx, tx, e.MachineID); err != nil {
 					return err
 				}
 				active = newID()
@@ -324,23 +356,27 @@ func (m *Manager) ingest(ctx context.Context, e Event, native bool) (Receipt, er
 				}
 			}
 			receipt.IncidentID = active
-			_, err = tx.ExecContext(ctx, `INSERT INTO security_conditions(key,observed_at,state,incident_id,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET observed_at=excluded.observed_at,state=excluded.state,incident_id=excluded.incident_id,updated_at=excluded.updated_at`, key, e.ObservedAt.UnixMilli(), e.Status, active, now.UnixMilli())
+			_, err = tx.ExecContext(ctx, `INSERT INTO security_conditions(key,machine_id,observed_at,state,incident_id,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET observed_at=excluded.observed_at,state=excluded.state,incident_id=excluded.incident_id,updated_at=excluded.updated_at`, key, e.MachineID, e.ObservedAt.UnixMilli(), e.Status, active, now.UnixMilli())
 			if err != nil {
 				return err
 			}
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO security_events(event_id,digest,received_at,observed_at,historical,incident_id,body) VALUES(?,?,?,?,?,?,?)`, e.EventID, hash, now.UnixMilli(), e.ObservedAt.UnixMilli(), receipt.Historical, receipt.IncidentID, string(raw))
+		_, err = tx.ExecContext(ctx, `INSERT INTO security_events(machine_id,event_id,digest,received_at,observed_at,historical,incident_id,body) VALUES(?,?,?,?,?,?,?,?)`, e.MachineID, e.EventID, hash, now.UnixMilli(), e.ObservedAt.UnixMilli(), receipt.Historical, receipt.IncidentID, string(raw))
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM security_events WHERE seq IN (SELECT seq FROM security_events ORDER BY seq DESC LIMIT -1 OFFSET ?)`, m.cfg.MaxEvents)
-		return err
+		return m.trimRing(ctx, tx, "security_events", "seq", e.MachineID, m.cfg.MaxEvents)
 	})
+	// A retried event changes nothing and is not audited: a collector
+	// resends until it is told the event was stored.
+	if err == nil && receipt.Duplicate {
+		return receipt, nil
+	}
 	outcome := audit.OutcomeOK
 	if err != nil {
 		outcome = audit.OutcomeError
 	}
-	if auditErr := m.cfg.Audit.Record(ctx, "security.ingest", e.EventID, outcome, map[string]any{"source": e.Source, "machineId": e.MachineID, "duplicate": receipt.Duplicate, "historical": receipt.Historical}); auditErr != nil {
+	if auditErr := m.auditRoutine(ctx, e.MachineID, "security.ingest", e.EventID, outcome, map[string]any{"source": e.Source, "machineId": e.MachineID, "duplicate": receipt.Duplicate, "historical": receipt.Historical}); auditErr != nil {
 		return receipt, auditErr
 	}
 	return receipt, err
@@ -369,21 +405,6 @@ func severityRank(s string) int {
 	}
 }
 
-func makeIncidentRoom(ctx context.Context, tx *sql.Tx, limit int) error {
-	_, err := tx.ExecContext(ctx, `DELETE FROM security_incidents WHERE seq IN (SELECT seq FROM security_incidents WHERE state IN ('resolved','retired') AND id NOT IN (SELECT incident_id FROM security_outbox) ORDER BY seq LIMIT MAX(0,(SELECT COUNT(*)+1 FROM security_incidents)-?))`, limit)
-	if err != nil {
-		return err
-	}
-	var n int
-	if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM security_incidents`).Scan(&n); err != nil {
-		return err
-	}
-	if n >= limit {
-		return ErrCapacity
-	}
-	return nil
-}
-
 func increment(ctx context.Context, tx *sql.Tx, key string) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO security_progress(key,value) VALUES(?,'1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1`, key)
 	return err
@@ -401,15 +422,16 @@ func (m *Manager) enqueue(ctx context.Context, tx *sql.Tx, id string, rev int, n
 		_, err = tx.ExecContext(ctx, `UPDATE security_incidents SET delivery=?,last_error='' WHERE id=?`, state, id)
 		return err
 	}
-	var exists, count int
+	var exists int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM security_outbox WHERE incident_id=?`, id).Scan(&exists); err != nil {
 		return err
 	}
 	if exists == 0 {
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM security_outbox`).Scan(&count); err != nil {
+		full, err := m.outboxFull(ctx, tx, id)
+		if err != nil {
 			return err
 		}
-		if count >= m.cfg.MaxPending {
+		if full {
 			if err := increment(ctx, tx, "overflow"); err != nil {
 				return err
 			}

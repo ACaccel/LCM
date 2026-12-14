@@ -16,11 +16,14 @@ export function AttentionList({
   items,
   href,
   actions,
+  where,
   limit = 5,
 }: {
   items: readonly AttentionItem[];
   href: (item: AttentionItem) => string;
   actions?: (item: AttentionItem) => ReactNode;
+  /** Where the item happened when that is not obvious, such as the machine when there are several. */
+  where?: (item: AttentionItem) => string | undefined;
   limit?: number;
 }) {
   const [all, setAll] = useState(false);
@@ -32,14 +35,16 @@ export function AttentionList({
       <ul className="attention-list" aria-label={t.title}>
         {shown.map((item) => {
           const detail = item.detail.message ? translate(item.detail) : "";
+          const place = where?.(item);
           return (
             <li key={item.id} className={`attention-item sev-${item.severity}`}>
               <span className={`dot d-${item.severity === "critical" ? "bad" : "warn"}`} aria-hidden="true" />
               <div className="body">
                 <div className="title">
-                  {translate(item.title)} <Tag>{t.kinds[item.kind] ?? item.kind}</Tag>
+                  <b>{t.severities[item.severity === "critical" ? "critical" : "warning"]}</b> {translate(item.title)} <Tag>{t.kinds[item.kind] ?? item.kind}</Tag>
                 </div>
                 <div className="meta">
+                  {place && <span className="where">{place}</span>}
                   <time dateTime={item.since} title={formatDateTime(item.since)}>
                     {formatTime(item.since)}
                   </time>

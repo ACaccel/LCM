@@ -65,6 +65,11 @@ func (m *Manager) RebindIdentity(ctx context.Context, name string, expected int,
 	if r.Phase != resource.PhaseManaged {
 		return Record{}, precondition(resource.MachineRetired)
 	}
+	if r.Remote() {
+		// A remote machine accepts a new identity through a new
+		// enrollment, which clears the binding.
+		return Record{}, errRemote
+	}
 	if m.observer == nil {
 		return Record{}, ErrUnsupported
 	}

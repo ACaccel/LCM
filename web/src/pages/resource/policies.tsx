@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import { resourcePoliciesQuery } from "../../api/queries";
 import type { PolicyRelation, ResourceDetail } from "../../api/types";
 import { ManagedBadges } from "../../components/badges";
-import { Async, Empty } from "../../components/ui";
+import { Async, Empty, Tag } from "../../components/ui";
 import { actionLabel } from "../../lib/actions";
 import { s } from "../../strings";
 import { TemplateDialog } from "../template-dialog";
@@ -23,48 +23,30 @@ export function PoliciesTab({ detail }: { detail: ResourceDetail }) {
     <Async q={q}>
       {(policies) => {
         const matched = policies.flatMap((p) => (p.relation ? [{ policy: p, relation: p.relation }] : []));
+        const canApply = detail.type === "service" && detail.phase === "managed";
         return (
           <div className="stack">
-            <div className="row">
-              <p className="meta grow">{s.resourcePolicies.help}</p>
-              {detail.type === "service" && detail.phase === "managed" && (
+            {canApply && (
+              <div>
                 <button type="button" className="btn primary" onClick={() => setApplying(true)}>
                   {s.resourcePolicies.applyTemplate}
                 </button>
-              )}
-            </div>
+              </div>
+            )}
             {applying && <TemplateDialog resource={detail.name} onClose={() => setApplying(false)} />}
             {matched.length === 0 ? (
               <Empty>{s.resourcePolicies.empty}</Empty>
             ) : (
-              <div className="table-wrap">
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>{s.resourcePolicies.columns.name}</th>
-                      <th>{s.resourcePolicies.columns.relation}</th>
-                      <th>{s.resourcePolicies.columns.state}</th>
-                      <th>{s.resourcePolicies.columns.managed}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {matched.map(({ policy: p, relation }) => (
-                      <tr key={p.name}>
-                        <td>
-                          <Link to={`/automation/policies/${encodeURIComponent(p.name)}`}>{p.name}</Link>
-                        </td>
-                        <td>{relationText(relation)}</td>
-                        <td>{p.paused ? s.policies.paused : s.policies.deployed}</td>
-                        <td>
-                          <div className="row tight">
-                            <ManagedBadges managedBy={p.managedBy} />
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <ul className="plain-list panel">
+                {matched.map(({ policy: p, relation }) => (
+                  <li key={p.name} className="list-item divided policy-row">
+                    <Link to={`/automation/policies/${encodeURIComponent(p.name)}`}>{p.name}</Link>
+                    <Tag>{p.paused ? s.policies.paused : s.policies.deployed}</Tag>
+                    <ManagedBadges managedBy={p.managedBy} hideGui />
+                    <span className="meta">{relationText(relation)}</span>
+                  </li>
+                ))}
+              </ul>
             )}
           </div>
         );

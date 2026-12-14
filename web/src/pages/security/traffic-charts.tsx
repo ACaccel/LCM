@@ -29,6 +29,9 @@ export function TrafficCharts({ data }: { data: TrafficSeries }) {
   const times = items.map((p) => Date.parse(p.windowStart) + bucketMs / 2);
   const splits = items.map(requestSplit);
   const maxRequests = Math.max(1, ...items.map((p) => p.requests));
+  // An outcome that never happened in the range has no bar, tooltip row or key entry.
+  const showThrottled = splits.some((x) => x.status429 > 0);
+  const showServerError = splits.some((x) => x.status5xx > 0);
   const last = items.at(-1);
   const bucketRange = (p: TrafficPoint) => `${formatDateTime(p.windowStart)} – ${formatTime(new Date(Date.parse(p.windowStart) + bucketMs).toISOString())}`;
   const bytes = (key: "requestBytes" | "responseBytes") => items.map((p, i) => ({ t: times[i] ?? 0, v: p[key] }));
@@ -52,8 +55,8 @@ export function TrafficCharts({ data }: { data: TrafficSeries }) {
               <>
                 <div className="sub">{bucketRange(p)}</div>
                 <TipRow color={NORMAL} name={s.chart.traffic.normal} value={fmtCount(sp.normal)} />
-                <TipRow color={THROTTLED} name={sec.status429} value={fmtCount(sp.status429)} />
-                <TipRow color={SERVER_ERROR} name={sec.status5xx} value={fmtCount(sp.status5xx)} />
+                {showThrottled && <TipRow color={THROTTLED} name={sec.status429} value={fmtCount(sp.status429)} />}
+                {showServerError && <TipRow color={SERVER_ERROR} name={sec.status5xx} value={fmtCount(sp.status5xx)} />}
               </>
             );
           }}
@@ -64,16 +67,16 @@ export function TrafficCharts({ data }: { data: TrafficSeries }) {
             barMs={bucketMs}
             series={[
               { name: s.chart.traffic.normal, color: NORMAL, values: splits.map((x) => x.normal) },
-              { name: sec.status429, color: THROTTLED, values: splits.map((x) => x.status429) },
-              { name: sec.status5xx, color: SERVER_ERROR, values: splits.map((x) => x.status5xx) },
+              ...(showThrottled ? [{ name: sec.status429, color: THROTTLED, values: splits.map((x) => x.status429) }] : []),
+              ...(showServerError ? [{ name: sec.status5xx, color: SERVER_ERROR, values: splits.map((x) => x.status5xx) }] : []),
             ]}
           />
         </ChartFrame>
         <ChartKey
           items={[
             { name: s.chart.traffic.normal, color: NORMAL, swatch: true },
-            { name: sec.status429, color: THROTTLED, swatch: true },
-            { name: sec.status5xx, color: SERVER_ERROR, swatch: true },
+            ...(showThrottled ? [{ name: sec.status429, color: THROTTLED, swatch: true }] : []),
+            ...(showServerError ? [{ name: sec.status5xx, color: SERVER_ERROR, swatch: true }] : []),
           ]}
         />
       </section>

@@ -1,21 +1,23 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import type { FormEvent } from "react";
+import { Link } from "react-router";
 import { qk } from "../../api/queries";
 import { incidentQuery, saveHandling, securitySettingsQuery, sk } from "../../api/security";
 import type { HandlingInput, Incident, Tier } from "../../api/security";
 import { Dialog } from "../../components/dialog";
 import { Disclosure } from "../../components/disclosure";
+import { Card, Facts, StateLine } from "../../components/layout-blocks";
 import { Async, ErrorBox, Field } from "../../components/ui";
 import { translate } from "../../lib/messages";
 import { s, sec, secLabels } from "../../strings";
+import { DEFAULT_GRACE_SECONDS, incidentStatus } from "./incident-status";
+import type { IncidentStatus } from "./incident-status";
 import { MutationError, showTime, useMachineName } from "./shared";
 
 const HANDLING_ACTIONS = ["acknowledge", "note", "silence", "unsilence"] as const satisfies readonly HandlingInput["action"][];
 type HandlingAction = HandlingInput["action"];
 const DEFAULT_SILENCE_MINUTES = 60;
-/** Shown until the settings load; the server's default grace period. */
-const DEFAULT_GRACE_SECONDS = 900;
 /** Delivery states worth showing; sent, disabled and filtered ones are the normal case. */
 const DELIVERY_PROBLEMS: ReadonlySet<Incident["delivery"]> = new Set(["failed", "overflow", "expired", "pending"]);
 
@@ -26,12 +28,24 @@ export function tierExplanation(tier: Tier, graceSeconds: number): string {
   return sec.ui.tier.record;
 }
 
-/** The state of an incident in words: recovered and ended ones are not alarms. */
-export function StateMark({ incident }: { incident: Pick<Incident, "state" | "severity"> }) {
-  if (incident.state === "firing") return <span className={`dot ${incident.severity === "critical" ? "d-bad" : "d-warn"}`} aria-hidden="true" />;
+/** The mark of an incident: a coloured dot while something is left to do, a check mark once nothing is. */
+export function StateMark({ status }: { status: IncidentStatus }) {
+  if (status.done)
+    return (
+      <span className="ck" aria-hidden="true">
+        ✓
+      </span>
+    );
+  return <span className={`dot d-${status.tone}`} aria-hidden="true" />;
+}
+
+/** The mark with its word and, after a dot, what the word leaves out. */
+export function StateWord({ status }: { status: IncidentStatus }) {
   return (
-    <span className="ck" aria-hidden="true">
-      ✓
+    <span className="state-word">
+      <StateMark status={status} />
+      <b>{status.word}</b>
+      {status.note && <span className="meta">· {status.note}</span>}
     </span>
   );
 }
@@ -53,113 +67,156 @@ export function IncidentDialog({ id, onClose }: { id: string; onClose: () => voi
   );
 }
 
+/** The kind of an incident as the key of its explanation. */
+export function incidentKind(incident: Pick<Incident, "source" | "fingerprint" | "title">): string {
+  const fingerprint = incident.fingerprint;
+  const head = fingerprint.split(":")[0] ?? "";
+  switch (incident.source) {
+    case "auditd":
+      return fingerprint.endsWith(":lcm") ? "auditLcm" : "auditChange";
+    case "aide":
+      return ({ "security.aideError": "aideError", "security.aideBaselineMissing": "aideBaselineMissing", "security.aideClean": "aideClean" } as Record<string, string>)[incident.title.code] ?? "aideChanged";
+    case "collector":
+      if (head === "notification-test") return "test";
+      if (fingerprint === "audit:loss") return "auditLoss";
+      if (fingerprint === "audit:disabled") return "auditDisabled";
+      if (fingerprint === "audit:backlog") return "auditBacklog";
+      if (fingerprint === "queue:loss") return "queueLoss";
+      if (["backlog", "stale", "missing", "input", "read"].includes(head)) return "collectorService";
+      if (["truncate", "rotation", "capacity", "parse", "oversize", "partial", "traffic"].includes(head)) return "collectorGap";
+      return "other";
+    case "nginx":
+      return head === "limit-observation" ? "nginxLimit" : head === "server-error" ? "nginxErrors" : "other";
+    case "machine":
+      return fingerprint === "resource-pressure" ? "resourcePressure" : fingerprint === "observation-gap" ? "machineGap" : "other";
+    case "service":
+      return fingerprint === "observation-gap" ? "serviceGap" : fingerprint === "health" ? "serviceHealth" : "other";
+    default:
+      return "other";
+  }
+}
+
+/** One sentence on what this kind of incident means and how to handle it. */
+export const incidentMeaning = (incident: Pick<Incident, "source" | "fingerprint" | "title">): string =>
+  sec.ui.incident.kinds[incidentKind(incident)] ?? sec.ui.incident.kinds.other ?? "";
+
+/**
+ * Two columns: what happened, with what it means, on the left; the handling
+ * on the right. Everything needed to decide is open; only the raw ids and the
+ * collector's English summary are folded.
+ */
 export function IncidentDetails({ id }: { id: string }) {
   const q = useQuery(incidentQuery(id));
   const settings = useQuery(securitySettingsQuery());
   const machineName = useMachineName();
+  // A pause that ends while the dialog is open still reads as running until it is reopened.
+  const [openedAt] = useState(() => Date.now());
+  const t = sec.ui.incident;
   return (
     <Async q={q}>
       {({ incident, history }) => {
         const detail = incident.detail.code || incident.detail.message ? translate(incident.detail) : "";
         const handling = incident.handling;
+        const grace = settings.data?.graceSeconds ?? DEFAULT_GRACE_SECONDS;
+        const status = incidentStatus(incident, grace, openedAt);
+        const stateHelp = [
+          status.open ? "" : secLabels.severity[incident.severity],
+          incident.endedAt ? showTime(incident.endedAt) : "",
+          tierExplanation(incident.tier, grace),
+        ]
+          .filter(Boolean)
+          .join(" · ");
         return (
-          <div className="stack">
-            <h3>{translate(incident.title)}</h3>
-            <p className="state-line">
-              <StateMark incident={incident} /> {secLabels.state[incident.state]}
-              {incident.endedAt && (
-                <span className="meta">
-                  {" "}
-                  · {showTime(incident.endedAt)}
-                </span>
+          <div className="incident-view">
+            <section className="incident-what stack" aria-label={t.what}>
+              <h3>{translate(incident.title)}</h3>
+              <StateLine tone={status.tone} value={status.text} help={stateHelp} />
+              <p className="incident-meaning">
+                <b>{t.meaning}</b>
+                <span>{incidentMeaning(incident)}</span>
+              </p>
+              {detail && (
+                <p>
+                  <span className="meta block">{t.content}</span>
+                  {detail}
+                </p>
               )}
-            </p>
-            <p className="meta">{tierExplanation(incident.tier, settings.data?.graceSeconds ?? DEFAULT_GRACE_SECONDS)}</p>
-            {detail && <p>{detail}</p>}
-            <dl className="kv">
-              <dt>{sec.opened}</dt>
-              <dd>{showTime(incident.openedAt)}</dd>
-              <dt>{sec.occurrences}</dt>
-              <dd>{incident.occurrences}</dd>
-              {incident.service && (
-                <>
-                  <dt>{sec.service}</dt>
-                  <dd>{incident.service}</dd>
-                </>
-              )}
-              <dt>{sec.machine}</dt>
-              <dd>{machineName(incident.machineId) ?? <code>{incident.machineId}</code>}</dd>
-              {DELIVERY_PROBLEMS.has(incident.delivery) && (
-                <>
-                  <dt>{sec.delivery}</dt>
-                  <dd>{secLabels.delivery[incident.delivery]}</dd>
-                </>
-              )}
-              <dt>{sec.handling}</dt>
-              <dd>
-                {handling.acknowledged ? sec.acknowledged : sec.notAcknowledged}
-                {handling.silenceUntil && (
-                  <>
-                    {s.punct.comma}
-                    {sec.silenceUntil} {showTime(handling.silenceUntil)}
-                  </>
-                )}
-                {handling.note && <span className="meta block">{handling.note}</span>}
-              </dd>
-            </dl>
-            {incident.lastError && <p className="banner error">{incident.lastError}</p>}
-            <HandlingForm incident={incident} />
-            <Disclosure>
-              <dl className="kv">
-                <dt>{sec.ui.summaryEnglish}</dt>
-                <dd>{incident.summary}</dd>
-                <dt>{sec.ui.incidentId}</dt>
-                <dd>
-                  <code>{incident.id}</code>
-                </dd>
-                <dt>{sec.ui.machineId}</dt>
-                <dd>
-                  <code>{incident.machineId}</code>
-                </dd>
-                <dt>{sec.ui.fingerprint}</dt>
-                <dd>
-                  <code>{incident.fingerprint}</code>
-                </dd>
-                <dt>{sec.severity}</dt>
-                <dd>{secLabels.severity[incident.severity]}</dd>
-                <dt>{sec.source}</dt>
-                <dd>{secLabels.source[incident.source]}</dd>
-                <dt>{sec.observed}</dt>
-                <dd>{showTime(incident.observedAt)}</dd>
-                <dt>{sec.updated}</dt>
-                <dd>{showTime(incident.updatedAt)}</dd>
-              </dl>
-              <h4>{sec.history}</h4>
+              {incident.lastError && <p className="banner error">{incident.lastError}</p>}
+              <Facts
+                items={[
+                  { label: sec.opened, value: showTime(incident.openedAt) },
+                  { label: t.lastSeen, value: showTime(incident.observedAt) },
+                  { label: sec.occurrences, value: incident.occurrences },
+                  { label: sec.machine, value: machineName(incident.machineId) ?? <code>{incident.machineId}</code> },
+                  ...(incident.service ? [{ label: sec.service, value: incident.service }] : []),
+                  { label: sec.source, value: secLabels.source[incident.source] },
+                  ...(DELIVERY_PROBLEMS.has(incident.delivery) ? [{ label: sec.delivery, value: secLabels.delivery[incident.delivery] }] : []),
+                ]}
+              />
+              <Disclosure>
+                <Facts
+                  items={[
+                    { label: sec.ui.summaryEnglish, value: incident.summary },
+                    { label: sec.ui.incidentId, value: <code>{incident.id}</code> },
+                    { label: sec.ui.machineId, value: <code>{incident.machineId}</code> },
+                    { label: sec.ui.fingerprint, value: <code>{incident.fingerprint}</code> },
+                    { label: sec.updated, value: showTime(incident.updatedAt) },
+                  ]}
+                />
+              </Disclosure>
+            </section>
+            <Card
+              title={t.handle}
+              state={
+                <StateLine
+                  tone={handling.acknowledged ? "ok" : "idle"}
+                  value={handling.acknowledged ? sec.acknowledged : sec.notAcknowledged}
+                  help={
+                    handling.silenceUntil && Date.parse(handling.silenceUntil) > openedAt
+                      ? `${sec.silenceUntil} ${showTime(handling.silenceUntil)}`
+                      : handling.acknowledged
+                        ? [handling.updatedBy, handling.updatedAt ? showTime(handling.updatedAt) : ""].filter(Boolean).join(" · ")
+                        : undefined
+                  }
+                />
+              }
+            >
+              <HandlingForm incident={incident} />
               {history?.length ? (
-                <ol className="security-history">
-                  {history.map((item) => (
-                    <li key={item.id}>
-                      <strong>{historyLabel(item.action)}</strong> · {item.actor} · {showTime(item.at)}
-                      <p>{item.reason}</p>
-                      {item.silenceUntil && (
-                        <p>
-                          {sec.silenceUntil}
-                          {s.punct.colon}
-                          {showTime(item.silenceUntil)}
-                        </p>
-                      )}
-                    </li>
-                  ))}
-                </ol>
-              ) : (
-                <p className="meta">{sec.noHistory}</p>
-              )}
-            </Disclosure>
+                <section className="stack tight" aria-label={sec.history}>
+                  <h4>{sec.history}</h4>
+                  <ol className="security-history">
+                    {history.map((item) => (
+                      <li key={item.id}>
+                        <strong>{historyLabel(item.action)}</strong> · {item.actor} · {showTime(item.at)}
+                        <p>{item.reason}</p>
+                        {item.silenceUntil && (
+                          <p>
+                            {sec.silenceUntil}
+                            {s.punct.colon}
+                            {showTime(item.silenceUntil)}
+                          </p>
+                        )}
+                      </li>
+                    ))}
+                  </ol>
+                  <Link className="meta" to={auditLink(incident)}>
+                    {t.auditLink}
+                  </Link>
+                </section>
+              ) : null}
+            </Card>
           </div>
         );
       }}
     </Async>
   );
+}
+
+/** The operation log filtered to this incident: every handling action of it is recorded there under its ID. */
+export function auditLink(incident: Pick<Incident, "id" | "openedAt">): string {
+  const params = new URLSearchParams({ target: incident.id, range: "custom", from: incident.openedAt });
+  return `/history/audit?${params.toString()}`;
 }
 
 /** The handling history's action name, translated when it is one the console knows. */
@@ -216,8 +273,7 @@ export function HandlingForm({ incident }: { incident: Incident }) {
   }
   const done = saved && (saved.action === "silence" ? sec.ui.handling.done.silence(showTime(saved.silenceUntil ?? "")) : sec.ui.handling.done[saved.action]);
   return (
-    <form className="stack" onSubmit={submit}>
-      <p className="meta">{sec.detectionHelp}</p>
+    <form className="stack tight" onSubmit={submit}>
       {outdated && (
         <p className="banner warn">
           {sec.conflict}
@@ -233,38 +289,41 @@ export function HandlingForm({ incident }: { incident: Incident }) {
           </button>
         </p>
       )}
-      <Field label={sec.ui.handling.label} htmlFor="handling-action" hint={sec.ui.handling.help[action]}>
-        <select
-          id="handling-action"
-          value={action}
-          onChange={(e) => {
-            setChosen(HANDLING_ACTIONS.find((a) => a === e.target.value) ?? action);
-            edited();
-          }}
-        >
-          {actions.map((value) => (
-            <option key={value} value={value}>
-              {sec.ui.handling.actions[value]}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <Field label={sec.reason} htmlFor="handling-reason" hint={sec.reasonHelp}>
+      <fieldset className="handling-choice">
+        <legend>{sec.ui.handling.label}</legend>
+        {actions.map((value) => (
+          <label className="check" key={value}>
+            <input
+              type="radio"
+              name="handling-action"
+              checked={action === value}
+              onChange={() => {
+                setChosen(value);
+                edited();
+              }}
+            />
+            {sec.ui.handling.actions[value]}
+          </label>
+        ))}
+      </fieldset>
+      <p className="meta">{sec.ui.handling.help[action]}</p>
+      {action === "silence" && (
+        <Field label={sec.silenceMinutes} htmlFor="handling-minutes">
+          <input id="handling-minutes" className="num-input" type="number" step={1} value={minutes} onChange={(e) => setMinutes(e.target.valueAsNumber)} />
+        </Field>
+      )}
+      <Field label={sec.reason} htmlFor="handling-reason">
         <input
           id="handling-reason"
           value={reason}
           required
+          maxLength={500}
           onChange={(e) => {
             setReason(e.target.value);
             if (saved) edited();
           }}
         />
       </Field>
-      {action === "silence" && (
-        <Field label={sec.silenceMinutes} htmlFor="handling-minutes">
-          <input id="handling-minutes" type="number" step={1} value={minutes} onChange={(e) => setMinutes(e.target.valueAsNumber)} />
-        </Field>
-      )}
       <MutationError error={mutation.error} />
       <button className="btn primary" type="submit" disabled={!valid || mutation.isPending || outdated}>
         {mutation.isPending ? "…" : sec.saveHandling}

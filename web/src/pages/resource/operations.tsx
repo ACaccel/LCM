@@ -5,9 +5,11 @@ import { operationQuery, operationsQuery } from "../../api/observations";
 import { qk } from "../../api/queries";
 import type { ResourceOperation } from "../../api/types";
 import { Dialog } from "../../components/dialog";
+import { Disclosure } from "../../components/disclosure";
+import { Facts } from "../../components/layout-blocks";
 import { ErrorBox, Pill, Spinner } from "../../components/ui";
 import { actionLabel } from "../../lib/actions";
-import { formatDateTime } from "../../lib/format";
+import { formatDateTime, formatTime } from "../../lib/format";
 import { translate } from "../../lib/messages";
 import { clearAttempt, newAttempt, operationView, readAttempt, submitAttempt, writeAttempt } from "../../lib/operation";
 import type { AttemptConfirmation, OperationAttempt } from "../../lib/operation";
@@ -81,75 +83,60 @@ export function ResolveDialog({ resource, id, version, onClose }: { resource: st
   );
 }
 
-export function OperationCard({ resource, op }: { resource: string; op: ResourceOperation }) {
+/** What an operation says to a reader deciding what to do: who, when, why, how it ended; raw identifiers and payloads stay under technical details. */
+function OperationBody({ resource, op }: { resource: string; op: ResourceOperation }) {
   const [resolve, setResolve] = useState(false);
+  const facts = [
+    { key: "actor", label: s.common.actor, value: op.actor.name },
+    { key: "time", label: s.common.time, value: `${formatDateTime(op.createdAt)} / ${formatDateTime(op.updatedAt)}` },
+    ...(op.reason ? [{ key: "state", label: s.operation.stateReason, value: translate(op.reasonMessage) }] : []),
+    ...(op.requestReason ? [{ key: "request", label: s.operation.requestReason, value: op.requestReason }] : []),
+    ...(op.resolvedBy
+      ? [
+          { key: "resolvedBy", label: s.operation.resolvedBy, value: `${op.resolvedBy.name} / ${formatDateTime(op.resolvedAt)}` },
+          { key: "resolution", label: s.operation.resolution, value: op.resolution },
+        ]
+      : []),
+  ];
+  const raw = [
+    { key: "id", label: s.operation.operation, value: <code>{op.id}</code> },
+    { key: "version", label: s.common.version, value: op.version },
+    { key: "req", label: s.operation.request, value: <OpenFields value={op.request} /> },
+    { key: "receipt", label: s.operation.receipt, value: <OpenFields value={op.receipt} /> },
+    ...(op.evidence && Object.keys(op.evidence).length > 0 ? [{ key: "evidence", label: s.operation.evidence, value: <OpenFields value={op.evidence} /> }] : []),
+  ];
+  return (
+    <div className="stack">
+      <Facts items={facts} />
+      {(op.resolvedBy || op.resolution) && <div className="banner warn">{s.operation.resolveNote}</div>}
+      {op.unresolved && op.state === "indeterminate" && (
+        <div>
+          <button type="button" className="btn danger" onClick={() => setResolve(true)}>
+            {s.operation.resolve}
+          </button>
+        </div>
+      )}
+      <Disclosure summary={s.common.technicalDetails}>
+        <Facts items={raw} />
+      </Disclosure>
+      {resolve && <ResolveDialog resource={resource} id={op.id} version={op.version} onClose={() => setResolve(false)} />}
+    </div>
+  );
+}
+
+export function OperationCard({ resource, op }: { resource: string; op: ResourceOperation }) {
   return (
     <article className="panel stack">
       <div className="row">
         <strong>{actionLabel(op.action)}</strong>
         <Pill view={operationView(op)} />
       </div>
-      <dl className="kv">
-        <dt>{s.operation.operation}</dt>
-        <dd>
-          <code>{op.id}</code>
-        </dd>
-        <dt>{s.common.actor}</dt>
-        <dd>
-          {op.actor.name} ({op.actor.kind})
-        </dd>
-        <dt>{s.common.time}</dt>
-        <dd>
-          {formatDateTime(op.createdAt)} / {formatDateTime(op.updatedAt)}
-        </dd>
-        <dt>{s.operation.stateReason}</dt>
-        <dd>{op.reason ? translate(op.reasonMessage) : s.common.none}</dd>
-        {op.requestReason && (
-          <>
-            <dt>{s.operation.requestReason}</dt>
-            <dd>{op.requestReason}</dd>
-          </>
-        )}
-        <dt>{s.common.version}</dt>
-        <dd>{op.version}</dd>
-        <dt>{s.operation.request}</dt>
-        <dd>
-          <OpenFields value={op.request} />
-        </dd>
-        <dt>{s.operation.receipt}</dt>
-        <dd>
-          <OpenFields value={op.receipt} />
-        </dd>
-        {op.evidence && Object.keys(op.evidence).length > 0 && (
-          <>
-            <dt>{s.operation.evidence}</dt>
-            <dd>
-              <OpenFields value={op.evidence} />
-            </dd>
-          </>
-        )}
-        {op.resolvedBy && (
-          <>
-            <dt>{s.operation.resolvedBy}</dt>
-            <dd>
-              {op.resolvedBy.name} / {formatDateTime(op.resolvedAt)}
-            </dd>
-            <dt>{s.operation.resolution}</dt>
-            <dd>{op.resolution}</dd>
-          </>
-        )}
-      </dl>
-      {(op.resolvedBy || op.resolution) && <div className="banner warn">{s.operation.resolveNote}</div>}
-      {op.unresolved && op.state === "indeterminate" && (
-        <button type="button" className="btn danger" onClick={() => setResolve(true)}>
-          {s.operation.resolve}
-        </button>
-      )}
-      {resolve && <ResolveDialog resource={resource} id={op.id} version={op.version} onClose={() => setResolve(false)} />}
+      <OperationBody resource={resource} op={op} />
     </article>
   );
 }
 
+/** Operations as one compact row each; the open ones, which need a decision, start expanded. */
 export function OperationsList({ resource }: { resource: string }) {
   const q = useInfiniteQuery(operationsQuery(resource));
   const items = q.data?.pages.flatMap((p) => p.items) ?? [];
@@ -158,14 +145,29 @@ export function OperationsList({ resource }: { resource: string }) {
       <h2>{s.operation.title}</h2>
       <ErrorBox error={q.error} onRetry={() => void q.refetch()} />
       {q.isPending && <Spinner />}
-      {items.map((op) => (
-        <OperationCard key={op.id} resource={resource} op={op} />
-      ))}
-      {q.data && !items.length && <p>{s.common.empty}</p>}
+      {items.length > 0 && (
+        <div className="panel op-list">
+          {items.map((op) => (
+            <details key={op.id} className="op-row" open={op.unresolved}>
+              <summary>
+                <Pill view={operationView(op)} />
+                <b>{actionLabel(op.action)}</b>
+                <span className="meta">
+                  {formatTime(op.createdAt)} · {op.actor.name}
+                </span>
+              </summary>
+              <OperationBody resource={resource} op={op} />
+            </details>
+          ))}
+        </div>
+      )}
+      {q.data && !items.length && <p className="meta">{s.common.empty}</p>}
       {q.hasNextPage && (
-        <button type="button" className="btn" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>
-          {s.common.more}
-        </button>
+        <div>
+          <button type="button" className="btn" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>
+            {s.common.more}
+          </button>
+        </div>
       )}
     </section>
   );

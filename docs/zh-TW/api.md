@@ -77,6 +77,7 @@ Resource、Policy 與 Module 文件（`lcm/v2`）以 YAML（`application/yaml`�
 - 來自其他 origin 的瀏覽器寫入會被拒絕，回應 403 `cross_origin`。送出 bearer token 且沒有 `Origin` 標頭的用戶端不受影響。
 - 登入失敗會依用戶端位址限流：回應 429 並帶 `Retry-After`。在反向代理之後，請設定 `LCM_TRUSTED_PROXIES`，讓用戶端位址從 `X-Forwarded-For` 讀取（[install.md](install.md#遠端存取)）。
 - `GET /health` 與 `GET /openapi.yaml` 是公開的。
+- 遠端機器的 agent 在專用路由上使用自己的憑證（[遠端機器 agent](#遠端機器-agent)）。
 
 誰可以做什麼，以及 token 與 secret 如何受到保護，見 [architecture.md](architecture.md#安全模型)。
 
@@ -96,6 +97,8 @@ Resource、Policy 與 Module 文件（`lcm/v2`）以 YAML（`application/yaml`�
 | `/overview` | 一個回應就含主控台首頁所顯示的內容：各型別與健康的計數、需要注意的資源（最緊急的在前）、每個資源一天的每小時可用率、進行中的 run、自 `since`（預設 24 小時）以來的部署，以及正在觸發的 alert。 |
 | `/attention` | 跨元件、需要營運者處理事項的單一清單（[console.md](console.md#首頁)）。 |
 | `/host/components` | 與執行中執行檔比較的主機元件檔案；唯讀（[operations.md](operations.md#元件狀態)）。 |
+| `/onboarding/plan` | `POST` 草稿，取得文件、驗證結果、每個管理項目的狀態，以及補齊其餘授權的 root 指令；不儲存任何東西（[resources.md](resources.md#加入資源)）。 |
+| `/resources/{resource}/grants` | 資源的管理項目與主機已開放的授權；唯讀（[resources.md](resources.md#主機授權)）。 |
 
 ### 操作
 
@@ -142,7 +145,7 @@ Resource、Policy 與 Module 文件（`lcm/v2`）以 YAML（`application/yaml`�
 | `actor` | Actor 名稱。 |
 | `action` | 確切的動作，或以點分隔的前綴，例如 `service`。 |
 | `target` | 確切的目標，例如資源名稱。 |
-| `routine` | `false` 會略過資安元件的例行條目（`security.ingest`、`security.observe`、`security.traffic`）；預設 `true`。 |
+| `routine` | `false` 會略過資安元件的例行條目（`security.ingest`、`security.observe`、`security.traffic`、`security.prune`）；預設 `true`。 |
 
 `GET /alerts` 列出外部 alert，`state=firing`（預設）、`resolved` 或 `all`。
 
@@ -159,3 +162,22 @@ Resource、Policy 與 Module 文件（`lcm/v2`）以 YAML（`application/yaml`�
 | `POST /hooks/security`, `POST /hooks/security/traffic` | 資安元件 collector 的提交（[security.md](security.md#collector-契約)）。 |
 
 在啟動復原完成之前，webhook 回應 503 並帶 `Retry-After: 10`，所以它們絕不會搶在復原之前啟動 run 或 watcher。
+
+## 遠端機器 agent
+
+[遠端機器](machines.md#遠端機器)由管理者登記，之後透過 agent 回報。
+
+| 端點 | 用途 |
+|---|---|
+| `POST /resources/{resource}/enrollments` | 為 `adapter: agent` 的納管機器建立一次性加入代碼。選用的內容 `{"serverUrl": "https://...", "security": true}`。回應 201，包含 `code`（只在這裡回傳）、`enrollment`（`expiresAt`，一小時後）、`serverUrl`、`binary`（`platform`、`sha256`、`size`）與 `command`，也就是要在機器上執行的 root 指令。機器有有效憑證時回應 409。會記入稽核。 |
+| `GET /resources/{resource}/agent` | `state`（`notEnrolled`、`pending`、`active`、`revoked`）、最新的 `credential`（`createdAt`、`lastSeenAt`、`revokedAt`、`revokeReason`，以及 `agent`：`version`、`commit`、`platform`、`grants`、`dropped`）、尚未使用的 `enrollment`、LCM 自己的建置 `server`（`version`、`commit`），以及 `versionMatches`：agent 是否執行同一個建置（兩邊都有 commit 時比對 commit，否則比對版本），沒有憑證時為 `null`。 |
+| `POST /resources/{resource}/agent/revoke` | 內容 `{"reason": "..."}`，最多 200 個字元。撤銷憑證並取消尚未使用的代碼；回應 `credentialId` 與 `cancelled`。會記入稽核。 |
+
+以下 agent 路由只接受機器憑證（`Authorization: Bearer lcm_agent_...`）。這些路由拒絕 session 與 API token，其他路由也一律拒絕機器憑證。
+
+| 端點 | 用途 |
+|---|---|
+| `POST /agent/join` | 不需要憑證。內容 `{"code": "...", "agent": {...}}`。用代碼換取這台機器的憑證：回應 201，包含 `credential`、`machineId`、`machine`、`documentVersion` 與 `config`。未知、已使用或過期的代碼回應 401；失敗次數和登入一樣依用戶端位址限流。 |
+| `POST /agent/report` | 憑證所屬機器的一份觀測報告。回應目前的 `documentVersion` 與 `config`。409 `version_conflict` 代表文件已變更，`details` 帶有新的設定。409 `conflict` 拒絕不比已儲存報告更新的報告，或與它相距小於機器間隔一半（至少 5 秒）的報告，agent 會丟棄。429 `rate_limited`（附 `Retry-After`）拒絕超過該速率（突發 120 份之後）的報告，以及一分鐘內變更兩次的 boot ID；agent 保留報告並重試。422 拒絕未選取項目的涵蓋狀態與超過 16 KiB 的快照（[遠端機器的健康與身分](machines.md#遠端健康與身分)）。 |
+| `POST /agent/security/events`、`POST /agent/security/traffic` | [Collector 契約](security.md#collector-契約)，只限憑證所屬的機器（[遠端機器上的 collector](security.md#遠端機器上的-collector)）。一個憑證可以一次送出 120 筆，之後每秒兩筆；超過時回應 429 `rate_limited` 並附 `Retry-After`。 |
+| `GET /agent/binary/{platform}` | 不需要憑證。執行中伺服器自己平台（`linux-amd64`）的執行檔；其他平台回應 404。只提供給 `LCM_AGENT_NETWORKS` 內的用戶端（否則 403，[operations.md](operations.md#元件)）；加入指令會核對 SHA-256。 |

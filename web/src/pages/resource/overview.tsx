@@ -10,9 +10,12 @@ import { ActionMenu } from "../../components/action-menu";
 import { RANGE_MS } from "../../components/chart";
 import { STRIP_CELLS, UptimeStrip } from "../../components/charts";
 import { Disclosure } from "../../components/disclosure";
-import { Tag } from "../../components/ui";
-import { formatDateTime, formatUptime } from "../../lib/format";
+import { Facts } from "../../components/layout-blocks";
+import { Pill, Tag } from "../../components/ui";
+import { formatDateTime, formatTime, formatUptime, shortVersion } from "../../lib/format";
+import { isRemote } from "../../lib/machine";
 import { bucketUptime, mergeSeries } from "../../lib/series";
+import { severityView } from "../../lib/status";
 import { s } from "../../strings";
 import { ActionDialog } from "./action-dialog";
 import { ChecksTab } from "./checks";
@@ -21,41 +24,88 @@ import { MachineOverview } from "./machine/monitoring";
 import { OperationCard } from "./operations";
 import { RouterOverview } from "./router";
 import { RoutePanel } from "./route";
+import { whenText } from "./summary";
+
+/** The adapter in words: how LCM reaches the service's process. */
+function runtimeLabel(adapter: string): string {
+  return s.adapter[adapter] ?? adapter;
+}
+
+/** Where the checks look: the URL or address of each http and tcp check. */
+function checkTargets(detail: ResourceDetail): string[] {
+  const targets = (detail.document.spec.checks ?? []).flatMap((c) => {
+    const props = (c.props ?? {}) as Record<string, unknown>;
+    const target = typeof props["url"] === "string" ? props["url"] : typeof props["address"] === "string" ? props["address"] : "";
+    return target ? [target] : [];
+  });
+  return [...new Set(targets)];
+}
 
 /**
- * The health card: 24-hour availability as a strip for a service and one line
- * saying how many checks pass. The line opens the checks with their latency;
- * they load only once it is open, and it starts open while a check fails.
+ * What the service is at a glance: how it runs, where it answers, which
+ * version is current, the latest deployment and its availability over the
+ * last day. Facts that do not apply (a monitored service has no deployments)
+ * are left out rather than shown empty.
  */
-function HealthCard({ detail, selector, strip }: { detail: ResourceDetail; selector: string; strip: boolean }) {
+function ServiceSummary({ detail, selector }: { detail: ResourceDetail; selector: string }) {
+  const day = useQuery({ ...summaryQuery(selector, "24h"), enabled: detail.checks.length > 0 });
+  const svc = detail.service;
+  const last = svc?.lastDeployment;
+  const targets = checkTargets(detail);
+  const items: { key: string; label: string; value: ReactNode }[] = [{ key: "runtime", label: s.resource.runtime, value: runtimeLabel(detail.adapter) }];
+  if (targets.length > 0) items.push({ key: "address", label: s.resource.address, value: targets.map((x) => <div key={x}><code>{x}</code></div>) });
+  if (svc?.deployedVersion) items.push({ key: "version", label: s.resource.currentVersion, value: <code title={svc.deployedVersion}>{shortVersion(svc.deployedVersion)}</code> });
+  if (last) {
+    items.push({
+      key: "deployment",
+      label: s.resource.lastDeployment,
+      value: (
+        <>
+          {s.deployments.outcomes[last.outcome]} · <code title={last.version}>{shortVersion(last.version)}</code>
+          <span className="meta block">
+            {whenText(last.finishedAt ?? last.startedAt, formatTime)}
+            {last.actor.name ? ` · ${last.actor.name}` : ""}
+          </span>
+        </>
+      ),
+    });
+  }
+  if (day.data && day.data.count > 0) items.push({ key: "uptime", label: s.resource.health.uptime, value: formatUptime(day.data.uptime, day.data.count) });
+  if (detail.stateSince) items.push({ key: "since", label: s.resource.stateSince, value: <span title={formatDateTime(detail.stateSince)}>{formatTime(detail.stateSince)}</span> });
+  return (
+    <section className="panel">
+      <Facts items={items} />
+    </section>
+  );
+}
+
+/**
+ * The health section: for a service with several checks their combined
+ * 24-hour availability as a strip, then every check open as a card with its
+ * result, last run, message and latency chart. A single check's card already
+ * carries the same strip.
+ */
+function HealthCard({ detail, selector, strip: service }: { detail: ResourceDetail; selector: string; strip: boolean }) {
   const checks = detail.checks;
-  const up = checks.filter((c) => c.status === "up").length;
-  const allUp = up === checks.length;
-  const [open, setOpen] = useState(!allUp);
+  const strip = service && checks.length > 1;
   const series = useQueries({ queries: strip ? checks.map((c) => seriesQuery(selector, c.name, RANGE_MS["24h"], 96)) : [] });
-  const day = useQuery({ ...summaryQuery(selector, "24h"), enabled: strip && checks.length > 0 });
   const loaded = series.flatMap((q) => (q.data ? [q.data] : []));
   const first = loaded[0];
   const points = mergeSeries(loaded);
   return (
-    <section className="panel stack">
+    <section className="stack">
       <h2>{s.resource.health.title}</h2>
       {checks.length === 0 ? (
         <p className="meta">{s.checks.none}</p>
       ) : (
         <>
-          {strip && day.data && (
-            <p>
-              <span className="meta">{s.resource.health.uptime}</span> <b>{formatUptime(day.data.uptime, day.data.count)}</b>
-            </p>
+          {strip && first && (
+            <div className="panel stack">
+              <span className="meta">{s.resource.health.uptime}</span>
+              <UptimeStrip buckets={bucketUptime(points, Date.parse(first.from), Date.parse(first.to), STRIP_CELLS)} from={Date.parse(first.from)} to={Date.parse(first.to)} />
+            </div>
           )}
-          {strip && first && <UptimeStrip buckets={bucketUptime(points, Date.parse(first.from), Date.parse(first.to), STRIP_CELLS)} from={Date.parse(first.from)} to={Date.parse(first.to)} />}
-          <details className="checks-line" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
-            <summary>
-              <b>{allUp ? s.resource.health.allPassing(checks.length) : s.checks.passing(up, checks.length)}</b>
-            </summary>
-            {open && <ChecksTab resource={selector} />}
-          </details>
+          <ChecksTab resource={selector} checks={checks} />
         </>
       )}
     </section>
@@ -165,65 +215,45 @@ function RelatedLine({ detail }: { detail: ResourceDetail }) {
 
 /** Identity and bookkeeping of the resource: what an operator rarely needs and an engineer sometimes does. */
 function TechnicalDetails({ detail }: { detail: ResourceDetail }) {
-  return (
-    <Disclosure
-      summary={s.common.technicalDetails}
-    >
-      <dl className="kv">
-        <dt>{s.resource.id}</dt>
-        <dd>
-          <code>{detail.id}</code>
-        </dd>
-        {detail.connection && (
-          <>
-            <dt>{s.resource.connection}</dt>
-            <dd>
-              <code>{detail.connection}</code>
-            </dd>
-          </>
-        )}
-        {Object.keys(detail.labels).length > 0 && (
-          <>
-            <dt>{s.resource.labels}</dt>
-            <dd>
+  const labels = Object.entries(detail.labels);
+  const items: { key: string; label: string; value: ReactNode }[] = [
+    { key: "id", label: s.resource.id, value: <code>{detail.id}</code> },
+    ...(detail.connection ? [{ key: "connection", label: s.resource.connection, value: <code>{detail.connection}</code> }] : []),
+    ...(labels.length > 0
+      ? [
+          {
+            key: "labels",
+            label: s.resource.labels,
+            value: (
               <div className="row tight">
-                {Object.entries(detail.labels).map(([k, v]) => (
+                {labels.map(([k, v]) => (
                   <Tag key={k}>{`${k}=${v}`}</Tag>
                 ))}
               </div>
-            </dd>
-          </>
-        )}
-        <dt>{s.resource.configVersion}</dt>
-        <dd>
-          {s.config.version(detail.version)} · {formatDateTime(detail.updatedAt)} · {detail.updatedBy.name}
-          <div className="meta">{s.resource.hints.configVersion}</div>
-        </dd>
-        <dt>{s.resource.created}</dt>
-        <dd>{formatDateTime(detail.createdAt)}</dd>
-        <dt>{s.resource.managedBy}</dt>
-        <dd>
-          <div className="row tight">
-            <ManagedBadges managedBy={detail.managedBy} />
-          </div>
-          <div className="meta">{s.resource.hints.managedBy}</div>
-        </dd>
-        {detail.stateSince && (
-          <>
-            <dt>{s.resource.stateSince}</dt>
-            <dd>{formatDateTime(detail.stateSince)}</dd>
-          </>
-        )}
-        {detail.service?.route?.siteSha256 && (
-          <>
-            <dt>{s.resource.siteSha256}</dt>
-            <dd>
-              <code>{detail.service.route.siteSha256}</code>
-              <div className="meta">{s.resource.hints.siteSha256}</div>
-            </dd>
-          </>
-        )}
-      </dl>
+            ),
+          },
+        ]
+      : []),
+    {
+      key: "config",
+      label: s.resource.configVersion,
+      value: `${s.config.version(detail.version)} · ${formatDateTime(detail.updatedAt)} · ${detail.updatedBy.name}`,
+    },
+    { key: "created", label: s.resource.created, value: formatDateTime(detail.createdAt) },
+    {
+      key: "managed",
+      label: s.resource.managedBy,
+      value: (
+        <div className="row tight">
+          <ManagedBadges managedBy={detail.managedBy} />
+        </div>
+      ),
+    },
+    ...(detail.service?.route?.siteSha256 ? [{ key: "site", label: s.resource.siteSha256, value: <code>{detail.service.route.siteSha256}</code> }] : []),
+  ];
+  return (
+    <Disclosure summary={s.common.technicalDetails}>
+      <Facts items={items} />
     </Disclosure>
   );
 }
@@ -245,7 +275,8 @@ export function OverviewTab({ detail, selector }: { detail: ResourceDetail; sele
           <OperationCard resource={selector} op={detail.operation} />
         </section>
       )}
-      {detail.type === "machine" && <HostDriftNotice />}
+      {detail.type === "machine" && !isRemote(detail) && <HostDriftNotice />}
+      {service && <ServiceSummary detail={detail} selector={selector} />}
       {(service || detail.checks.length > 0) && <HealthCard detail={detail} selector={selector} strip={service} />}
       {detail.service?.instances && <InstancesPanel detail={detail} instances={detail.service.instances} />}
       {detail.type === "machine" && <MachineOverview resource={detail} selector={selector} />}
@@ -259,7 +290,7 @@ export function OverviewTab({ detail, selector }: { detail: ResourceDetail; sele
           <ul>
             {firing.map((a) => (
               <li key={`${a.source}/${a.fingerprint}`}>
-                <b>{a.name}</b> <span className="meta">{a.severity}</span>
+                <b>{a.name}</b> <Pill view={severityView(a.severity)} />
                 {a.message && <div className="meta">{a.message}</div>}
               </li>
             ))}

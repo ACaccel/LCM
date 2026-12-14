@@ -92,13 +92,23 @@ describe("alerts tab", () => {
     await screen.findByText("HighErrorRate");
     await userEvent.click(screen.getByText(`${s.common.filter} ▾`));
     await userEvent.type(screen.getByLabelText(s.alerts.search), "no such alert");
-    expect(await screen.findByText(s.alerts.empty)).toBeTruthy();
+    expect(await screen.findByText(s.alerts.empty, { exact: false })).toBeTruthy();
+  });
+
+  it("says what the tab holds and where alerts come from, with a link to how to send them", async () => {
+    setup();
+    await screen.findByText("HighErrorRate");
+    expect(screen.getByText(s.alerts.about)).toBeTruthy();
+    await userEvent.click(screen.getByText(`${s.common.filter} ▾`));
+    await userEvent.type(screen.getByLabelText(s.alerts.search), "no such alert");
+    const link = await screen.findByRole("link", { name: s.alerts.emptyLink });
+    expect((link as HTMLAnchorElement).href).toContain("docs/api.md#inbound-endpoints");
   });
 
   it("lists firing alerts before resolved ones", async () => {
     setup("/alerts?state=all");
     await screen.findByText("Latency");
-    const order = [...document.querySelectorAll(".audit-row b")].map((b) => b.textContent);
+    const order = [...document.querySelectorAll(".log-row b")].map((b) => b.textContent);
     expect(order.indexOf("Latency")).toBe(order.length - 1);
   });
 

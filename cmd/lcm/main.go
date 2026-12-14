@@ -43,8 +43,19 @@ Commands:
   host status                 Compare installed host files with this build
   host cert issue             Obtain the ingress domain's first certificate (root)
   host ingress revert         Remove the ingress site, enable the adopted one (root; --check)
+  host join --server URL --code CODE [--security]
+                              Join this machine to an LCM: install and start its agent
+                              (root; the console prints the whole command)
+  agent run                   Run the machine agent (the lcm-agent service runs it)
+  agent enroll --server URL --code CODE --config F --credential-file F --state-dir D
+                              Enroll an agent without root, for testing
+  agent status [--state-dir D]  Print the agent's delivery status
 
 Commands that talk to a running server (see the README):
+  add [kind] [name] [flags]                   Add a resource step by step: prints the document, the
+                                              management items it needs from the host and the root
+                                              command that grants them; kinds managed, existing,
+                                              external, machine, router (see -h)
   apply -f <file|dir> [--dry-run] [--force]   Apply Resource, Policy and Module documents
   export [kind[/name]]                        Print documents as YAML (kind: resource, policy, module)
   validate -f <file|dir>                      Check documents on the server
@@ -143,6 +154,8 @@ func (a *app) dispatch(ctx context.Context, args []string) error {
 		return a.admin(ctx, rest)
 	case "token":
 		return a.token(ctx, rest)
+	case "add":
+		return a.add(ctx, rest)
 	case "apply":
 		return a.apply(ctx, rest)
 	case "export":
@@ -167,6 +180,8 @@ func (a *app) dispatch(ctx context.Context, args []string) error {
 		return a.backupWorker(ctx, rest)
 	case "host":
 		return a.host(ctx, rest)
+	case "agent":
+		return a.agent(ctx, rest)
 	case "version", "--version":
 		_, err := fmt.Fprintf(a.stdout, "lcm %s\n", buildinfo.Get())
 		return err

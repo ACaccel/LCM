@@ -14,7 +14,7 @@ func TestShutdownSignals(t *testing.T) {
 		}
 		return false
 	}
-	for _, args := range [][]string{{"host", "upgrade"}, {"host", "upgrade", "--check"}, {"host", "apply"}, {"host", "cert", "issue"}, {"host", "ingress", "revert"}} {
+	for _, args := range [][]string{{"host", "upgrade"}, {"host", "upgrade", "--check"}, {"host", "apply"}, {"host", "cert", "issue"}, {"host", "ingress", "revert"}, {"host", "join"}} {
 		if !has(args, syscall.SIGHUP) {
 			t.Errorf("%v must handle SIGHUP, which an SSH drop sends", args)
 		}

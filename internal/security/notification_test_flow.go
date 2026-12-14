@@ -78,7 +78,7 @@ func (m *Manager) StartNotificationTest(ctx context.Context, u TestRequest) (Not
 		if count != 1 {
 			return invalidField("machineId", "configured managed Machine is required")
 		}
-		if err = makeIncidentRoom(ctx, tx, m.cfg.MaxIncidents); err != nil {
+		if err = m.incidentRoom(ctx, tx, m.cfg.MachineID); err != nil {
 			return err
 		}
 		id := newID()

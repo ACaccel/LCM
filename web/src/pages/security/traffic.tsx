@@ -1,12 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { trafficSeriesQuery } from "../../api/security";
+import type { ReactNode } from "react";
+import { hostStatusQuery, trafficSeriesQuery } from "../../api/security";
 import type { Category, TrafficPoint, TrafficSeries } from "../../api/security";
 import { ChipFilter } from "../../components/chip-filter";
 import { Async, Empty, Field } from "../../components/ui";
-import { formatBytes, formatDuration } from "../../lib/format";
-import { s, sec, secLabels } from "../../strings";
-import { MachineSelect, Metric, categories, number, pickOption, showTime } from "./shared";
+import { formatDuration } from "../../lib/format";
+import { sec, secLabels } from "../../strings";
+import { limitMode } from "./controls";
+import type { LimitMode } from "./controls";
+import { MachineSelect, categories, number, pickOption, showTime } from "./shared";
 import { TrafficCharts } from "./traffic-charts";
 
 const WINDOWS = {
@@ -33,7 +36,11 @@ export function trafficTotals(items: readonly TrafficPoint[]) {
     }),
     { requests: 0, status429: 0, status5xx: 0, dryRunHits: 0, requestTimeSumMs: 0, requestTimeMaxMs: 0, requestBytes: 0, responseBytes: 0 },
   );
-  return { ...total, averageMs: total.requests > 0 ? total.requestTimeSumMs / total.requests : null };
+  return {
+    ...total,
+    averageMs: total.requests > 0 ? total.requestTimeSumMs / total.requests : null,
+    errorShare: total.requests > 0 ? total.status5xx / total.requests : null,
+  };
 }
 
 export function SecurityTraffic({ machineId }: { machineId: string }) {
@@ -47,6 +54,7 @@ export function SecurityTraffic({ machineId }: { machineId: string }) {
     return () => clearInterval(timer);
   }, []);
   const range = WINDOWS[windowKey];
+  const host = useQuery(hostStatusQuery());
   const q = useQuery(
     trafficSeriesQuery(
       {
@@ -70,10 +78,10 @@ export function SecurityTraffic({ machineId }: { machineId: string }) {
         value={windowKey}
         onChange={pickWindow}
         chips={WINDOW_KEYS.map((value) => ({ value, label: WINDOWS[value].label }))}
-        moreActive={Boolean(machineId || category || service)}
+        moreActive={Boolean(category || service)}
+        trailing={<MachineSelect />}
         more={
           <div className="stack">
-            <MachineSelect />
             <Field label={sec.category} htmlFor="traffic-category">
               <select id="traffic-category" value={category ?? ""} onChange={(e) => setCategory(pickOption(categories, e.target.value))}>
                 <option value="">{sec.all}</option>
@@ -100,29 +108,21 @@ export function SecurityTraffic({ machineId }: { machineId: string }) {
           </div>
         }
       />
-      <p className="meta">{sec.gaps}</p>
-      <Async q={q}>{(data) => <TrafficDisplay data={data} />}</Async>
+      <Async q={q}>{(data) => <TrafficDisplay data={data} limits={limitMode(host.data)} />}</Async>
     </div>
   );
 }
 
 type Totals = ReturnType<typeof trafficTotals>;
-type FieldKey = "requests" | "status429" | "status5xx" | "dryRunHits" | "averageMs" | "requestTimeMaxMs" | "requestBytes" | "responseBytes";
 
 const ms = (v: number | null) => (v == null ? "-" : formatDuration(v));
-const bytes = (v: number | null) => (v == null ? "-" : formatBytes(v));
 
-/** Every counter in the order it is shown, with how its value reads: counts as numbers, times and sizes in units. */
-const FIELDS: readonly { key: FieldKey; label: string; show: (v: number | null) => string }[] = [
-  { key: "requests", label: sec.requests, show: number },
-  { key: "status429", label: sec.status429, show: number },
-  { key: "status5xx", label: sec.status5xx, show: number },
-  { key: "dryRunHits", label: sec.dryRun, show: number },
-  { key: "averageMs", label: sec.average, show: ms },
-  { key: "requestTimeMaxMs", label: sec.maximum, show: ms },
-  { key: "requestBytes", label: sec.requestBytes, show: bytes },
-  { key: "responseBytes", label: sec.responseBytes, show: bytes },
-];
+/** A share of requests as a percentage; a share above zero never rounds down to a clean "0%". */
+export function percent(share: number | null): string {
+  if (share === null) return "-";
+  if (share > 0 && share < 0.0001) return "<0.01%";
+  return `${number(share * 100)}%`;
+}
 
 /** The share of a bucket that had data, as a whole percentage. */
 export function coverage(observedSeconds: number, bucketSeconds: number): string {
@@ -130,55 +130,96 @@ export function coverage(observedSeconds: number, bucketSeconds: number): string
   return `${Math.round(Math.min(1, observedSeconds / bucketSeconds) * 100)}%`;
 }
 
-export function TrafficDisplay({ data }: { data: TrafficSeries }) {
+const isPartial = (observedSeconds: number, bucketSeconds: number) => bucketSeconds > 0 && Math.round(Math.min(1, observedSeconds / bucketSeconds) * 100) < 100;
+
+function Stat({ label, value, hint }: { label: string; value: ReactNode; hint?: string }) {
+  return (
+    <div className="stat-tile">
+      <span className="meta">{label}</span>
+      <strong>{value}</strong>
+      {hint && <span className="meta">{hint}</span>}
+    </div>
+  );
+}
+
+/**
+ * The numbers that support a decision. 429s mean something only while limits
+ * are enforced and over-limit requests only while they are observed; either
+ * shows regardless once it has happened. The longest response time and the
+ * data volumes stay in the charts.
+ */
+function Summary({ total, limits }: { total: Totals; limits: LimitMode }) {
+  const t = sec.ui.traffic;
+  return (
+    <div className="stat-grid">
+      <Stat label={sec.requests} value={number(total.requests)} />
+      <Stat label={t.errorRate} value={total.errorShare === null ? "-" : t.errorValue(percent(total.errorShare), number(total.status5xx))} />
+      <Stat label={sec.average} value={ms(total.averageMs)} hint={t.responseHint} />
+      {(total.status429 > 0 || limits === "enforced") && <Stat label={sec.status429} value={number(total.status429)} />}
+      {(total.dryRunHits > 0 || limits === "observing") && <Stat label={sec.dryRun} value={number(total.dryRunHits)} />}
+    </div>
+  );
+}
+
+export function TrafficDisplay({ data, limits = "unknown" }: { data: TrafficSeries; limits?: LimitMode }) {
   if (!data.items.length) return <Empty>{sec.noTraffic}</Empty>;
   const total: Totals = trafficTotals(data.items);
   // The table reads from the latest period down; the charts keep time order.
   const newest = [...data.items].reverse();
+  // A column that is zero for the whole range says nothing.
+  const optional = [
+    { key: "status429", label: sec.status429 },
+    { key: "status5xx", label: sec.status5xx },
+    { key: "dryRunHits", label: sec.dryRun },
+  ] as const;
+  const extra = optional.filter((c) => total[c.key] > 0);
   return (
     <div className="stack">
-      <p className="meta">
-        {showTime(data.from)}{s.punct.range}{showTime(data.to)}
-      </p>
-      <div className="security-metrics">
-        {FIELDS.map((f) => (
-          <Metric key={f.key} label={f.label} value={f.show(total[f.key])} />
-        ))}
-      </div>
+      <Summary total={total} limits={limits} />
       <TrafficCharts data={data} />
       <details>
         <summary>{sec.chartTable}</summary>
         <div className="table-wrap">
-          <table className="table">
+          <table className="table compact">
             <thead>
               <tr>
                 <th>{sec.period}</th>
-                {FIELDS.map((f) => (
-                  <th key={f.key} className="num">
-                    {f.label}
+                <th className="num">{sec.requests}</th>
+                <th className="num" title={sec.rateHelp}>
+                  {sec.rate}
+                </th>
+                {extra.map((c) => (
+                  <th key={c.key} className="num">
+                    {c.label}
                   </th>
                 ))}
-                <th className="num">{sec.rate}</th>
-                <th className="num">{sec.coverage}</th>
+                <th className="num">{sec.average}</th>
               </tr>
             </thead>
             <tbody>
               {newest.map((item) => (
                 <tr key={item.windowStart}>
-                  <td>{showTime(item.windowStart)}</td>
-                  {FIELDS.map((f) => (
-                    <td className="num" key={f.key}>
-                      {f.show(f.key === "averageMs" && item.requests === 0 ? null : item[f.key])}
+                  <td>
+                    {showTime(item.windowStart)}
+                    {isPartial(item.observedSeconds, data.bucketSeconds) && (
+                      <span className="meta block">
+                        {sec.coverage} {coverage(item.observedSeconds, data.bucketSeconds)}
+                      </span>
+                    )}
+                  </td>
+                  <td className="num">{number(item.requests)}</td>
+                  <td className="num">{number(item.requestsPerSecond)}</td>
+                  {extra.map((c) => (
+                    <td className="num" key={c.key}>
+                      {number(item[c.key])}
                     </td>
                   ))}
-                  <td className="num">{number(item.requestsPerSecond)}</td>
-                  <td className="num">{coverage(item.observedSeconds, data.bucketSeconds)}</td>
+                  <td className="num">{ms(item.requests === 0 ? null : item.averageMs)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        <p className="meta">{sec.rateHelp}</p>
       </details>
     </div>
   );

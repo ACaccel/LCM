@@ -2,8 +2,10 @@
 // prune on its own: document versions (Resource, Policy, Module), whose
 // references span the engine, config sync and the resource registry;
 // finished operations (resource operations, security host operations,
-// notification test episodes); and failed-login audit entries, the only
-// audit entries that are not kept forever.
+// notification test episodes); and audit entries of two kinds, failed logins
+// and the routine security entries (audit.RoutineActions: collection, intake
+// and the security store's own pruning, from this host and from remote
+// machines alike). Every other audit entry is kept forever.
 //
 // Every rule is plain SQL that deletes in bounded batches, each batch in
 // its own write transaction, so the single writer connection is never held
@@ -102,6 +104,23 @@ var operationRules = []rule{
 		WHERE t.created_at < ? AND i.state IN ('resolved', 'retired')
 		  AND NOT EXISTS (SELECT 1 FROM security_outbox o WHERE o.incident_id = t.incident_id)
 		LIMIT ?)`},
+	// A code expires after its use or cancellation, so one that expired
+	// before the cutoff is finished whatever happened to it. Active
+	// credentials are never deleted.
+	{"machine enrollments", `DELETE FROM machine_enrollments WHERE id IN (
+		SELECT id FROM machine_enrollments WHERE expires_at < ? LIMIT ?)`},
+	{"revoked machine credentials", `DELETE FROM machine_credentials WHERE id IN (
+		SELECT id FROM machine_credentials WHERE revoked_at IS NOT NULL AND revoked_at < ? LIMIT ?)`},
+	// Routine security entries (audit.RoutineActions) record collection,
+	// intake and housekeeping, from this host's collector and from remote
+	// machines alike: hourly or per item, so kept forever they would grow
+	// without bound. The stored events and traffic rows are the record of
+	// the items; the entries only show that the work happened, so they do
+	// not need to outlive finished operations. TestRoutineRuleMatchesAudit
+	// keeps this list equal to audit.RoutineActions.
+	{"routine security audit", `DELETE FROM audit_log WHERE id IN (
+		SELECT id FROM audit_log WHERE action IN ('security.ingest', 'security.observe', 'security.traffic', 'security.prune')
+		  AND time < ? LIMIT ?)`},
 }
 
 // failedLogins keeps the newest FailedLoginKeep denied logins, read in ID

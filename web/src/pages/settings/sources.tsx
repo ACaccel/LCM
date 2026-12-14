@@ -4,15 +4,14 @@ import type { FormEvent } from "react";
 import { client, unwrap } from "../../api/client";
 import { qk, sourcesQuery } from "../../api/queries";
 import type { ConfigSource, ConfigSourceRequest } from "../../api/types";
-import { ActionMenu } from "../../components/action-menu";
 import { ConfirmDialog, Dialog } from "../../components/dialog";
+import { Card, CardGrid, Facts, StateLine } from "../../components/layout-blocks";
 import { StatusLine } from "../../components/status-line";
 import { useToast } from "../../components/toast";
-import { Async, ErrorBox, Field, Pill } from "../../components/ui";
-import { formatDateTime, shortVersion } from "../../lib/format";
+import { Async, ErrorBox, Field } from "../../components/ui";
+import { formatDateTime, formatDuration, shortVersion } from "../../lib/format";
 import { formatAgo } from "../../lib/relative";
 import { s } from "../../strings";
-import { About, ItemList, ItemRow } from "./rows";
 
 function SourceDialog({ source, onClose }: { source: ConfigSource | null; onClose: () => void }) {
   const qc = useQueryClient();
@@ -28,7 +27,12 @@ function SourceDialog({ source, onClose }: { source: ConfigSource | null; onClos
   const m = useMutation({
     mutationFn: () =>
       source
-        ? unwrap(client.PUT("/config/sources/{name}", { params: { path: { name: source.name } }, body: form }))
+        ? unwrap(
+            client.PUT("/config/sources/{name}", {
+              params: { path: { name: source.name } },
+              body: form,
+            }),
+          )
         : unwrap(client.POST("/config/sources", { body: form })),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.sources() });
@@ -77,17 +81,19 @@ function SourceDialog({ source, onClose }: { source: ConfigSource | null; onClos
   );
 }
 
-/** The last path segment of a repository URL or path, which is what people recognise it by. */
-function repoName(repo: string): string {
-  const trimmed = repo.replace(/\/+$/, "").replace(/\.git$/, "");
-  return trimmed.split(/[/:]/).pop() || repo;
+/** A Go duration such as 1m0s in the words the console uses elsewhere; anything else stays as written. */
+function intervalText(interval: string): string {
+  const m = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(interval);
+  if (!m || interval === "") return interval;
+  return formatDuration((Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0)) * 1000);
 }
 
 function SourceState({ src }: { src: ConfigSource }) {
-  if (src.syncing) return <Pill view={{ tone: "info", icon: "↻", label: s.settings.sources.syncing }} />;
-  if (src.lastError) return <Pill view={{ tone: "bad", icon: "✕", label: s.settings.sources.syncFailed }} title={src.lastError} />;
-  if (!src.lastSyncAt) return <Pill view={{ tone: "neutral", icon: "○", label: s.settings.sources.neverSynced }} />;
-  return null;
+  if (src.syncing) return <StateLine tone="ok" value={s.settings.sources.syncing} />;
+  if (src.lastError) return <StateLine tone="bad" value={s.settings.sources.syncFailed} help={src.lastError} />;
+  if (!src.lastSyncAt) return <StateLine tone="warn" value={s.settings.sources.neverSynced} />;
+  const synced = s.settings.sources.syncedAgo(formatAgo(src.lastSyncAt));
+  return <StateLine tone={src.enabled ? "ok" : "idle"} value={src.enabled ? synced : s.settings.sources.disabled} help={src.enabled ? undefined : synced} />;
 }
 
 /** "2 sources, all synced 3 minutes ago", or what is wrong instead. */
@@ -118,7 +124,12 @@ export function SourcesPanel() {
   const requested = useRef(new Set<string>());
 
   const sync = useMutation({
-    mutationFn: (name: string) => unwrap(client.POST("/config/sources/{name}/sync", { params: { path: { name } } })),
+    mutationFn: (name: string) =>
+      unwrap(
+        client.POST("/config/sources/{name}/sync", {
+          params: { path: { name } },
+        }),
+      ),
     onMutate: (name) => {
       requested.current.add(name);
     },
@@ -151,7 +162,7 @@ export function SourcesPanel() {
       <Async q={q}>
         {(items) => (
           <>
-            <div className="row between">
+            <div className="row">
               <SourcesStatus items={items} />
               <button type="button" className="btn primary" onClick={() => setEditing("new")}>
                 {s.settings.sources.add}
@@ -159,64 +170,53 @@ export function SourcesPanel() {
             </div>
             <ErrorBox error={sync.error} />
             {items.length > 0 && (
-              <ItemList label={s.settings.tabs.sources}>
-                {items.map((src) => (
-                  <ItemRow
-                    key={src.name}
-                    title={src.name}
-                    badges={<SourceState src={src} />}
-                    meta={
-                      <>
-                        <span title={src.repo}>{repoName(src.repo)}</span>
-                        <span>{src.lastSyncAt ? s.settings.sources.syncedAgo(formatAgo(src.lastSyncAt)) : s.settings.sources.neverSynced}</span>
-                        {!src.enabled && <span>{s.settings.sources.disabled}</span>}
-                        {src.lastError && !src.syncing && <span className="error-text">{src.lastError}</span>}
-                      </>
-                    }
-                    actions={
-                      <>
+              <div className="settings-cards">
+                <CardGrid min={380}>
+                  {items.map((src) => (
+                    <Card key={src.name} title={src.name} about={<code>{src.repo}</code>} state={<SourceState src={src} />}>
+                      <Facts
+                        items={[
+                          {
+                            label: s.settings.sources.branch,
+                            value: src.branch,
+                          },
+                          {
+                            label: s.settings.sources.path,
+                            value: <code>{src.path}</code>,
+                          },
+                          {
+                            label: s.settings.sources.interval,
+                            value: intervalText(src.interval),
+                          },
+                          {
+                            label: s.settings.sources.lastSync,
+                            value: src.lastSyncAt ? formatDateTime(src.lastSyncAt) : s.settings.sources.neverSynced,
+                          },
+                          {
+                            label: s.settings.sources.lastCommit,
+                            value: src.lastCommit ? <code title={src.lastCommit}>{shortVersion(src.lastCommit)}</code> : "-",
+                          },
+                        ]}
+                      />
+                      <div className="row card-buttons">
                         <button type="button" className="btn small" disabled={src.syncing || sync.isPending} onClick={() => sync.mutate(src.name)}>
                           {s.settings.sources.sync}
                         </button>
-                        <ActionMenu
-                          compact
-                          items={[
-                            { key: "edit", label: s.common.edit, onSelect: () => setEditing(src) },
-                            { key: "delete", label: s.common.delete, danger: true, onSelect: () => setDeleting(src) },
-                          ]}
-                        />
-                      </>
-                    }
-                    details={
-                      <dl className="kv">
-                        <dt>{s.settings.sources.repo}</dt>
-                        <dd>
-                          <code>{src.repo}</code>
-                        </dd>
-                        <dt>{s.settings.sources.branch}</dt>
-                        <dd>{src.branch}</dd>
-                        <dt>{s.settings.sources.path}</dt>
-                        <dd>
-                          <code>{src.path}</code>
-                        </dd>
-                        <dt>{s.settings.sources.interval}</dt>
-                        <dd>{src.interval}</dd>
-                        <dt>{s.settings.sources.lastCommit}</dt>
-                        <dd>
-                          <code title={src.lastCommit}>{src.lastCommit ? shortVersion(src.lastCommit) : "-"}</code>
-                        </dd>
-                        <dt>{s.settings.sources.lastSync}</dt>
-                        <dd>{src.lastSyncAt ? formatDateTime(src.lastSyncAt) : s.settings.sources.neverSynced}</dd>
-                      </dl>
-                    }
-                  />
-                ))}
-              </ItemList>
+                        <button type="button" className="btn small" onClick={() => setEditing(src)}>
+                          {s.common.edit}
+                        </button>
+                        <button type="button" className="btn small danger" onClick={() => setDeleting(src)}>
+                          {s.common.delete}
+                        </button>
+                      </div>
+                    </Card>
+                  ))}
+                </CardGrid>
+              </div>
             )}
           </>
         )}
       </Async>
-      <About>{s.settings.sources.help}</About>
       {editing && <SourceDialog source={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
       {deleting && (
         <ConfirmDialog

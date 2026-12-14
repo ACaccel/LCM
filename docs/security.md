@@ -9,7 +9,7 @@ This page covers how LCM turns security observations into incidents and notifica
 Security integration is disabled by default. When enabled, the observation pipeline does three things:
 
 - It reconciles the persisted observations of the local machine and the existing health checks of services.
-- It accepts sanitized collector input.
+- It accepts sanitized collector input, from the local machine and from [remote machines](#collectors-on-remote-machines) through their agent.
 - It persists incidents, with optional bounded delivery to [notification channels](#notification-channels).
 
 Observation and delivery make no lifecycle or host changes. Host changes exist only as explicitly confirmed operator controls, which use a separate restricted helper ([Operator controls](#operator-controls)).
@@ -33,7 +33,7 @@ LCM_SECURITY_WEBHOOK_TOKEN_SECRET=security-webhook-token
 | Variable | Meaning |
 |---|---|
 | `LCM_SECURITY_ENABLED` | `true` turns on incident intake. Requires `LCM_SECURITY_MACHINE_ID`. |
-| `LCM_SECURITY_MACHINE_ID` | The `id` (not the mutable display name) of the registered local machine. |
+| `LCM_SECURITY_MACHINE_ID` | The `id` (not the mutable display name) of the registered local machine. The collector endpoints under `/hooks/security` accept events of this machine only. |
 | `LCM_SECURITY_KONATA_URL` | Optional. The Konata relay's route ([Konata](#konata)). |
 | `LCM_SECURITY_TOKEN_SECRET` | Optional. The name of the LCM secret that holds the relay's bearer value. The value stays in the existing secrets directory. |
 | `LCM_SECURITY_WEBHOOK_URL_SECRET` | Optional. The name of the LCM secret that holds the webhook URL ([Webhook](#webhook)). |
@@ -185,7 +185,7 @@ Every incident is recorded and listed. Its tier, fixed when it opens, decides wh
 - The `all` preset notifies for every incident at or above the minimum severity. Updates are coalesced to once per cooldown (default 15 minutes); recovery and rising severity bypass the cooldown.
 - Audited changes and the collector's one-shot gaps never report a recovery. Their incidents end after a day without a new report: the state becomes `ended`, and a later report opens a new incident. The collector's own status lists a gap as a problem only until it has not recurred for 10 minutes.
 - An unacknowledged `immediate` incident stays on the home page's attention list after it ends, until someone acknowledges it ([Console](console.md#home)).
-- The console groups incidents per condition (`GET /api/v1/security/incident-groups`), so a backlog that cleared 40 times in a week is one row with counts.
+- The console groups incidents per condition (`GET /api/v1/security/incident-groups`, optionally for one `machineId`), so a backlog that cleared 40 times in a week on one machine is one row with counts.
 - Incident titles and details are message codes that the console translates. The collector's English summary stays available.
 
 ## Origin of audited changes
@@ -240,7 +240,7 @@ LCM's own changes get the fingerprint `change:<category>:lcm`; other changes kee
 
 Do not submit raw logs, query strings, bodies, cookies, tokens or command output.
 
-- Event ids are globally unique across collectors. An identical retry returns the original receipt; a changed body for an existing id returns 409. Idempotency is bounded by event retention and capacity.
+- Event ids are unique per machine: two machines may use the same id. An identical retry returns the original receipt; a changed body for an existing id returns 409. Idempotency is bounded by event retention and capacity.
 - Events older than ten minutes, explicitly historical events and events older than the condition's latest observation are stored without modifying live incidents.
 - An accepted event returns 202 with `accepted`, `duplicate`, `incidentId` (empty for history, or for a recovery without an active incident) and `historical`.
 
@@ -285,6 +285,23 @@ Do not submit raw logs, query strings, bodies, cookies, tokens or command output
 - Missing buckets are absent; measured zero windows stay distinct from them.
 - HTTP bytes are not NIC bandwidth. No percentiles or source-IP rankings are inferred.
 
+## Collectors on remote machines
+
+A [remote machine](machines.md#remote-machines) joined with `--security` runs the same security component. Its collector sends to the agent's relay with the relay token, and the agent forwards each item to `POST /api/v1/agent/security/events` or `/api/v1/agent/security/traffic` with the machine's credential ([API](api.md#remote-machine-agents)).
+
+- The relay is the Unix socket `/run/lcm-agent/relay.sock`. systemd creates it from boot (`lcm-agent.socket`) in a root-owned directory, owned by root and the collector's group with mode 0660, and hands it to the agent. No other account can connect to it or create it first.
+- Before it sends the token, the collector checks that root owns the socket and that root created the listening socket (the kernel's peer credentials). A socket of any other account gets nothing, and the item stays in the queue.
+- When the relay cannot start (no socket from systemd, no token), the agent keeps observing and reporting. `lcm agent status` on the machine shows `"relay": "unavailable"` with the reason, and the collector keeps its items until the relay is back.
+
+- The machine always comes from the credential. A body that names another machine is refused with 403 and audited.
+- A credential may send a burst of 120 items, then two per second. Beyond that the route answers 429 with `Retry-After`; the relay passes it on as 503, so the collector keeps the item in its durable queue and retries with its own backoff.
+- Intake is audited sparingly: a retried item that was already stored is not audited, and the other entries of one machine are written at most once per ten minutes for each action and outcome, with the number of entries they stand for in `suppressed`. The stored envelopes and traffic rows are the record of the individual items.
+- The relay passes LCM's permanent refusals (400, 409, 413, 422) back, so the collector drops those items. Every other failure becomes 503 and the collector keeps the item in its durable queue.
+- Intake needs `LCM_SECURITY_ENABLED=true` on LCM. While it is off the agent routes answer 503 and the collectors keep their queues.
+- Traffic observations need an nginx site on that machine that includes the component's hooks.
+- Incidents from native machine observations are created for the local machine only.
+- The component's helper is installed without a sudo rule, so [operator controls](#operator-controls) do not reach remote machines.
+
 ## Delivery and limits
 
 Delivery is a durable outbox in SQLite.
@@ -300,6 +317,7 @@ Delivery is a durable outbox in SQLite.
 
 - The event store keeps at most 10,000 envelopes and thirty days of history. Incidents and condition keys are capped at 2,000.
 - Finished incidents without pending delivery make room first. When capacity is fully active, new conditions are refused with 503 instead of silently deleting an ongoing episode.
+- A remote machine holds at most a fifth of each store (conditions and incidents, event envelopes, traffic rows, queued notifications), and all remote machines together at most three quarters of it; the last quarter is reserved for the local machine, which is bounded by the whole store. A remote machine at its share gets 503 for new conditions, and its newer events and traffic rows replace its own oldest ones, never another machine's.
 - Resolved history expires after thirty days.
 - Finished notification test episodes (even while security is disabled) and finished host operations are pruned by `LCM_OPERATION_RETENTION` ([Configuration](operations.md#configuration)).
 

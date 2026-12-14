@@ -15,7 +15,8 @@ import (
 )
 
 // MaxTrafficRows keeps more than seven days of six minute-category windows,
-// independently of incident/event retention.
+// independently of incident/event retention. It is the default capacity of
+// the traffic store (Config.MaxTraffic).
 const MaxTrafficRows = 100000
 
 // Traffic is an immutable typed observation, with no alert/recovery semantics.
@@ -85,10 +86,23 @@ func (m *Manager) validateTraffic(v Traffic) error {
 	return issues.Err()
 }
 
-// IngestTraffic persists normal metrics without opening or recovering incidents.
+// IngestTraffic persists normal metrics of the local collector without
+// opening or recovering incidents.
 func (m *Manager) IngestTraffic(ctx context.Context, v Traffic) (TrafficReceipt, error) {
+	return m.IngestTrafficFor(ctx, m.cfg.MachineID, v)
+}
+
+// IngestTrafficFor is IngestTraffic for the machine with the immutable ID
+// machineID, which comes from the caller's credential (see IngestFor).
+func (m *Manager) IngestTrafficFor(ctx context.Context, machineID string, v Traffic) (TrafficReceipt, error) {
 	if !m.cfg.Enabled {
 		return TrafficReceipt{}, ErrDisabled
+	}
+	if v.MachineID == "" {
+		v.MachineID = machineID
+	}
+	if err := m.bound(ctx, "security.traffic", v.Category, machineID, v.MachineID); err != nil {
+		return TrafficReceipt{}, err
 	}
 	v.WindowStart = v.WindowStart.UTC()
 	v.WindowEnd = v.WindowEnd.UTC()
@@ -136,14 +150,16 @@ func (m *Manager) IngestTraffic(ctx context.Context, v Traffic) (TrafficReceipt,
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM security_traffic WHERE id IN (SELECT id FROM security_traffic ORDER BY id DESC LIMIT -1 OFFSET ?)`, MaxTrafficRows)
-		return err
+		return m.trimRing(ctx, tx, "security_traffic", "id", v.MachineID, m.cfg.MaxTraffic)
 	})
+	if err == nil && receipt.Duplicate {
+		return receipt, nil
+	}
 	outcome := audit.OutcomeOK
 	if err != nil {
 		outcome = audit.OutcomeError
 	}
-	if auditErr := m.cfg.Audit.Record(ctx, "security.traffic", keyText, outcome, map[string]any{"machineId": v.MachineID, "category": v.Category, "duplicate": receipt.Duplicate}); auditErr != nil {
+	if auditErr := m.auditRoutine(ctx, v.MachineID, "security.traffic", keyText, outcome, map[string]any{"machineId": v.MachineID, "category": v.Category, "duplicate": receipt.Duplicate}); auditErr != nil {
 		return receipt, auditErr
 	}
 	return receipt, err

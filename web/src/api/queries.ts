@@ -29,6 +29,8 @@ export const qk = {
   resourceEvents: (ref: string) => ["resource", ref, "events"] as const,
   resourceOperations: (ref: string) => ["resource", ref, "operations"] as const,
   resourceOperation: (ref: string, id: string) => ["resource", ref, "operations", id] as const,
+  resourceGrants: (ref: string) => ["resource", ref, "grants"] as const,
+  resourceAgent: (ref: string) => ["resource", ref, "agent"] as const,
   resourceCapabilities: (ref: string) => ["resource", ref, "capabilities"] as const,
   resourceMaintenance: (ref: string) => ["resource", ref, "maintenance"] as const,
   timeline: (f: TimelineFilter = {}) => ["timeline", f.resource ?? "", f.kinds ?? [], f.from ?? "", f.to ?? ""] as const,
@@ -389,6 +391,35 @@ export const connectionsQuery = () =>
   queryOptions({
     queryKey: qk.connections(),
     queryFn: () => fetchAll((cursor) => unwrap(client.GET("/connections", { params: { query: { limit: 500, cursor } } }))),
+  });
+
+/**
+ * What the host grants a resource. Items the operator waits for are read
+ * again every few seconds, so a root command run in a terminal shows up here
+ * without a reload.
+ */
+export const resourceGrantsQuery = (ref: string) =>
+  queryOptions({
+    queryKey: qk.resourceGrants(ref),
+    queryFn: () => unwrap(client.GET("/resources/{resource}/grants", { params: { path: { resource: ref } } })),
+    refetchInterval: (query) => (query.state.data?.items.some((i) => i.state === "waiting") ? 5000 : false),
+    retry: false,
+  });
+
+/**
+ * The enrollment and connection state of a remote machine's agent. It is read
+ * again every few seconds while the machine waits for its first report, so the
+ * join command run on the machine shows up without a reload.
+ */
+export const agentQuery = (ref: string) =>
+  queryOptions({
+    queryKey: qk.resourceAgent(ref),
+    queryFn: () => unwrap(client.GET("/resources/{resource}/agent", { params: { path: { resource: ref } } })),
+    refetchInterval: (query) => {
+      const d = query.state.data;
+      return d && ((d.state === "pending" || d.state === "active") && !d.credential?.lastSeenAt) ? 3000 : 30_000;
+    },
+    retry: false,
   });
 
 /** Host files against this build; changes only when an administrator runs host apply, so it is read rarely. */

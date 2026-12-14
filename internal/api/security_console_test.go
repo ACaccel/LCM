@@ -69,6 +69,12 @@ func TestSecurityConsoleFiltersHandlingAndVersion(t *testing.T) {
 	if len(groups) != 1 || groups[0].(map[string]any)["count"] != float64(1) || groups[0].(map[string]any)["title"].(map[string]any)["code"] != "security.aideChanged" {
 		t.Fatalf("groups = %v", groups)
 	}
+	if other := x.call("GET", v1+"/security/incident-groups?machineId=machine-b", nil).want(200).obj()["items"].([]any); len(other) != 0 {
+		t.Fatalf("groups of another machine = %v", other)
+	}
+	if own := x.call("GET", v1+"/security/incident-groups?machineId=machine-a", nil).want(200).obj()["items"].([]any); len(own) == 0 {
+		t.Fatal("groups of the machine are missing")
+	}
 	x.call("GET", v1+"/security/incident-groups?state=firing", nil).wantError(400, "bad_request")
 }
 func TestSecuritySettingsListChannelKindsOnly(t *testing.T) {

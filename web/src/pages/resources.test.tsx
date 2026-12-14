@@ -74,7 +74,7 @@ function Where() {
 
 const where = () => document.querySelector("output")?.textContent;
 
-function setup(entry = "/resources") {
+function setup(entry = "/resources", extra: ResourceSummary[] = []) {
   const lists: URLSearchParams[] = [];
   const archives: URLSearchParams[] = [];
   const groups: Record<string, unknown>[] = [];
@@ -120,7 +120,7 @@ function setup(entry = "/resources") {
       lists.push(url.searchParams);
       const label = url.searchParams.getAll("label");
       const phase = url.searchParams.get("phase");
-      const items = all.filter((r) => (!phase || r.phase === phase) && label.every((l) => `${Object.keys(r.labels)[0]}=${Object.values(r.labels)[0]}` === l));
+      const items = [...all, ...extra].filter((r) => (!phase || r.phase === phase) && label.every((l) => `${Object.keys(r.labels)[0]}=${Object.values(r.labels)[0]}` === l));
       return jsonResponse({ items, nextCursor: null });
     }
     if (url.pathname === "/api/v1/resource-archives") {
@@ -198,6 +198,14 @@ describe("resource list", () => {
     // Services show the short commit; the others a dash.
     expect(within(row("api")).getByText("cb3347b")).toBeTruthy();
     expect(within(row("web")).queryByRole("code")).toBeNull();
+  });
+
+  it("marks a machine that reports through an agent as remote and leaves the local one alone", async () => {
+    setup("/resources", [summary("edge", "machine", { adapter: "agent" })]);
+    await screen.findByRole("link", { name: "edge" });
+    expect(within(row("edge")).getByText("遠端")).toBeTruthy();
+    expect(within(row("edge")).getByText("機器")).toBeTruthy();
+    expect(within(row("workstation")).queryByText("遠端")).toBeNull();
   });
 
   it("shows the latest deployment of a service and the usage of a machine", async () => {
@@ -372,22 +380,32 @@ describe("resource list", () => {
     expect(archives).toHaveLength(1);
   });
 
-  it("creates from a skeleton of the type chosen in the Create menu", async () => {
+  it("offers the wizard and the YAML import in the Create menu", async () => {
     setup();
     await screen.findByRole("link", { name: "web" });
     await userEvent.click(screen.getByRole("button", { name: "建立 ▾" }));
-    await userEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "路由器" }));
+    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["加入資源", "匯入 YAML 文件"]);
+    await userEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "加入資源" }));
+    expect(within(screen.getByRole("dialog")).getByText("要加入哪一種資源？")).toBeTruthy();
+    expect(where()).toBe("/resources?create=1");
+  });
+
+  it("imports a YAML document from a skeleton of the chosen type", async () => {
+    setup();
+    await screen.findByRole("link", { name: "web" });
+    await userEvent.click(screen.getByRole("button", { name: "建立 ▾" }));
+    await userEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "匯入 YAML 文件" }));
     const dialog = screen.getByRole("dialog");
-    expect((within(dialog).getByLabelText("型別") as HTMLSelectElement).value).toBe("router");
+    await userEvent.selectOptions(within(dialog).getByLabelText("型別"), "router");
     expect(within(dialog).getByText("A router")).toBeTruthy();
     expect((within(dialog).getByLabelText("Adapter") as HTMLSelectElement).value).toBe("xiaomi");
     await userEvent.click(within(dialog).getByRole("button", { name: "下一步" }));
     expect(within(dialog).getByText(/connection 名稱/)).toBeTruthy();
   });
 
-  it("still opens the create dialog from the old create address", async () => {
+  it("opens the wizard from the old create address", async () => {
     setup("/resources?create=1");
-    expect(await screen.findByRole("dialog")).toBeTruthy();
+    expect(within(await screen.findByRole("dialog")).getByText("要加入哪一種資源？")).toBeTruthy();
   });
 
   it("switches to the topology view in the same page and back", async () => {

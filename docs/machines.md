@@ -2,13 +2,13 @@ English | [繁體中文](zh-TW/machines.md)
 
 # Machines
 
-A machine is the Linux host that runs LCM, observed and (optionally) controlled by LCM. This page covers what is specific to machines: their configuration, observations, history, maintenance and restricted power requests. Identity, phases, archives, checks, relations and impact acknowledgement are shared by every resource type and described in [Resources](resources.md); the screens are in [Console](console.md#resource-detail).
+A machine is a Linux host observed by LCM: the host LCM runs on, which LCM can also control, or another Linux machine that reports through LCM's agent ([Remote machines](#remote-machines)). This page covers what is specific to machines: their configuration, observations, history, maintenance and restricted power requests. Identity, phases, archives, checks, relations and impact acknowledgement are shared by every resource type and described in [Resources](resources.md); the screens are in [Console](console.md#resource-detail).
 
 ## Overview
 
-A machine is a Resource with `type: machine` and `adapter: local`. It adds OS observations, bounded history, maintenance and restricted power requests to the shared resource model (see [Resources](resources.md#document)).
+A machine is a Resource with `type: machine` and `adapter: local` (the host LCM runs on) or `adapter: agent` (a remote machine). It adds OS observations, bounded history, maintenance and restricted power requests to the shared resource model (see [Resources](resources.md#document)).
 
-- Only one active local machine is allowed. A retired machine still occupies that slot until it is unmanaged.
+- Only one active local machine is allowed. A retired machine still occupies that slot until it is unmanaged. Any number of remote machines can exist besides it.
 - Basic monitoring needs no extra packages: it reads Linux `/proc`, `/sys` and filesystem calls, plus bounded `systemctl` queries for the units you select.
 - Journal collection uses the host's `journalctl`.
 - Full power control needs Linux with systemd and a separately installed helper. Registering a machine does not install or enable the helper (see [Maintenance and power requests](#maintenance-and-power-requests)).
@@ -337,10 +337,62 @@ lcm resource events @<immutable-id>
 - Archive reads stay subject to retention.
 - Reusing a name creates a separate incarnation with a new ID. A plain name selects the active machine and never combines its history with older ones.
 
+## Remote machines
+
+A remote machine is another Linux machine with systemd that reports to LCM through an agent: `lcm agent`, a subcommand of the same binary, installed by one root command on that machine ([Join another machine](install.md#join-another-machine)). Remote machines are observation only: LCM runs nothing on them and the agent accepts no commands.
+
+### Remote machine document
+
+A remote machine is a machine document with `adapter: agent`. Every configuration field works as on the local machine ([Configuration fields](#configuration-fields)). The agent receives the configuration with every answer of LCM and uses a changed document from its next observation on.
+
+```yaml
+apiVersion: lcm/v2
+kind: Resource
+metadata:
+  name: nas
+spec:
+  type: machine
+  adapter: agent
+  config:
+    units: [smbd.service]
+    journal: true
+```
+
+### Enrollment
+
+1. Create the document, then a join code: `lcm resource enroll nas` (add `--security` to install the security component as well). The command prints the root command for the machine. `lcm add machine nas --remote [--with security]` does both in one flow ([CLI](cli.md#lcm-add)).
+2. The code works once, for one hour. A new code cancels the previous open one. While the machine has an active credential no code is issued: revoke it first.
+3. Run the command as root on the machine. It downloads the agent binary from LCM, checks its SHA-256 before running it, trades the code for the machine's own credential and starts the `lcm-agent` service. The code reaches the agent through a pipe, never as a process argument ([Join another machine](install.md#join-another-machine)).
+4. `lcm resource agent nas` shows the state (`notEnrolled`, `pending`, `active` or `revoked`), the credential's last report, and the agent's version, platform and granted items. `versionMatches` tells whether the agent runs LCM's own build; a mismatch is a warning, not a health reason, and joining again installs the current build.
+
+The address in the command is LCM's address as the machine reaches it: `--server-url`, `LCM_AGENT_URL`, or the address the request came to ([Configuration](operations.md#components)). A loopback address is never taken from the request, because on the machine it would name the machine itself: an administrator who reaches LCM through an SSH tunnel passes the address explicitly.
+
+### The agent
+
+- The agent observes with the same bounded probes as the local machine and pushes one report per interval to LCM over HTTPS: the snapshot, the device identity hash and the journal events of the selected units.
+- It runs as a dynamic unprivileged user that may read the journal. Its credential is readable by root only; systemd hands it to the service.
+- While LCM is unreachable it keeps observing into a buffer of 120 reports and retries with backoff from 5 seconds to 5 minutes. When the buffer is full the oldest report is dropped and counted. Journal events are read again from the last accepted position, so a dropped report loses no journal event that is still in the journal.
+- A refused credential (revoked, or the machine unmanaged) makes it retry every 5 minutes.
+- `sudo /usr/local/lib/lcm-agent/lcm agent status` on the machine prints the delivery state: last report, last error, buffered and dropped reports, and whether the security relay listens ([Collectors on remote machines](security.md#collectors-on-remote-machines)).
+
+### Remote health and identity
+
+- Health follows the same rules as on the local machine. An agent that stops reporting makes the observations stale, so health becomes `unknown`, never `offline`.
+- A credential only ever reports for its own machine. Reports, history, events and retention share the local machine's storage and rules, except for the limits below.
+- LCM treats a report as input of an untrusted machine. It accepts coverage only for the fixed sources and the selected filesystems, interfaces and units, at most 16 KiB of encoded snapshot and 1,000 journal events per report.
+- A report whose observation is closer to the stored one than the reporting gap (half the interval, at least 5 seconds) is refused with 409 and dropped by the agent. Reports may arrive in a burst of 120 (the agent's buffer, delivered after an outage), then one per reporting gap; beyond that LCM answers 429 and the agent keeps the report and backs off. A boot ID change is accepted at most once a minute (429 otherwise), because every new boot adds a minute point and events. These counters are in memory, so a restart of LCM gives each machine a fresh burst.
+- A remote machine keeps at most 50,000 raw snapshots, 150,000 minute points and 50,000 events, fewer than the 200,000 of the local machine.
+- The first report after a join binds the device identity ([Device identity](#device-identity)). Every join clears the binding, so after a revoke a new join accepts reinstalled or replaced hardware; it takes the place of `rebind-identity`.
+- `observe`, maintenance, power requests and `rebind-identity` are unavailable on remote machines (reason `remoteObservationOnly`).
+
+### Revoking an agent
+
+`lcm resource revoke-agent nas --reason R --confirm nas` revokes the credential and cancels an open code; LCM refuses the agent's next request. Unmanaging the machine revokes it as well. To join the machine again, revoke, create a new code and run the new command. Removing the agent from the machine is described in [Removing a joined machine](install.md#removing-a-joined-machine).
+
 ## Optional tools
 
 Installing an external tool (lm-sensors, smartmontools, Netdata, node_exporter) adds no LCM connector or collector. LCM's Prometheus check queries the Prometheus API, not an exporter's `/metrics`.
 
 - Registering a machine performs no dependency check, journal-permission check, helper installation or real power operation.
 - LCM cannot monitor or notify while its own host is off. Independent external monitoring and reliable alert delivery need separate infrastructure.
-- SSH machines, cloud VMs, remote service execution, independent power-on and power-off evidence, hardware collectors and full monitoring integrations are roadmap items ([Roadmap](roadmap.md)).
+- Control of remote machines (maintenance, power), cloud VMs, remote service execution, independent power-on and power-off evidence, hardware collectors and full monitoring integrations are roadmap items ([Roadmap](roadmap.md)).

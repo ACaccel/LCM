@@ -146,7 +146,7 @@ describe("run list rows", () => {
       ]),
     );
     await screen.findByText(failed.error!);
-    const rows = screen.getAllByRole("listitem").filter((li) => li.classList.contains("run-row"));
+    const rows = [...document.querySelectorAll<HTMLElement>(".log-list > li:not(.log-head)")];
     expect(rows).toHaveLength(3);
     const folded = rows[0]!;
     expect(folded.textContent).toContain(s.runs.succeededTimes(3));

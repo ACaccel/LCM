@@ -13,6 +13,7 @@ flowchart LR
     UI[Web console / CLI / scripts] -->|REST, SSE| API[internal/api]
     Ext[Alertmanager, Uptime Kuma, Gatus, GitHub, heartbeats] -->|webhooks| API
     Col[security collector] -->|ingest| API
+    Agt[agent on a remote machine] -->|reports, relayed collector input| API
     API --> Res[resource store]
     API --> Cat[catalog + Manager]
     API --> Eng[engine]
@@ -62,7 +63,7 @@ flowchart LR
 | `config` | 環境變數與旗標設定、驗證、slog 設定。 |
 | `store` | SQLite，一條寫入連線加一個讀取連線池。`migrations/` 中編號的遷移在啟動時套用，較新的 schema 會被拒絕。`storetest` 為測試開啟暫存目錄中的資料庫。 |
 | `selfbackup` | LCM 自己的資料庫與 secret 檔案的備份，由伺服器本身以非特權寫出（[operations.md](operations.md#備份與還原)）。 |
-| `retention` | 跨元件的 retention，以有上限的 SQL 批次執行：文件版本與其引用、已結束的操作、登入失敗的稽核條目。 |
+| `retention` | 跨元件的 retention，以有上限的 SQL 批次執行：文件版本與其引用、已結束的操作、遠端機器的例行稽核條目、登入失敗的稽核條目。 |
 | `clock` | 可注入的時鐘（`Real`、`Fake`）與由時鐘驅動的 context 逾時；有到期或時間窗的程式碼都使用它，所以測試絕不 sleep。 |
 | `buildinfo` | 版本中繼資料。 |
 
@@ -74,6 +75,7 @@ flowchart LR
 | `audit` | 稽核日誌的寫入與讀取。 |
 | `secret` | 從檔案與環境變數解析 secret；值絕不記錄到日誌。 |
 | `message` | `Message`（代號、參數、英文文字），用於由用戶端翻譯的伺服器文字。 |
+| `enroll` | 遠端機器：一次性加入代碼、每台機器各自的 agent 憑證（只存雜湊、可撤銷）、加入指令，以及指令中 LCM 位址的規則。 |
 
 **資源與型別**
 
@@ -84,7 +86,7 @@ flowchart LR
 | `resource/operation` | 機器與路由器共用的持久化操作機制：在 idempotency key 下建立、以 compare-and-swap 儲存（在同一個 transaction 中寫入變更事件與稽核條目，並略過未變的列），以及結案被放棄的操作與 resolve 檢查。每個型別保有自己的送出與證據。 |
 | `catalog` | 服務型別：生命週期狀態機、部署、時間軸、群組動作。`Manager` 在持久化鎖下執行動作，並讓狀態與 runtime 一致（[services.md](services.md#生命週期狀態與動作)）。 |
 | `runtime` | 控制程序的 adapter（systemd、docker、compose、command、external，以及透過 deploy helper 的 managed），以及 `CapabilitiesOf`，即某個設定所支援的動作。 |
-| `machine` | 機器型別：身分、snapshot 與分鐘點、健康轉換、journal checkpoint、維護，以及持久化的電源操作。`observe` 有受限的唯讀 probe；`power` 有受限的特權協定與獨立的收據儲存。 |
+| `machine` | 機器型別：身分、snapshot 與分鐘點、健康轉換、journal checkpoint、維護，以及持久化的電源操作。也處理遠端機器的報告。`observe` 有受限的唯讀 probe；`local` 是觀測所在機器的 observer，由伺服器與 agent 共用；`power` 有受限的特權協定與獨立的收據儲存。 |
 | `router` | 路由器型別：每台路由器的觀測迴圈、原生健康，以及持久化的重新啟動操作。`xiaomi` 是路由器 web API 的 allowlist 用戶端；`xiaomitest` 是它的模擬器（[routers.md](routers.md)）。 |
 | `connection` | 載入並驗證主機連線檔案；文件可以指名連線，但不能擴大它們。 |
 | `maintenance` | 橫跨資源、服務與設定同步寫入的本機寫入閘門，會跨機器維護而持久保存，並由所有元件共用。 |
@@ -123,6 +125,7 @@ flowchart LR
 | `upgrademarker` | `<data dir>/host-upgrade.json` 的格式，這是 `lcm host upgrade` 留下、伺服器在啟動時讀取以把升級記錄為一次部署的無相依檔案。 |
 | `security` | 有上限的資安 incident 與流量、操作者處理、通知設定，持久化的通知 outbox，以及它的管道（`security/channels`）。 |
 | `securityhost` | 資安元件受限 helper 的型別化預覽、套用與查詢用戶端，以及持久化的 intent。 |
+| `agent` | 遠端機器的 agent（`lcm agent run`）：以 `machine/local` 觀測，暫存並以退避重試推送報告，並用機器的憑證轉送資安 collector 的輸入，collector 經由 systemd 建立、只有 root 與 collector 能使用的 Unix socket 送來。由 `hostsetup` 安裝（`lcm host join`）。 |
 
 **介面與交付**
 
@@ -236,6 +239,16 @@ lcm ALL=(root) NOPASSWD: LCM_UNITS
 - 路由器用戶端只呼叫固定的端點 allowlist，其中排除會回傳密碼的端點（[routers.md](routers.md#endpoint-與限制)）。
 - 路由器重新啟動與機器電源一樣，只接受管理員的直接請求。
 
+### 遠端機器 agent
+
+[遠端機器](machines.md#遠端機器)主動推送給 LCM；LCM 從不連進這些機器，agent 也不接受指令。
+
+- 加入指令帶有 agent 執行檔的 SHA-256，下載的檔案在執行前就會被核對。LCM 只把執行檔提供給 `LCM_AGENT_NETWORKS`（tailnet），且從不經由公開的 ingress 站台提供。
+- 加入代碼是隨機值（256 位元），只存雜湊，效期一小時且只能用一次。換到的憑證同樣只存雜湊。錯誤的代碼依用戶端位址限流。
+- 機器憑證只在 `/agent/*` 路由有效，API token 與 session 在這些路由一律無效，所以機器無法讀取或變更其他任何東西。每份報告與資安事件所屬的機器都取自憑證，不取自內容。
+- 在機器上，憑證只有 root 能讀；systemd 把它交給以無 capability 動態使用者執行的 agent。機器授予的項目（`monitor`、`security`）由 root 加入指令寫進 root 擁有的檔案，LCM 與文件都無法擴大。
+- 撤銷（或解除納管機器）後，LCM 立即拒絕該憑證。重新加入會清除機器的身分綁定。
+
 ### 驗證與 token 範圍
 
 - Admin 帳號只能從 CLI 建立（`lcm admin set-password`）；密碼以 argon2id 雜湊。
@@ -280,5 +293,10 @@ lcm ALL=(root) NOPASSWD: LCM_UNITS
 - 決策：投遞會把每個到期的通知送往所有已設定的管道（Konata、webhook），這些管道都在同一個 `security.Channel` 介面之後，每個管道至少送達一次：任何一個管道失敗，就全部重試。目的地與憑證來自主機的環境變數與 secret，不來自主控台或文件（[security.md](security.md#通知管道)）。
 - 原因：這樣新增目的地時，只需要一個管道實作、它的設定 key 與文件，不必改 outbox、狀態或主控台。被否決的替代方案：可在主控台編輯的目的地，因為文件與主控台不帶權限，而目的地含有憑證，會讓任何能登入的人改送資安警示。
 - 後果：接收端必須容忍重複，並依 incident id 與修訂去重。
+**遠端機器透過 agent 推送。**
+- 決策：遠端 Linux 機器執行 `lcm agent`（同一個執行檔），由一行 root 指令安裝，再以自己可撤銷的憑證透過 HTTPS 把觀測與轉送的資安事件推送給 LCM。LCM 不持有任何能連進機器的憑證（[machines.md](machines.md#遠端機器)）。
+- 原因：LCM 本身權限很高，這樣它就無法在其他機器上執行任何東西，而且由機器的管理者決定授予什麼。被否決的替代方案：LCM 以固定 host key 與受限 helper 透過 SSH 連線，這會讓 LCM 持有一把能對每台機器取得 shell 的金鑰。
+- 後果：遠端機器的控制（維護、電源）需要另外的管道；agent 停止時健康狀態顯示 `unknown`，不是 `offline`。
+
 - 決策：主控台把所有 UI 文字放在兩份有型別的字典中，英文與繁體中文，兩者必須逐 key 一致。伺服器從不送出本地化文字；它送出 `message.Message`（穩定的代號、參數，以及給 CLI、日誌與未知代號用的英文文字），已發佈的代號絕不改變意義。
 - 原因：`dictionaries.test.ts` 與 `server-codes.test.ts` 強制檢查完整性。被否決的替代方案：依 `Accept-Language` 在伺服器端翻譯，那會把 UI 用語放進 Go。

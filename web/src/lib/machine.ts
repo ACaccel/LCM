@@ -21,6 +21,11 @@ export function durationMs(text: unknown): number {
   return consumed === text ? ms : NaN;
 }
 
+/** Whether a resource is a machine that reports through its own agent; it is observed only, never controlled. */
+export function isRemote(r: Pick<ResourceDetail, "type" | "adapter">): boolean {
+  return r.type === "machine" && r.adapter === "agent";
+}
+
 /** The observation window of a machine or router document (`spec.config.staleAfter`). */
 export function staleAfterMs(r: Pick<ResourceDetail, "document">): number {
   return durationMs(r.document.spec.config?.["staleAfter"]);

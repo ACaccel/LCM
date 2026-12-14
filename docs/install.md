@@ -2,7 +2,7 @@ English | [繁體中文](zh-TW/install.md)
 
 # Install
 
-How to install LCM on a host, bring it up to date with `lcm host apply`, and remove it again. For running an installed host see [operations.md](operations.md); for the optional root components see [host-components.md](host-components.md); to move an existing host to another machine see [migration.md](migration.md). To try LCM on your own machine without a host installation see the [quick start](../README.md#quick-start).
+How to install LCM on a host, bring it up to date with `lcm host apply`, join other machines to it, and remove it again. For running an installed host see [operations.md](operations.md); for the optional root components see [host-components.md](host-components.md); to move an existing host to another machine see [migration.md](migration.md). To try LCM on your own machine without a host installation see the [quick start](../README.md#quick-start).
 
 Examples use `alice` as the operator account, `example.org` as the domain and `<svc>` as a managed service.
 
@@ -315,6 +315,58 @@ For a Konata relay:
 For Discord, store a webhook URL as a secret and set `notifyTarget: discord` and `notifySecret: <secret-name>` in the policy's `spec.params`.
 
 A configured destination whose secret is missing fails its notification node, and with it the run.
+
+## Join another machine
+
+Another Linux machine reports to LCM as a [remote machine](machines.md#remote-machines) once its administrator runs one root command that LCM prints. The machine needs systemd, `curl`, `sha256sum` and access to LCM's `tailscale serve` address; `--security` also needs Python 3 and a Debian or Ubuntu family system, like the [security component](host-components.md#security-component).
+
+1. In LCM, create the machine document with `adapter: agent` ([Remote machine document](machines.md#remote-machine-document)), then a join code: `lcm resource enroll <name>`, with `--security` to install the security component too. The code works once, for one hour.
+2. Review the printed command, `echo <code> | sudo sh -c '...'`. It downloads `lcm` from LCM into a temporary directory, checks the SHA-256 written in the command before running it, and runs `lcm host join`, which reads the code from standard input. `echo` is built into the shell, so the code never appears in a process's arguments, which every local user can read while the binary downloads, nor in sudo's log. Like any command line it is kept in your shell history, where the code is useless once used or expired.
+3. Run it on the machine. It ends when LCM has accepted the agent's first report, or after 60 seconds with the agent's last error.
+
+LCM serves the binary only to clients in `LCM_AGENT_NETWORKS`, the tailnet by default ([Configuration](operations.md#components)). Keep `/api/v1/agent/` off any public proxy.
+
+### What host join does
+
+`lcm host join` checks everything before it changes anything, and exchanges the code only after the checks pass. It refuses to run:
+
+- Without root, or on LCM's own host (`/etc/lcm/host.json` exists).
+- Without `systemctl` and `systemd-analyze`, or `python3` with `--security`.
+- When `/etc`, `/etc/systemd/system`, `/usr/local/lib` or an existing agent file is not owned by root.
+- When the machine is already joined to another LCM.
+
+The code is exchanged over HTTPS with the system's certificate authorities, without a proxy from the environment and without following redirects. Then it writes, all owned by root:
+
+| Path | Mode | Contents |
+|---|---|---|
+| `/etc/lcm-agent/` | 0755 | Configuration directory |
+| `/etc/lcm-agent/agent.json` | 0644 | LCM's address, the machine's ID and name, the relay socket and the granted items |
+| `/etc/lcm-agent/credential` | 0600 | The machine's credential |
+| `/etc/lcm-agent/relay-token` | 0600 | With `--security`: the token the collector uses for the agent's relay |
+| `/usr/local/lib/lcm-agent/lcm` | 0755 | The verified binary |
+| `/etc/systemd/system/lcm-agent.service` | 0644 | The agent's unit, checked with `systemd-analyze verify` before it is used |
+| `/etc/systemd/system/lcm-agent.socket` | 0644 | With `--security`: the relay socket's unit, checked the same way |
+
+- The unit runs `lcm agent run` as a dynamic user without capabilities, with a read-only system, the `systemd-journal` group, and the credential passed by systemd (`LoadCredential=`). Its state is in `/var/lib/lcm-agent`.
+- With `--security` it installs the security component with the collector sending to the agent's relay socket, `/run/lcm-agent/relay.sock`, which systemd creates for root and the collector's group only ([Collectors on remote machines](security.md#collectors-on-remote-machines)). No sudoers rule and no LCM environment file are written.
+- It enables and starts `lcm-agent` (and `lcm-agent.socket` with `--security`) and waits for the first report. With `--security` it also fails when the agent's relay is not listening; the agent keeps reporting in that case.
+
+The granted items (`monitor`, plus `security` with `--security`) are written to `agent.json`. LCM and documents cannot widen them; granting more means running a new join command. Running the same command again after a failure resumes with the installed credential, as long as it belongs to the same LCM.
+
+### Removing a joined machine
+
+On the machine:
+
+```sh
+sudo systemctl disable --now lcm-agent.socket lcm-agent.service   # without --security there is no socket; disable lcm-agent alone
+sudo /usr/local/lib/lcm-agent/lcm host security revert --apply   # only after a join with --security
+sudo rm -rf /etc/lcm-agent /usr/local/lib/lcm-agent /etc/systemd/system/lcm-agent.service /etc/systemd/system/lcm-agent.socket /var/lib/private/lcm-agent /var/lib/lcm-agent
+sudo systemctl daemon-reload
+```
+
+After a join with `--security`, the revert leaves what the component wrote since (`/var/lib/workstation-security`: reports and the transaction records, and Nginx's `/var/log/nginx/workstation-security.jsonl`), its `workstation-security` account and the installed packages ([Transactions and revert](host-components.md#transactions-and-revert)). Delete them by hand when the machine should be clean.
+
+In LCM, revoke the credential (`lcm resource revoke-agent <name> --reason <text> --confirm <name>`), then retire or unmanage the machine ([Revoking an agent](machines.md#revoking-an-agent)). Unmanaging revokes as well.
 
 ## Remote access
 

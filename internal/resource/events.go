@@ -58,19 +58,23 @@ func InsertEvent(ctx context.Context, tx *sql.Tx, e *Event) error {
 // first checks cheaply whether the ceiling can have been reached and
 // removes at most one batch; PruneObservations enforces the rest.
 func TrimEvents(ctx context.Context, tx *sql.Tx, resourceID string) error {
+	_, _, ceiling, err := ceilingsOf(ctx, tx, resourceID)
+	if err != nil {
+		return err
+	}
 	var lo, hi sql.NullInt64
 	if err := tx.QueryRowContext(ctx, `SELECT (SELECT MIN(id) FROM resource_events WHERE resource_id=?),(SELECT MAX(id) FROM resource_events WHERE resource_id=?)`,
 		resourceID, resourceID).Scan(&lo, &hi); err != nil {
 		return err
 	}
-	// IDs are unique, so IDs spanning fewer than maxEvents values belong to
-	// fewer than maxEvents events.
-	if !hi.Valid || hi.Int64-lo.Int64 < maxEvents {
+	// IDs are unique, so IDs spanning fewer than ceiling values belong to
+	// fewer events.
+	if !hi.Valid || hi.Int64-lo.Int64 < ceiling {
 		return nil
 	}
-	_, err := tx.ExecContext(ctx, `DELETE FROM resource_events WHERE id IN (SELECT id FROM resource_events WHERE resource_id=?
+	_, err = tx.ExecContext(ctx, `DELETE FROM resource_events WHERE id IN (SELECT id FROM resource_events WHERE resource_id=?
 		AND id < (SELECT id FROM resource_events WHERE resource_id=? ORDER BY id DESC LIMIT 1 OFFSET ?) ORDER BY id LIMIT ?)`,
-		resourceID, resourceID, maxEvents-1, pruneBatch)
+		resourceID, resourceID, ceiling-1, pruneBatch)
 	return err
 }
 

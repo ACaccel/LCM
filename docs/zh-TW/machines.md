@@ -2,13 +2,13 @@
 
 # 機器
 
-機器是執行 LCM 的 Linux 主機，由 LCM 觀測，也可以選擇性地由 LCM 控制。本頁說明機器特有的部分：設定、觀測、歷史、維護，以及受限的電源請求。身分、階段、封存、檢查、關係與影響確認是所有資源型別共用的，請見[資源](resources.md)；畫面操作請見[主控台](console.md#資源詳情)。
+機器是由 LCM 觀測的 Linux 主機：可以是 LCM 所在的主機（LCM 也能控制它），也可以是透過 LCM agent 回報的另一台 Linux 機器（[遠端機器](#遠端機器)）。本頁說明機器特有的部分：設定、觀測、歷史、維護，以及受限的電源請求。身分、階段、封存、檢查、關係與影響確認是所有資源型別共用的，請見[資源](resources.md)；畫面操作請見[主控台](console.md#資源詳情)。
 
 ## 概觀
 
-機器是 `type: machine`、`adapter: local` 的 Resource。它在共用的資源模型上加入 OS 觀測、有上限的歷史、維護與受限的電源請求（見[資源](resources.md#文件)）。
+機器是 `type: machine` 的 Resource，`adapter: local` 代表 LCM 所在的主機，`adapter: agent` 代表遠端機器。它在共用的資源模型上加入 OS 觀測、有上限的歷史、維護與受限的電源請求（見[資源](resources.md#文件)）。
 
-- 只允許一台啟用中的本機機器。已退役的機器在解除納管之前仍然占用這個名額。
+- 只允許一台啟用中的本機機器。已退役的機器在解除納管之前仍然占用這個名額。遠端機器則不限數量。
 - 基本監控不需要額外套件：讀取 Linux 的 `/proc`、`/sys` 與檔案系統呼叫，再加上針對你所選 unit 的有限 `systemctl` 查詢。
 - 日誌收集使用主機上的 `journalctl`。
 - 完整的電源控制需要使用 systemd 的 Linux，以及另外安裝的 helper。註冊機器不會安裝或啟用 helper（見[維護與電源請求](#維護與電源請求)）。
@@ -337,10 +337,62 @@ lcm resource events @<immutable-id>
 - 封存的讀取仍受保留期限限制。
 - 重複使用同一個名稱，會建立另一個擁有新 ID 的實體。單純的名稱選取的是啟用中的機器，絕不會把它的歷史與較舊的合併。
 
+## 遠端機器
+
+遠端機器是另一台使用 systemd 的 Linux 機器，透過 agent 回報給 LCM。agent 就是同一個執行檔的 `lcm agent` 子指令，由那台機器上的一行 root 指令安裝（[加入另一台機器](install.md#加入另一台機器)）。遠端機器只做觀測：LCM 不會在上面執行任何東西，agent 也不接受指令。
+
+### 遠端機器文件
+
+遠端機器就是 `adapter: agent` 的機器文件。每個設定欄位的效果都和本機機器相同（[設定欄位](#設定欄位)）。LCM 每次回應都會附上設定，agent 從下一次觀測起就採用變更後的文件。
+
+```yaml
+apiVersion: lcm/v2
+kind: Resource
+metadata:
+  name: nas
+spec:
+  type: machine
+  adapter: agent
+  config:
+    units: [smbd.service]
+    journal: true
+```
+
+### 加入流程
+
+1. 先建立文件，再建立加入代碼：`lcm resource enroll nas`（加上 `--security` 會一併安裝資安元件）。指令會印出要在那台機器上執行的 root 指令。`lcm add machine nas --remote [--with security]` 一次完成這兩步（[CLI](cli.md#lcm-add)）。
+2. 代碼只能用一次，效期一小時。建立新代碼會取消前一個尚未使用的代碼。機器還有有效憑證時不會發出代碼，必須先撤銷。
+3. 在那台機器上以 root 執行該指令。它會從 LCM 下載 agent 執行檔，執行前先核對 SHA-256，用代碼換取這台機器自己的憑證，再啟動 `lcm-agent` 服務。代碼經由管線交給 agent，不會成為程序參數（[加入另一台機器](install.md#加入另一台機器)）。
+4. `lcm resource agent nas` 顯示狀態（`notEnrolled`、`pending`、`active` 或 `revoked`）、憑證最後一次回報的時間，以及 agent 的版本、平台與已授予的項目。`versionMatches` 表示 agent 是否執行 LCM 自己的建置；不一致只是警告，不影響健康狀態，重新加入就會安裝目前的建置。
+
+指令中的位址是那台機器連到 LCM 用的位址：`--server-url`、`LCM_AGENT_URL`，未設定時用建立代碼那個請求所連到的位址（[設定](operations.md#元件)）。loopback 位址絕不取自請求，因為在那台機器上它指的是機器本身：透過 SSH 通道連到 LCM 的管理者要明確傳入位址。
+
+### Agent
+
+- agent 使用和本機機器相同的有上限探測進行觀測，每個間隔透過 HTTPS 推送一份報告給 LCM：快照、設備身分雜湊，以及所選 unit 的日誌事件。
+- 它以動態的無特權使用者執行，可以讀取日誌。憑證只有 root 能讀，由 systemd 交給服務。
+- LCM 無法連線時，它會繼續觀測並暫存最多 120 份報告，以 5 秒到 5 分鐘的退避時間重試。暫存滿了會丟掉最舊的報告並計數。日誌事件會從上次被接受的位置重新讀取，所以只要事件還在日誌裡，丟掉報告也不會遺失日誌事件。
+- 憑證被拒（已撤銷，或機器已解除納管）時，agent 每 5 分鐘重試一次。
+- 在那台機器上執行 `sudo /usr/local/lib/lcm-agent/lcm agent status` 會印出投遞狀態：最後一次回報、最後的錯誤、暫存與丟棄的報告數，以及資安 relay 是否在監聽（[遠端機器上的 collector](security.md#遠端機器上的-collector)）。
+
+### 遠端健康與身分
+
+- 健康判斷規則和本機機器相同。agent 停止回報後觀測會過期，健康狀態變成 `unknown`，不會變成 `offline`。
+- 一個憑證只能替自己的機器回報。報告、歷史、事件與保留規則都和本機機器共用同一套儲存，但有下列限制。
+- LCM 把報告視為不受信任機器的輸入。只接受固定來源，以及所選檔案系統、網路介面與 unit 的涵蓋狀態；每份報告最多 16 KiB 的編碼後快照與 1,000 個日誌事件。
+- 觀測時間與已儲存的觀測相距小於回報間隔（間隔的一半，至少 5 秒）的報告會以 409 拒絕，agent 會丟棄。報告可以一次湧入 120 份（agent 的暫存，離線後一併送出），之後每個回報間隔一份；超過時 LCM 回應 429，agent 保留報告並退避。boot ID 一分鐘內最多接受變更一次（否則 429），因為每個新的開機都會增加一個每分鐘資料點與事件。這些計數存在記憶體中，所以 LCM 重新啟動後每台機器會重新得到一次完整的湧入額度。
+- 遠端機器最多保留 50,000 筆原始快照、150,000 個每分鐘資料點與 50,000 個事件，少於本機機器的 200,000。
+- 加入後的第一份報告會綁定設備身分（[設備身分](#設備身分)）。每次加入都會清除綁定，所以撤銷後重新加入就能接受重灌或更換過的硬體，取代 `rebind-identity` 的角色。
+- 遠端機器不提供 `observe`、維護、電源請求與 `rebind-identity`（原因 `remoteObservationOnly`）。
+
+### 撤銷 agent
+
+`lcm resource revoke-agent nas --reason R --confirm nas` 會撤銷憑證並取消尚未使用的代碼，LCM 會拒絕 agent 的下一個請求。解除納管機器也會撤銷。要讓機器重新加入，先撤銷，再建立新代碼並執行新的指令。從機器上移除 agent 的步驟見[移除已加入的機器](install.md#移除已加入的機器)。
+
 ## 選用工具
 
 安裝外部工具（lm-sensors、smartmontools、Netdata、node_exporter）不會新增 LCM 的連接器或收集器。LCM 的 Prometheus 檢查查詢的是 Prometheus API，不是 exporter 的 `/metrics`。
 
 - 註冊機器不會做相依檢查、日誌權限檢查、helper 安裝，也不會執行真正的電源操作。
 - 主機本身關機時，LCM 無法監控或通知。獨立的外部監控與可靠的告警投遞，需要另外的基礎設施。
-- SSH 機器、雲端 VM、遠端服務執行、獨立的開機與關機證據、硬體收集器與完整的監控整合，都屬於 roadmap 項目（[Roadmap](roadmap.md)）。
+- 遠端機器的控制（維護、電源）、雲端 VM、遠端服務執行、獨立的開機與關機證據、硬體收集器與完整的監控整合，都屬於 roadmap 項目（[Roadmap](roadmap.md)）。

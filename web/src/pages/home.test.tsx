@@ -134,11 +134,16 @@ describe("home page", () => {
   });
 
   it("shows unhealthy resources with their reasons and the rest as chips", async () => {
-    setup(overview(), { generatedAt: "2026-11-01T12:00:00Z", items: [], truncated: false });
+    setup(overview({ resources: [card("api"), card("db", { health: "unknown" }), card("web", { health: "down" })] }), {
+      generatedAt: "2026-11-01T12:00:00Z",
+      items: [],
+      truncated: false,
+    });
     const unhealthy = await screen.findByLabelText(s.overview.resources.unhealthyFirst);
     expect(within(unhealthy).getByText("檢查 http 失敗")).toBeTruthy();
+    // A dot alone does not say what a warning color means, so only healthy chips go without a word.
     const chips = document.querySelectorAll(".resource-chips a");
-    expect([...chips].map((a) => a.textContent)).toEqual(["api", "db"]);
+    expect([...chips].map((a) => a.textContent)).toEqual(["api", `db ${s.health.unknown}`]);
   });
 
   it("acknowledges a security incident with a reason and the current version", async () => {

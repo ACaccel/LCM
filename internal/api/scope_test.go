@@ -27,6 +27,18 @@ var publicRoutes = map[string]bool{
 	"GET /api/v1/health":       true,
 	"GET /api/v1/openapi.yaml": true,
 	"POST /api/v1/auth/login":  true,
+	// Joining machines authenticate with a one-time code, and the binary
+	// is limited to the agent networks; their tests cover both.
+	"POST /api/v1/agent/join":             true,
+	"GET /api/v1/agent/binary/{platform}": true,
+}
+
+// agentRoutes accept a machine credential and nothing else: no token of
+// any scope and no session.
+var agentRoutes = map[string]bool{
+	"POST /api/v1/agent/report":           true,
+	"POST /api/v1/agent/security/events":  true,
+	"POST /api/v1/agent/security/traffic": true,
 }
 
 // authSelfRoutes decide authentication in the handler (signature or token)
@@ -109,6 +121,14 @@ func TestIngestTokenReachesOnlyIngestRoutes(t *testing.T) {
 			t.Errorf("%s anonymous = %d, want 401", pattern, w.Code)
 		}
 		w := x.probe(pattern, bearer(x.ingest))
+		if agentRoutes[pattern] {
+			for _, tok := range []string{x.admin, x.ingest} {
+				if w := x.probe(pattern, bearer(tok)); w.Code != http.StatusUnauthorized {
+					t.Errorf("%s with an API token = %d, want 401", pattern, w.Code)
+				}
+			}
+			continue
+		}
 		if ingestRoutes[pattern] {
 			if w.Code == http.StatusUnauthorized || w.Code == http.StatusForbidden || w.Code >= 500 {
 				t.Errorf("%s with ingest token = %d, want access", pattern, w.Code)

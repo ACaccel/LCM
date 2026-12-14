@@ -89,6 +89,19 @@ func (s *Server) routes() http.Handler {
 	handle("POST", v1+"/resources/{resource}/operations/{id}/resolve", admin(s.handleResolveOperation))
 	handle("GET", v1+"/connections", admin(s.handleListConnections))
 	handle("GET", v1+"/host/components", admin(s.handleHostComponents))
+	handle("POST", v1+"/onboarding/plan", admin(s.handleOnboardingPlan))
+	handle("GET", v1+"/resources/{resource}/grants", admin(s.handleResourceGrants))
+
+	// Remote machines. Administrators enroll and revoke; the agent routes
+	// accept a machine credential only, and join a one-time code.
+	handle("POST", v1+"/resources/{resource}/enrollments", admin(s.handleCreateEnrollment))
+	handle("GET", v1+"/resources/{resource}/agent", admin(s.handleAgentState))
+	handle("POST", v1+"/resources/{resource}/agent/revoke", admin(s.handleRevokeAgent))
+	handle("POST", v1+"/agent/join", s.handleAgentJoin)
+	handle("POST", v1+"/agent/report", s.requireAgent(s.handleAgentReport))
+	handle("POST", v1+"/agent/security/events", s.requireAgent(s.handleAgentSecurityEvent))
+	handle("POST", v1+"/agent/security/traffic", s.requireAgent(s.handleAgentSecurityTraffic))
+	handle("GET", v1+"/agent/binary/{platform}", s.handleAgentBinary)
 
 	// Security incident state is admin-only; collectors can only submit.
 	handle("POST", v1+"/hooks/security", ingest(s.handleSecurityHook))

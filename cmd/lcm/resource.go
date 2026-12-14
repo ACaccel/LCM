@@ -51,6 +51,13 @@ Commands:
                               other hardware (only while the identity reads changed)
   impact <name>               Show the resources that depend on this one or are
                               controlled through it
+  enroll <name>               Create a one-time join code for a remote machine and
+                              print the root command that joins it (--security grants
+                              the security item; --server-url overrides LCM's address)
+  agent <name>                Show a remote machine's agent: credential, last report,
+                              open join code
+  revoke-agent <name>         Revoke the machine's credential and cancel its open code
+                              (--reason, --confirm <name>); the agent stops reporting
   group-action <action>       Run a service action on the managed services matching
                               every --label (repeatable k=v; --type service), in
                               dependency order (dependents first for stop); stops
@@ -106,6 +113,9 @@ type resourceFlags struct {
 	// typ and labels select the services of group-action.
 	typ    string
 	labels map[string]string
+	// security and serverURL shape the join command of enroll.
+	security  bool
+	serverURL string
 }
 
 func (a *app) resource(ctx context.Context, args []string) error {
@@ -131,6 +141,8 @@ func (a *app) resource(ctx context.Context, args []string) error {
 	fs.BoolVar(&f.wait, "wait", false, "wait for an action to finish; exits with status 1 when it failed")
 	fs.BoolVar(&f.ackImpact, "acknowledge-impact", false, "accept the impact on dependents and control dependents of a disruptive action")
 	fs.StringVar(&f.typ, "type", "", "resource type of group-action (service)")
+	fs.BoolVar(&f.security, "security", false, "enroll only: the join command also installs the security component")
+	fs.StringVar(&f.serverURL, "server-url", "", "enroll only: LCM's address in the join command, https://host[:port] (default: the server's setting)")
 	f.labels = map[string]string{}
 	fs.Func("label", "label selector k=v of group-action (repeatable)", func(v string) error {
 		k, val, ok := strings.Cut(v, "=")
@@ -202,6 +214,9 @@ func (a *app) resource(ctx context.Context, args []string) error {
 		}
 		return fmt.Errorf("decode response: %w", err)
 	}
+	if pos[0] == "enroll" && f.format == "json" {
+		return a.printEnrollment(resp.Body)
+	}
 	if phaseChange {
 		// The response is the whole resource; the sibling write
 		// commands without an operation answer with one line.
@@ -228,6 +243,24 @@ func (a *app) resource(ctx context.Context, args []string) error {
 		return fmt.Errorf("power operation is %s; inspect the operation before taking further action", operationState)
 	}
 	return nil
+}
+
+// printEnrollment prints the join command of a new enrollment; -o yaml
+// prints the whole answer.
+func (a *app) printEnrollment(body []byte) error {
+	var en struct {
+		Resource   string `json:"resource"`
+		Command    string `json:"command"`
+		Enrollment struct {
+			ExpiresAt time.Time `json:"expiresAt"`
+		} `json:"enrollment"`
+	}
+	if err := json.Unmarshal(body, &en); err != nil || en.Command == "" {
+		return fmt.Errorf("server returned no join command")
+	}
+	_, err := fmt.Fprintf(a.stdout, "Run this once as root on the machine %s, before %s (the code works once):\n\n%s\n",
+		en.Resource, en.Enrollment.ExpiresAt.Local().Format(time.DateTime), en.Command)
+	return err
 }
 
 // printValue writes decoded JSON as indented JSON or YAML.
@@ -305,6 +338,9 @@ func resourceRequest(pos []string, f resourceFlags) (resourceCall, error) {
 	if command != "history" && (f.from != "" || f.to != "" || f.step != "") {
 		return fail("--from, --to and --step apply to history only")
 	}
+	if command != "enroll" && (f.security || f.serverURL != "") {
+		return fail("--security and --server-url apply to enroll only")
+	}
 	req := client.Request{Method: http.MethodGet, Path: client.Path("resources", name)}
 	var body map[string]any
 	write, power, enter, rebind, impact := false, false, false, false, ""
@@ -323,8 +359,20 @@ func resourceRequest(pos []string, f resourceFlags) (resourceCall, error) {
 				return fail(err.Error())
 			}
 		}
-	case "capabilities", "impact":
+	case "capabilities", "impact", "agent":
 		req.Path = client.Path("resources", name, command)
+	case "enroll":
+		req.Method, req.Path = http.MethodPost, client.Path("resources", name, "enrollments")
+		body = map[string]any{"security": f.security}
+		if f.serverURL != "" {
+			body["serverUrl"] = f.serverURL
+		}
+	case "revoke-agent":
+		req.Method, req.Path = http.MethodPost, client.Path("resources", name, "agent", "revoke")
+		if strings.TrimSpace(f.reason) == "" || f.confirm != name {
+			return fail("revoke-agent requires --reason and --confirm with the exact resource name")
+		}
+		body = map[string]any{"reason": f.reason}
 	case "operation", "resolve":
 		nargs = 3
 		if len(pos) != nargs || strings.TrimSpace(pos[2]) == "" {

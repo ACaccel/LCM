@@ -3,12 +3,17 @@ import { Link, useSearchParams } from "react-router";
 import { alertListQuery } from "../api/queries";
 import type { Alert } from "../api/types";
 import { ChipFilter } from "../components/chip-filter";
+import { LogList, LogRow } from "../components/log-list";
 import type { TimeRange } from "../components/range-switch";
-import { Empty, ErrorBox, Spinner, Tag } from "../components/ui";
+import { Empty, ErrorBox, Pill, Spinner, Tag } from "../components/ui";
 import { whenLabel } from "../lib/automation";
+import { docsUrl } from "../lib/docs";
 import { formatDateTime } from "../lib/format";
 import { severityView } from "../lib/status";
 import { s } from "../strings";
+
+// The API reference owns how external tools send alerts to LCM.
+const alertsGuide = docsUrl("docs/api.md#inbound-endpoints");
 
 const STATES = ["firing", "resolved", "all"] as const;
 type State = (typeof STATES)[number];
@@ -51,7 +56,7 @@ export function AlertsTab({ range }: { range: TimeRange }) {
 
   return (
     <>
-      <p className="meta">{s.alerts.help}</p>
+      <p className="meta">{s.alerts.about}</p>
       <ChipFilter<State>
         label={s.alerts.state}
         chips={STATES.map((x) => ({ value: x, label: s.alerts.states[x] ?? x }))}
@@ -67,40 +72,74 @@ export function AlertsTab({ range }: { range: TimeRange }) {
       />
       {q.isPending && <Spinner />}
       <ErrorBox error={q.error} onRetry={() => void q.refetch()} />
-      {q.data && rows.length === 0 && <Empty>{s.alerts.empty}</Empty>}
+      {q.data && rows.length === 0 && (
+        <Empty>
+          {s.alerts.empty}{" "}
+          <a href={alertsGuide} target="_blank" rel="noreferrer">
+            {s.alerts.emptyLink}
+          </a>
+        </Empty>
+      )}
       {rows.length > 0 && (
-        <ul className="audit-list">
+        <LogList
+          label={s.alerts.title}
+          columns="7.5em minmax(10em, 1.6fr) 13em minmax(8em, 1fr)"
+          expandable
+          heads={[s.alerts.heads.started, s.alerts.heads.alert, s.alerts.heads.state, s.alerts.heads.resource]}
+        >
           {rows.map((a) => {
             const view = severityView(a.severity);
             const labels = Object.entries(a.labels ?? {});
             return (
-              <li key={`${a.source}/${a.fingerprint}`} className="audit-row">
-                <span className={`dot d-${a.resolvedAt ? "idle" : view.tone === "neutral" ? "info" : view.tone}`} aria-hidden="true" title={view.label} />
-                <div className="main">
-                  <div>
-                    <b>{a.name}</b>{" "}
-                    {a.resource ? <Link to={`/resources/${encodeURIComponent(a.resource)}`}>{a.resource}</Link> : <span className="meta">{s.alerts.unmapped}</span>}{" "}
+              <LogRow
+                key={`${a.source}/${a.fingerprint}`}
+                cells={[
+                  <time key="t" dateTime={a.startedAt} title={formatDateTime(a.startedAt)}>
+                    {whenLabel(a.startedAt)}
+                  </time>,
+                  <>
+                    <b>{a.name}</b>
+                    {a.message && <span className="meta log-clip"> {a.message}</span>}
+                  </>,
+                  a.resolvedAt ? (
+                    <>
+                      <Pill view={{ tone: "neutral", icon: "–", label: s.alerts.states["resolved"]! }} title={view.label} />{" "}
+                      <span className="meta" title={formatDateTime(a.resolvedAt)}>
+                        {whenLabel(a.resolvedAt)}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Pill view={view} /> <span className="meta">{s.alerts.stillFiring}</span>
+                    </>
+                  ),
+                  <>
+                    {a.resource ? (
+                      <Link to={`/resources/${encodeURIComponent(a.resource)}`}>{a.resource}</Link>
+                    ) : (
+                      <span className="meta">{s.alerts.unmapped}</span>
+                    )}{" "}
                     <Tag>{a.source}</Tag>
-                  </div>
-                  {a.message && <div className="meta">{a.message}</div>}
-                  <div className="meta sub" title={formatDateTime(a.startedAt)}>
-                    {view.label} · {s.alerts.startedAt(whenLabel(a.startedAt))} · {a.resolvedAt ? s.alerts.resolvedAt(whenLabel(a.resolvedAt)) : s.alerts.stillFiring}
-                  </div>
-                  {labels.length > 0 && (
-                    <details className="audit-details">
-                      <summary>{s.alerts.labels}</summary>
-                      <div className="row tight">
-                        {labels.map(([k, v]) => (
-                          <Tag key={k}>{`${k}=${v}`}</Tag>
-                        ))}
-                      </div>
-                    </details>
-                  )}
-                </div>
-              </li>
+                  </>,
+                ]}
+                expand={
+                  a.message || labels.length > 0 ? (
+                    <>
+                      {a.message && <p>{a.message}</p>}
+                      {labels.length > 0 && (
+                        <div className="row tight">
+                          {labels.map(([k, v]) => (
+                            <Tag key={k}>{`${k}=${v}`}</Tag>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  ) : undefined
+                }
+              />
             );
           })}
-        </ul>
+        </LogList>
       )}
       {q.hasNextPage && (
         <button type="button" className="btn" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>

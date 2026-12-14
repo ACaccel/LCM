@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ACaccel/lcm/internal/enroll"
 	"github.com/ACaccel/lcm/internal/lock"
 	"github.com/ACaccel/lcm/internal/secret"
 )
@@ -65,13 +66,22 @@ const (
 	EnvPruneInterval             = "LCM_PRUNE_INTERVAL"
 	EnvGitHubWebhookSecret       = "LCM_GITHUB_WEBHOOK_SECRET" //nolint:gosec // names an environment variable, not a credential
 	EnvConnectionsFile           = "LCM_CONNECTIONS_FILE"
+	EnvHostConfig                = "LCM_HOST_CONFIG"
 	EnvTrustedProxies            = "LCM_TRUSTED_PROXIES"
+	EnvAgentURL                  = "LCM_AGENT_URL"
+	EnvAgentNetworks             = "LCM_AGENT_NETWORKS"
 )
+
+// DefaultAgentNetworks are the Tailscale address ranges: the binary agents
+// download is served to clients there only.
+var DefaultAgentNetworks = []string{"100.64.0.0/10", "fd7a:115c:a1e0::/48"}
 
 // Defaults.
 const (
-	DefaultListen     = "127.0.0.1:7800"
-	DefaultDataDir    = "./data"
+	DefaultListen  = "127.0.0.1:7800"
+	DefaultDataDir = "./data"
+	// DefaultHostConfig is where `lcm host` keeps the host configuration.
+	DefaultHostConfig = "/etc/lcm/host.json"
 	DefaultLogFormat  = "text"
 	DefaultLogLevel   = "info"
 	DefaultSessionTTL = 7 * 24 * time.Hour
@@ -192,7 +202,8 @@ type Config struct {
 	// document are kept; versions still in use are kept beyond it.
 	VersionKeep int
 	// OperationRetention is how long finished resource operations, security
-	// host operations and notification test episodes are kept.
+	// host operations, notification test episodes and the routine security
+	// intake audit entries of remote machine credentials are kept.
 	OperationRetention time.Duration
 	// FailedLoginKeep is how many failed-login audit entries are kept; the
 	// rest of the audit log is kept forever.
@@ -221,22 +232,34 @@ type Config struct {
 	// (routers and the like); empty means no connections. It is loaded and
 	// validated at startup by internal/connection.
 	ConnectionsFile string
+	// HostConfig is the root-owned host configuration LCM only reads, to
+	// show which grants the host has given; empty selects DefaultHostConfig.
+	HostConfig string
 
 	// TrustedProxies lists the CIDR prefixes (or single addresses) of
 	// reverse proxies whose X-Forwarded-For header names the client. Empty
 	// trusts no proxy: the peer address is the client.
 	TrustedProxies []string
+
+	// AgentURL is the address remote machines reach LCM at, placed in join
+	// commands; empty takes it from the request that creates the
+	// enrollment.
+	AgentURL string
+	// AgentNetworks are the client networks LCM's own binary is served to
+	// for joining machines.
+	AgentNetworks []string
 }
 
 // Default returns the configuration used when nothing is set.
 func Default() Config {
 	return Config{
-		Journalctl: "journalctl",
-		Listen:     DefaultListen,
-		DataDir:    DefaultDataDir,
-		LogFormat:  DefaultLogFormat,
-		LogLevel:   DefaultLogLevel,
-		SessionTTL: DefaultSessionTTL,
+		Journalctl:    "journalctl",
+		Listen:        DefaultListen,
+		DataDir:       DefaultDataDir,
+		LogFormat:     DefaultLogFormat,
+		LogLevel:      DefaultLogLevel,
+		SessionTTL:    DefaultSessionTTL,
+		AgentNetworks: append([]string(nil), DefaultAgentNetworks...),
 
 		Systemctl:            "systemctl",
 		Docker:               "docker",
@@ -396,8 +419,13 @@ func (c *Config) componentsFromEnv(getenv func(string) string) error {
 		}
 	}
 	str(&c.ConnectionsFile, EnvConnectionsFile)
+	str(&c.HostConfig, EnvHostConfig)
 	if v := getenv(EnvTrustedProxies); v != "" {
 		c.TrustedProxies = splitList(v)
+	}
+	str(&c.AgentURL, EnvAgentURL)
+	if v := getenv(EnvAgentNetworks); v != "" {
+		c.AgentNetworks = splitList(v)
 	}
 	return errors.Join(errs...)
 }
@@ -481,12 +509,18 @@ func (c *Config) RegisterFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.MemoryLimit, "memory-limit", c.MemoryLimit, "soft memory limit such as 40MiB, 0 or off to disable ("+EnvMemoryLimit+")")
 	fs.Func("automation", "on (default) or off: off keeps policy triggers, interrupted run recovery and config sync from running ("+EnvAutomation+")", c.setAutomation)
 	fs.StringVar(&c.PprofListen, "pprof-listen", c.PprofListen, "serve pprof on this loopback address, off when empty ("+EnvPprofListen+")")
+	fs.StringVar(&c.HostConfig, "host-config", c.HostConfig,
+		"host configuration LCM reads to show the grants of the host, default "+DefaultHostConfig+" ("+EnvHostConfig+")")
 	fs.StringVar(&c.ConnectionsFile, "connections-file", c.ConnectionsFile,
 		"YAML file of host-configured connections such as routers, none when empty ("+EnvConnectionsFile+")")
 	fs.StringVar(&c.GitHubWebhookSecret, "github-webhook-secret", c.GitHubWebhookSecret,
 		"name of the secret that verifies GitHub push webhooks ("+EnvGitHubWebhookSecret+")")
 	fs.Var(stringList{&c.TrustedProxies}, "trusted-proxies",
 		"comma-separated CIDR prefixes of reverse proxies whose X-Forwarded-For is trusted ("+EnvTrustedProxies+")")
+	fs.StringVar(&c.AgentURL, "agent-url", c.AgentURL,
+		"https address remote machines reach LCM at, for join commands; empty takes the request's ("+EnvAgentURL+")")
+	fs.Var(stringList{&c.AgentNetworks}, "agent-networks",
+		"comma-separated CIDR prefixes of clients that may download the agent binary ("+EnvAgentNetworks+")")
 }
 
 // RegisterDataDirFlag registers only the data directory flag, for commands
@@ -585,6 +619,20 @@ func (c Config) validateComponents() []error {
 	if _, err := c.TrustedProxyPrefixes(); err != nil {
 		errs = append(errs, err)
 	}
+	if _, err := c.AgentNetworkPrefixes(); err != nil {
+		errs = append(errs, err)
+	}
+	if c.AgentURL != "" {
+		if u, err := enroll.ParseServerURL(c.AgentURL); err != nil {
+			errs = append(errs, fmt.Errorf("agent url: %w", err))
+		} else if host, _, lerr := splitListen(c.Listen); lerr == nil && isLoopbackHost(host) && !isLoopbackHost(u.Hostname()) && len(c.TrustedProxies) == 0 {
+			// Machines reach a loopback-only server through a proxy, so
+			// every client address is the proxy's unless it is trusted:
+			// 20 wrong join codes would lock every machine out and the
+			// binary download would be refused to all of them.
+			errs = append(errs, fmt.Errorf("agent url %q: LCM listens on %s, so remote machines reach it through a reverse proxy; set %s to the proxy (for tailscale serve: 127.0.0.1/32,::1/128) so client addresses are read from X-Forwarded-For", c.AgentURL, c.Listen, EnvTrustedProxies))
+		}
+	}
 	if c.GitHubWebhookSecret != "" && !secret.ValidName(c.GitHubWebhookSecret) {
 		errs = append(errs, fmt.Errorf("github webhook secret %q: not a valid secret name", c.GitHubWebhookSecret))
 	}
@@ -618,13 +666,22 @@ func (c Config) validateComponents() []error {
 // TrustedProxyPrefixes parses TrustedProxies. A single address stands for
 // the prefix of just that address.
 func (c Config) TrustedProxyPrefixes() ([]netip.Prefix, error) {
+	return parsePrefixes("trusted proxies", c.TrustedProxies)
+}
+
+// AgentNetworkPrefixes parses AgentNetworks like TrustedProxyPrefixes.
+func (c Config) AgentNetworkPrefixes() ([]netip.Prefix, error) {
+	return parsePrefixes("agent networks", c.AgentNetworks)
+}
+
+func parsePrefixes(name string, list []string) ([]netip.Prefix, error) {
 	var out []netip.Prefix
-	for _, raw := range c.TrustedProxies {
+	for _, raw := range list {
 		p, err := netip.ParsePrefix(raw)
 		if err != nil {
 			a, aerr := netip.ParseAddr(raw)
 			if aerr != nil || a.Zone() != "" {
-				return nil, fmt.Errorf("trusted proxies: %q is not a CIDR prefix or IP address", raw)
+				return nil, fmt.Errorf("%s: %q is not a CIDR prefix or IP address", name, raw)
 			}
 			p = netip.PrefixFrom(a, a.BitLen())
 		}
@@ -642,6 +699,14 @@ func (c Config) Privilege() []string {
 		return []string{}
 	}
 	return fields
+}
+
+// HostConfigPath returns the effective host configuration file.
+func (c Config) HostConfigPath() string {
+	if c.HostConfig != "" {
+		return c.HostConfig
+	}
+	return DefaultHostConfig
 }
 
 // SecretsPath returns the effective secrets directory.

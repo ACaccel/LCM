@@ -6,6 +6,7 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -28,11 +29,13 @@ import (
 	"github.com/ACaccel/lcm/internal/connection"
 	"github.com/ACaccel/lcm/internal/deployhelper"
 	"github.com/ACaccel/lcm/internal/engine"
+	"github.com/ACaccel/lcm/internal/enroll"
 	"github.com/ACaccel/lcm/internal/events"
 	"github.com/ACaccel/lcm/internal/execx"
 	"github.com/ACaccel/lcm/internal/hostsetup"
 	"github.com/ACaccel/lcm/internal/lock"
 	"github.com/ACaccel/lcm/internal/machine"
+	"github.com/ACaccel/lcm/internal/machine/local"
 	"github.com/ACaccel/lcm/internal/machine/power"
 	"github.com/ACaccel/lcm/internal/maintenance"
 	"github.com/ACaccel/lcm/internal/model"
@@ -81,7 +84,9 @@ type options struct {
 	git             trigger.GitRunner
 	connectionTrust connection.TrustCheck
 	hostStatus      api.HostStatusFunc
+	hostConfig      hostConfigReader
 	commit          string
+	agentExecutable string
 
 	observers []engine.Observer
 }
@@ -143,6 +148,16 @@ func WithCommit(c string) Option { return func(o *options) { o.commit = c } }
 // they run on.
 func WithHostStatus(f api.HostStatusFunc) Option { return func(o *options) { o.hostStatus = f } }
 
+// WithHostConfig replaces the read of the host configuration behind the
+// grants LCM reports, for tests that cannot create root-owned files.
+func WithHostConfig(f func() (hostsetup.Config, error)) Option {
+	return func(o *options) { o.hostConfig = f }
+}
+
+// WithAgentExecutable replaces the running executable as the binary served
+// to joining machines, for tests.
+func WithAgentExecutable(path string) Option { return func(o *options) { o.agentExecutable = path } }
+
 // WithObservers adds engine observers next to the ones the app installs.
 func WithObservers(obs ...engine.Observer) Option {
 	return func(o *options) { o.observers = append(o.observers, obs...) }
@@ -154,6 +169,8 @@ type App struct {
 	Security     *security.Manager
 	SecurityHost *securityhost.Client
 	Machines     *machine.Manager
+	// Agents enrolls remote machines and holds their credentials.
+	Agents *enroll.Enroller
 	// Routers observes and reboots router resources through Connections,
 	// the host-configured connections.
 	Routers     *router.Manager
@@ -197,6 +214,7 @@ type App struct {
 	pprofListener net.Listener
 	pprofServer   *http.Server
 	api           *api.Server
+	agentBinary   *selfBinary
 	syncer        *monitorSyncer
 	follower      *catalog.Follower
 	releaser      *stateful.Releaser
@@ -352,16 +370,27 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err er
 
 	observer := o.machineObserver
 	if observer == nil {
-		observer = machineObserver{runner: machineRunner{runner: o.runner, systemctl: cfg.Systemctl, journalctl: cfg.Journalctl}, clock: clk}
+		observer = local.Observer{Runner: local.Runner{Runner: o.runner, Systemctl: cfg.Systemctl, Journalctl: cfg.Journalctl}, Clock: clk}
 	}
 	backend := o.machinePower
 	if backend == nil {
 		backend = machinePower{enabled: cfg.MachinePower, client: power.Client{Runner: o.runner}, runner: o.runner, pending: "/run/lcm-self-install.pending"}
 	}
+	if a.Agents, err = enroll.New(enroll.Config{DB: a.DB, Audit: a.Audit, Clock: clk}); err != nil {
+		return nil, err
+	}
 	a.Machines, err = machine.New(machine.Config{
 		DB: a.DB, Resources: a.Resources, Native: a.Monitor, Audit: a.Audit, Clock: clk, Gate: a.Maintenance,
 		Observer: observer, Power: backend, MaintenancePreflight: controllerUpdatePending, Log: log.With("component", "machine"),
 		OnEvent: func(e machine.Event) { publishObservation(a.Events, a.Resources, e) },
+		// An unmanaged remote machine must not keep a working credential.
+		Unmanaged: func(ctx context.Context, tx *sql.Tx, id string) error {
+			_, err := a.Agents.RevokeTx(ctx, tx, id, "machine unmanaged")
+			if errors.Is(err, enroll.ErrNothingToRevoke) || errors.Is(err, enroll.ErrNotAgent) {
+				return nil
+			}
+			return err
+		},
 	})
 	if err != nil {
 		return nil, err
@@ -556,17 +585,40 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err er
 	if err != nil {
 		return nil, fmt.Errorf("invalid configuration: %w", err)
 	}
+	agentNetworks, err := cfg.AgentNetworkPrefixes()
+	if err != nil {
+		return nil, fmt.Errorf("invalid configuration: %w", err)
+	}
+	executable := o.agentExecutable
+	if executable == "" {
+		executable = selfExecutable
+	}
+	if a.agentBinary, err = openSelfBinary(executable, currentPlatform()); err != nil {
+		// Remote machines can still report; only new joins need the binary.
+		log.Warn("own executable unavailable; remote machines cannot join", "error", err)
+	}
+	var agentBinary func() (*api.AgentBinary, error)
+	if a.agentBinary != nil {
+		agentBinary = a.agentBinary.load
+	}
 	info := buildinfo.Get()
+	hostConfig := o.hostConfig
+	if hostConfig == nil {
+		hostConfig = osHostConfig(cfg.HostConfigPath())
+	}
 	a.api = api.New(api.Deps{
 		TrustedProxies: proxies,
-		Machines:       a.Machines,
-		Connections:    a.Connections,
-		HostStatus:     withIngressStatus(o.hostStatus, helper),
-		Resources:      a.Resources,
-		ResourceTypes:  resourceTypes,
-		Security:       a.Security,
-		SecurityHost:   a.SecurityHost,
-		DB:             a.DB, Auth: a.Auth, Audit: a.Audit, Logger: log,
+		Agents:         a.Agents, AgentBinary: agentBinary, AgentURL: cfg.AgentURL, AgentNetworks: agentNetworks,
+		Build:         buildinfo.Info{Version: buildinfo.Get().Version, Commit: commit},
+		Machines:      a.Machines,
+		Connections:   a.Connections,
+		HostStatus:    withIngressStatus(o.hostStatus, helper),
+		Onboarding:    onboardHost{config: hostConfig, connections: a.Connections, machinePower: cfg.MachinePower, secretsDir: cfg.SecretsPath()},
+		Resources:     a.Resources,
+		ResourceTypes: resourceTypes,
+		Security:      a.Security,
+		SecurityHost:  a.SecurityHost,
+		DB:            a.DB, Auth: a.Auth, Audit: a.Audit, Logger: log,
 		Version: info.Version, CookieSecure: cfg.CookieSecure, Now: clk.Now, Clock: clk,
 		Catalog: a.Catalog, Manager: a.Manager, Monitor: a.Monitor, Engine: a.Engine, Triggers: a.Triggers,
 		Modules: a.Modules, State: a.State, Locks: a.Locks, Registry: a.Registry, Secrets: a.Secrets,
@@ -788,6 +840,9 @@ func (a *App) Close(ctx context.Context) error {
 		// when the hub closes.
 		if a.api != nil {
 			a.api.Close()
+		}
+		if a.agentBinary != nil {
+			_ = a.agentBinary.Close()
 		}
 		if a.Events != nil {
 			a.Events.Close()

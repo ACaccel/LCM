@@ -63,7 +63,9 @@ describe("RoutePanel", () => {
     expect(screen.getByRole("heading", { name: "路由" })).toBeTruthy();
     expect(screen.getByText("已套用")).toBeTruthy();
     expect(screen.getByText(/前綴 \+ socket.io\/ → 服務的 \/socket.io\//)).toBeTruthy();
-    expect(screen.getByText("由 nginx 直接回傳建置好的前端檔案，不經過服務的程式。")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "靜態檔案" })).toBeTruthy();
+    // Group headings say what a group is; no help paragraph repeats it.
+    expect(screen.queryByText(/由 nginx 直接回傳/)).toBeNull();
     expect(screen.getByText("完整內容").closest("details")?.textContent).toContain("default-src 'self'");
     // The site hash is a technical detail of the overview, not of this panel.
     expect(screen.queryByText("c".repeat(64))).toBeNull();

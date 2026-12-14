@@ -13,6 +13,7 @@ flowchart LR
     UI[Web console / CLI / scripts] -->|REST, SSE| API[internal/api]
     Ext[Alertmanager, Uptime Kuma, Gatus, GitHub, heartbeats] -->|webhooks| API
     Col[security collector] -->|ingest| API
+    Agt[agent on a remote machine] -->|reports, relayed collector input| API
     API --> Res[resource store]
     API --> Cat[catalog + Manager]
     API --> Eng[engine]
@@ -62,7 +63,7 @@ Package names below are directories of `internal/`. All code lives there except 
 | `config` | Environment and flag configuration, validation, slog setup. |
 | `store` | SQLite with one writer connection and a reader pool. Numbered migrations in `migrations/` are applied at startup, and a newer schema is rejected. `storetest` opens a temp-dir database for tests. |
 | `selfbackup` | Backups of LCM's own database and secret files, written by the server itself without privileges ([operations.md](operations.md#backup-and-restore)). |
-| `retention` | Cross-component retention as bounded SQL batches: document versions and their references, finished operations, failed-login audit entries. |
+| `retention` | Cross-component retention as bounded SQL batches: document versions and their references, finished operations, routine agent audit entries, failed-login audit entries. |
 | `clock` | Injectable clock (`Real`, `Fake`) and clock-driven context timeouts; code with expiry or time windows takes it so tests never sleep. |
 | `buildinfo` | Version metadata. |
 
@@ -74,6 +75,7 @@ Package names below are directories of `internal/`. All code lives there except 
 | `audit` | Audit log writer and reader. |
 | `secret` | Secret resolution from files and environment; values never logged. |
 | `message` | `Message` (code, parameters, English text) for server text that clients translate. |
+| `enroll` | Remote machines: one-time join codes, per-machine agent credentials (stored hashed, revocable), the join command and the rules for LCM's address in it. |
 
 **Resources and types**
 
@@ -84,7 +86,7 @@ Package names below are directories of `internal/`. All code lives there except 
 | `resource/operation` | Durable operation mechanics shared by machines and routers: creation under an idempotency key, compare-and-swap saves that write the change event and audit entry in the same transaction and skip unchanged rows, closing abandoned operations and resolve checks. Each type keeps its own submission and evidence. |
 | `catalog` | The service type: lifecycle state machine, deployments, timeline, group actions. The `Manager` performs actions under a durable lock and reconciles states with the runtimes ([services.md](services.md#lifecycle-states-and-actions)). |
 | `runtime` | Adapters that control processes (systemd, docker, compose, command, external, managed over the deploy helper) and `CapabilitiesOf`, the actions a configuration supports. |
-| `machine` | The machine type: identity, snapshots and minute points, health transitions, journal checkpoints, maintenance and durable power operations. `observe` has bounded read-only probes; `power` the restricted privileged protocol and independent receipt store. |
+| `machine` | The machine type: identity, snapshots and minute points, health transitions, journal checkpoints, maintenance and durable power operations, and the reports of remote machines. `observe` has bounded read-only probes; `local` the observer of the machine it runs on, shared by the server and the agent; `power` the restricted privileged protocol and independent receipt store. |
 | `router` | The router type: per-router observation loops, native health and durable reboot operations. `xiaomi` is the allowlisted client of the router's web API; `xiaomitest` its simulator ([routers.md](routers.md)). |
 | `connection` | Loads and validates the host connections file; documents name connections but cannot widen them. |
 | `maintenance` | The local write gate held across resource, service and config-sync writes, persisted across machine maintenance and shared by all components. |
@@ -123,6 +125,7 @@ Package names below are directories of `internal/`. All code lives there except 
 | `upgrademarker` | Format of `<data dir>/host-upgrade.json`, the dependency-free file `lcm host upgrade` leaves and the server consumes at start to record the upgrade as a deployment. |
 | `security` | Bounded security incidents and traffic, operator handling, notification settings, the durable notification outbox and its channels (`security/channels`). |
 | `securityhost` | Typed preview, apply and query client and durable intent for the security component's restricted helper. |
+| `agent` | The agent of a remote machine (`lcm agent run`): observes with `machine/local`, buffers and pushes reports with backoff, and relays the security collector, from a Unix socket systemd creates for root and the collector only, with the machine's credential. `hostsetup` installs it (`lcm host join`). |
 
 **Interfaces and delivery**
 
@@ -236,6 +239,16 @@ Network-reached resources (routers) use connections from the host's `LCM_CONNECT
 - The router client calls a fixed endpoint allowlist that excludes password-returning endpoints ([routers.md](routers.md#endpoints-and-limitations)).
 - Router reboots, like machine power, are direct administrator requests only.
 
+### Remote machine agents
+
+[Remote machines](machines.md#remote-machines) push to LCM; LCM never connects to them and the agent accepts no commands.
+
+- The join command carries the SHA-256 of the agent binary, so the download is checked before it runs. LCM serves the binary only to `LCM_AGENT_NETWORKS` (the tailnet) and never through the public ingress site.
+- A join code is random (256 bits), stored hashed, valid for one hour and usable once. Trading it yields a credential that is also stored only as a hash. Wrong codes are rate limited per client address.
+- Machine credentials work only on the `/agent/*` routes and API tokens and sessions never do, so a machine cannot read or change anything else. The machine of every report and security event comes from the credential, never from the body.
+- On the machine the credential is root-only; systemd hands it to the agent, which runs as a dynamic user without capabilities. What the machine grants (`monitor`, `security`) is written by the root join command into a root-owned file; LCM and documents cannot widen it.
+- Revoking (or unmanaging the machine) makes LCM refuse the credential at once. A new join clears the machine's identity binding.
+
 ### Authentication and token scopes
 
 - The admin account is created from the CLI only (`lcm admin set-password`); passwords are hashed with argon2id.
@@ -280,6 +293,11 @@ Choices that are costly to reverse, or that a maintainer would likely undo witho
 - Decision: delivery sends every due notification to all configured channels behind one `security.Channel` interface (Konata, webhook), at least once per channel: if any channel fails, all are retried. Destinations and credentials come from host environment variables and secrets, never from the console or documents ([security.md](security.md#notification-channels)).
 - Reason: a new destination then needs only a channel implementation, its configuration keys and docs, with no change to the outbox, status or console. Rejected alternative: console-editable destinations, because documents and the console carry no privileges and a destination holds credentials that would let anyone who can sign in redirect security alerts.
 - Consequence: receivers must tolerate repeats and deduplicate on the incident id and revision.
+
+**Remote machines push through an agent.**
+- Decision: a remote Linux machine runs `lcm agent` (the same binary), installed by one root command, and pushes observations and relayed security events to LCM over HTTPS with its own revocable credential. LCM holds no credential that reaches the machine ([machines.md](machines.md#remote-machines)).
+- Reason: LCM, a high-privilege system, then cannot run anything on other machines, and the machine's administrator decides what it grants. Rejected alternative: LCM connecting over SSH with a pinned host key and a restricted helper, which keeps a key with shell access to every machine in LCM.
+- Consequence: control of remote machines (maintenance, power) needs a channel of its own; a stopped agent shows as `unknown` health, not `offline`.
 
 **Translated text: dictionaries and message codes.**
 - Decision: the console keeps all UI text in two typed dictionaries, English and Traditional Chinese, that must match key for key. The server never sends localized text; it sends a `message.Message` (a stable code, parameters and English text for the CLI, logs and unknown codes), and a published code never changes meaning.

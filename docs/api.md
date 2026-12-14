@@ -77,6 +77,7 @@ Browsers authenticate with the session cookie `lcm_session`, set by `POST /auth/
 - Browser writes from another origin are refused with 403 `cross_origin`. Clients that send a bearer token and no `Origin` header are not affected.
 - Failed logins are rate limited per client address: 429 with `Retry-After`. Behind a reverse proxy, set `LCM_TRUSTED_PROXIES` so the client address is read from `X-Forwarded-For` ([install.md](install.md#remote-access)).
 - `GET /health` and `GET /openapi.yaml` are public.
+- Remote machine agents use their own credentials on their own routes ([Remote machine agents](#remote-machine-agents)).
 
 Who may do what, and how tokens and secrets are protected, is in [architecture.md](architecture.md#security-model).
 
@@ -96,6 +97,8 @@ Resources of every type live under `/resources`. `{resource}` in a path is the r
 | `/overview` | One response with what the console home shows: counts per type and health, resources needing attention (most urgent first), a day of hourly availability per resource, active runs, deployments since `since` (default 24 hours) and firing alerts. |
 | `/attention` | One list of what needs an operator across components ([console.md](console.md#home)). |
 | `/host/components` | Host component files compared with the running binary; read only ([operations.md](operations.md#component-status)). |
+| `/onboarding/plan` | `POST` a draft to get the document, its validation, the state of each management item and the root command that grants the rest; stores nothing ([resources.md](resources.md#adding-a-resource)). |
+| `/resources/{resource}/grants` | Management items of a resource and what the host grants; read only ([resources.md](resources.md#host-grants)). |
 
 ### Operations
 
@@ -142,7 +145,7 @@ Filter with the query parameters `resource`, `resourceId`, `policy`, `run` and `
 | `actor` | The actor name. |
 | `action` | The exact action, or a dotted prefix such as `service`. |
 | `target` | The exact target, such as a resource name. |
-| `routine` | `false` leaves out the security component's routine entries (`security.ingest`, `security.observe`, `security.traffic`); default `true`. |
+| `routine` | `false` leaves out the security component's routine entries (`security.ingest`, `security.observe`, `security.traffic`, `security.prune`); default `true`. |
 
 `GET /alerts` lists external alerts with `state=firing` (the default), `resolved` or `all`.
 
@@ -159,3 +162,22 @@ These endpoints feed LCM from outside. `ingest` tokens may call them; bodies are
 | `POST /hooks/security`, `POST /hooks/security/traffic` | Collector submissions of the security component ([security.md](security.md#collector-contract)). |
 
 Webhooks answer 503 with `Retry-After: 10` until startup recovery has finished, so they never start runs or watchers ahead of it.
+
+## Remote machine agents
+
+[Remote machines](machines.md#remote-machines) are enrolled by an administrator and then report through their agent.
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /resources/{resource}/enrollments` | Create a one-time join code for a managed machine with `adapter: agent`. Optional body `{"serverUrl": "https://...", "security": true}`. Answers 201 with `code` (returned only here), `enrollment` (`expiresAt`, one hour later), `serverUrl`, `binary` (`platform`, `sha256`, `size`) and `command`, the root command for the machine. 409 while the machine has an active credential. Audited. |
+| `GET /resources/{resource}/agent` | `state` (`notEnrolled`, `pending`, `active`, `revoked`), the newest `credential` (`createdAt`, `lastSeenAt`, `revokedAt`, `revokeReason`, and `agent`: `version`, `commit`, `platform`, `grants`, `dropped`), the open `enrollment`, LCM's own build as `server` (`version`, `commit`) and `versionMatches`: whether the agent runs that build (the commits when both are known, else the versions), `null` without a credential. |
+| `POST /resources/{resource}/agent/revoke` | Body `{"reason": "..."}`, at most 200 characters. Revokes the credential and cancels an open code; answers `credentialId` and `cancelled`. Audited. |
+
+The agent routes below accept only a machine credential (`Authorization: Bearer lcm_agent_...`). Sessions and API tokens are refused there, and a machine credential is refused everywhere else.
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /agent/join` | No credential. Body `{"code": "...", "agent": {...}}`. Trades the code for the machine's credential: 201 with `credential`, `machineId`, `machine`, `documentVersion` and `config`. An unknown, used or expired code answers 401; failures are rate limited per client address like logins. |
+| `POST /agent/report` | One observation report of the credential's machine. Answers the current `documentVersion` and `config`. 409 `version_conflict` means the document changed: `details` carries the new configuration. 409 `conflict` refuses a report that is not newer than the stored one, or closer to it than half the machine's interval (at least 5 seconds); the agent drops it. 429 `rate_limited` (with `Retry-After`) refuses reports that arrive faster than that rate beyond a burst of 120, and a boot ID that changes twice within a minute; the agent keeps the report and retries. 422 refuses coverage of unselected items and a snapshot over 16 KiB ([Remote health and identity](machines.md#remote-health-and-identity)). |
+| `POST /agent/security/events`, `POST /agent/security/traffic` | The [collector contract](security.md#collector-contract), for the credential's machine only ([Collectors on remote machines](security.md#collectors-on-remote-machines)). A credential may send a burst of 120 items, then two per second; beyond that answers 429 `rate_limited` with `Retry-After`. |
+| `GET /agent/binary/{platform}` | No credential. The running server's executable for its own platform (`linux-amd64`); other platforms answer 404. Served only to clients in `LCM_AGENT_NETWORKS` (403 otherwise, [operations.md](operations.md#components)); the join command checks the SHA-256. |

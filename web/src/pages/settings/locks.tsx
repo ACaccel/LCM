@@ -3,13 +3,12 @@ import { useState } from "react";
 import { client, unwrap } from "../../api/client";
 import { locksQuery, qk } from "../../api/queries";
 import type { LockInfo } from "../../api/types";
-import { ActionMenu } from "../../components/action-menu";
 import { ConfirmDialog } from "../../components/dialog";
+import { LogList, LogRow } from "../../components/log-list";
 import { StatusLine } from "../../components/status-line";
 import { Async } from "../../components/ui";
 import { formatDateTime, formatTime } from "../../lib/format";
 import { s } from "../../strings";
-import { About, ItemList, ItemRow } from "./rows";
 
 export function LocksPanel() {
   const q = useQuery(locksQuery());
@@ -34,33 +33,35 @@ export function LocksPanel() {
               <StatusLine tone="info" headline={s.settings.locks.count(items.length)} />
             )}
             {items.length > 0 && (
-              <ItemList label={s.settings.tabs.locks}>
+              <LogList
+                label={s.settings.tabs.locks}
+                columns="minmax(8em, 16em) auto auto auto auto"
+                heads={[s.settings.locks.name, s.settings.locks.owner, s.settings.locks.acquired, s.settings.locks.expires, ""]}
+                fit
+              >
                 {items.map((l) => (
-                  <ItemRow
+                  <LogRow
                     key={l.name}
-                    title={<code>{l.name}</code>}
-                    meta={<span title={formatDateTime(l.expiresAt)}>{s.settings.locks.expiresAt(formatTime(l.expiresAt))}</span>}
-                    actions={<ActionMenu compact items={[{ key: "release", label: s.settings.locks.release, danger: true, onSelect: () => setTarget(l) }]} />}
-                    details={
-                      <dl className="kv">
-                        <dt>{s.settings.locks.owner}</dt>
-                        <dd>
-                          <code>{l.owner}</code>
-                        </dd>
-                        <dt>{s.settings.locks.acquired}</dt>
-                        <dd>{formatDateTime(l.acquiredAt)}</dd>
-                        <dt>{s.settings.locks.expires}</dt>
-                        <dd>{formatDateTime(l.expiresAt)}</dd>
-                      </dl>
-                    }
+                    cells={[
+                      <code key="n">{l.name}</code>,
+                      <code key="o">{l.owner}</code>,
+                      <span key="a" title={formatDateTime(l.acquiredAt)}>
+                        {formatTime(l.acquiredAt)}
+                      </span>,
+                      <span key="e" title={formatDateTime(l.expiresAt)}>
+                        {formatTime(l.expiresAt)}
+                      </span>,
+                      <button key="r" type="button" className="btn small danger" onClick={() => setTarget(l)}>
+                        {s.settings.locks.release}
+                      </button>,
+                    ]}
                   />
                 ))}
-              </ItemList>
+              </LogList>
             )}
           </>
         )}
       </Async>
-      <About>{s.settings.locks.help}</About>
       {target && (
         <ConfirmDialog
           title={s.settings.locks.release}

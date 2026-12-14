@@ -14,8 +14,6 @@ import { TokensPanel } from "./tokens";
 
 afterEach(() => vi.unstubAllGlobals());
 
-const more = `${s.common.moreActions}`;
-
 function show(ui: ReactElement) {
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -43,7 +41,7 @@ const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 describe("tokens tab", () => {
   const token = (over: object) => ({ id: 1, name: "alerts", scope: "ingest", createdAt: ago(86_400_000), lastUsedAt: null, revokedAt: null, ...over });
 
-  it("starts with one sentence, folds revoked tokens and revokes only after a confirmation", async () => {
+  it("lists active tokens in one compact table, folds revoked ones and revokes only after a confirmation", async () => {
     const calls = serve({
       "/api/v1/tokens": [token({}), token({ id: 2, name: "ci", lastUsedAt: ago(120_000) }), token({ id: 3, name: "old", revokedAt: ago(1000) })],
     });
@@ -56,8 +54,11 @@ describe("tokens tab", () => {
     expect(within(main).queryByText("old")).toBeNull();
     expect(screen.getByText(s.settings.tokens.revokedGroup(1))).toBeTruthy();
 
-    await user.click(within(within(main).getAllByRole("listitem")[0]!).getByRole("button", { name: more }));
-    await user.click(screen.getByRole("menuitem", { name: s.settings.tokens.revoke }));
+    // Scope and last use are words; the revoke button sits in the row itself.
+    const first = within(main).getAllByRole("listitem")[0]!;
+    expect(first.textContent).toContain(s.settings.tokens.scopeShort["ingest"]!);
+    expect(first.textContent).toContain(s.settings.tokens.neverUsed);
+    await user.click(within(first).getByRole("button", { name: s.settings.tokens.revoke }));
     expect(calls).toEqual([]);
     const dialog = screen.getByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: s.settings.tokens.revoke }));
@@ -82,13 +83,15 @@ describe("sources tab", () => {
     ...over,
   });
 
-  it("says that everything is synced and keeps the full commit in the details", async () => {
+  it("shows each source as a card with its repository, branch and sync state open, and the full commit on hover", async () => {
     serve({ "/api/v1/config/sources": [source({}), source({ name: "extra", lastSyncAt: ago(60_000) })] });
     show(<SourcesPanel />);
     expect(await screen.findByText(s.settings.sources.count(2))).toBeTruthy();
     expect(screen.getByText(s.settings.sources.allSynced("3 分鐘前"))).toBeTruthy();
-    expect(screen.getAllByText("lcm-config").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("0123456").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("git@github.com:acme/lcm-config.git").length).toBe(2);
+    const commit = screen.getAllByText("0123456")[0]!;
+    expect(commit.getAttribute("title")).toBe("0123456789abcdef0123456789abcdef01234567");
+    expect(screen.getAllByText(s.settings.sources.syncedAgo("3 分鐘前")).length).toBeGreaterThan(0);
   });
 
   it("reports failures first and deletes only after a confirmation", async () => {
@@ -96,8 +99,9 @@ describe("sources tab", () => {
     const user = userEvent.setup();
     show(<SourcesPanel />);
     expect(await screen.findByText(s.settings.sources.failedCount(1))).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: more }));
-    await user.click(screen.getByRole("menuitem", { name: s.common.delete }));
+    // The failure and its message are on the card, not behind a disclosure.
+    expect(screen.getByText("auth failed")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: s.common.delete }));
     expect(calls).toEqual([]);
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: s.common.delete }));
     await waitFor(() => expect(calls).toEqual(["DELETE /api/v1/config/sources/main"]));
@@ -144,12 +148,19 @@ describe("ownership tab", () => {
     expect(screen.getByRole("button", { name: s.config.resolveGit })).toBeTruthy();
   });
 
-  it("releases ownership from the menu after a confirmation", async () => {
+  it("says in words that an item is in sync", async () => {
+    serve({ "/api/v1/config/ownership": [owned({}), owned({ name: "backup", drifted: true })] });
+    show(<OwnershipPanel />);
+    expect(await screen.findByText(s.settings.ownership.inSync)).toBeTruthy();
+    expect(screen.getByText(s.ownership.drifted)).toBeTruthy();
+    expect(screen.getAllByText(s.settings.ownership.kinds["Policy"]!).length).toBe(2);
+  });
+
+  it("releases ownership after a confirmation", async () => {
     const calls = serve({ "/api/v1/config/ownership": [owned({})] });
     const user = userEvent.setup();
     show(<OwnershipPanel />);
-    await user.click(await screen.findByRole("button", { name: more }));
-    await user.click(screen.getByRole("menuitem", { name: s.config.release }));
+    await user.click(await screen.findByRole("button", { name: s.config.release }));
     expect(calls).toEqual([]);
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: s.config.release }));
     await waitFor(() => expect(calls).toEqual(["DELETE /api/v1/config/ownership/policy/deploy"]));
@@ -162,8 +173,8 @@ describe("locks tab", () => {
     const user = userEvent.setup();
     show(<LocksPanel />);
     expect(await screen.findByText(s.settings.locks.count(1))).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: more }));
-    await user.click(screen.getByRole("menuitem", { name: s.settings.locks.release }));
+    expect(screen.getByText("run-1")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: s.settings.locks.release }));
     expect(calls).toEqual([]);
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: s.settings.locks.release }));
     await waitFor(() => expect(calls).toEqual(["DELETE /api/v1/locks/deploy%2Fweb"]));

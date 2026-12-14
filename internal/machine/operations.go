@@ -85,6 +85,8 @@ func (m *Manager) Capabilities(ctx context.Context, name string) ([]Capability, 
 	}
 	reason := ""
 	switch {
+	case r.Remote():
+		reason = resource.RemoteObservationOnly
 	case m.power == nil:
 		reason = resource.NoPowerHelper
 	case r.Phase != resource.PhaseManaged:
@@ -138,6 +140,9 @@ func (m *Manager) EnterMaintenance(ctx context.Context, name, reason string, exp
 	r, err := m.Get(ctx, name)
 	if err != nil {
 		return Maintenance{}, err
+	}
+	if r.Remote() {
+		return Maintenance{}, errRemote
 	}
 	if r.Version != expected {
 		return Maintenance{}, ErrConflict
@@ -321,6 +326,9 @@ func (m *Manager) Submit(ctx context.Context, name string, req resource.Operatio
 	}
 	if req.Confirm != r.Name {
 		return Operation{}, precondition("confirm the request with the exact resource name")
+	}
+	if r.Remote() {
+		return Operation{}, errRemote
 	}
 	hash := operation.RequestHash(r.ID, action, expected)
 	if prior, ok, err := m.ops.Replay(ctx, r.ID, key, hash); err != nil || ok {

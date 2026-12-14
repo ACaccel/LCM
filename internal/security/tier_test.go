@@ -2,6 +2,7 @@ package security
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"testing"
 	"time"
@@ -200,7 +201,7 @@ func TestGroupsCountIncidentsPerCondition(t *testing.T) {
 		f.clk.Advance(12 * time.Hour)
 	}
 	f.ingest(t, f.event("acct"))
-	groups, err := f.m.Groups(f.ctx, start, f.clk.Now().Add(time.Minute), "")
+	groups, err := f.m.Groups(f.ctx, start, f.clk.Now().Add(time.Minute), "", "")
 	if err != nil || len(groups) != 2 {
 		t.Fatalf("groups = %+v %v", groups, err)
 	}
@@ -210,11 +211,33 @@ func TestGroupsCountIncidentsPerCondition(t *testing.T) {
 	if g := groups[1]; g.Fingerprint != "backlog:audit" || g.Count != 3 || g.Recent != 1 || g.Firing != 0 || g.Latest.State != "resolved" {
 		t.Errorf("backlog group = %+v", g)
 	}
-	if only, _ := f.m.Groups(f.ctx, start, time.Time{}, string(TierSustained)); len(only) != 1 || only[0].Fingerprint != "backlog:audit" {
+	if only, _ := f.m.Groups(f.ctx, start, time.Time{}, string(TierSustained), ""); len(only) != 1 || only[0].Fingerprint != "backlog:audit" {
 		t.Errorf("tier filter = %+v", only)
 	}
-	if _, err = f.m.Groups(f.ctx, time.Time{}, time.Time{}, "loud"); err == nil {
+	if _, err = f.m.Groups(f.ctx, time.Time{}, time.Time{}, "loud", ""); err == nil {
 		t.Error("unknown tier accepted")
+	}
+	if own, _ := f.m.Groups(f.ctx, start, time.Time{}, "", "machine-a"); len(own) != 2 {
+		t.Errorf("groups of the machine = %+v", own)
+	}
+	if other, _ := f.m.Groups(f.ctx, start, time.Time{}, "", "machine-b"); len(other) != 0 {
+		t.Errorf("groups of another machine = %+v", other)
+	}
+	// The same condition on another machine is a group of its own.
+	if err = f.cfg.DB.Write(f.ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(f.ctx, `INSERT INTO resources(id,name,type,adapter,phase,version,created_at,updated_at) VALUES('machine-b','edge','machine','agent','managed',1,?,?)`, f.clk.Now().UnixMilli(), f.clk.Now().UnixMilli())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.m.IngestFor(f.ctx, "machine-b", Event{EventID: "g-b", MachineID: "machine-b", Source: "collector", Fingerprint: "backlog:audit", Status: "firing", Severity: "warning", Summary: "backlog", ObservedAt: f.clk.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if all, _ := f.m.Groups(f.ctx, start, time.Time{}, "", ""); len(all) != 3 {
+		t.Errorf("groups of two machines = %+v", all)
+	}
+	if other, _ := f.m.Groups(f.ctx, start, time.Time{}, "", "machine-b"); len(other) != 1 || other[0].Count != 1 || other[0].Latest.MachineID != "machine-b" {
+		t.Errorf("groups of the other machine = %+v", other)
 	}
 }
 

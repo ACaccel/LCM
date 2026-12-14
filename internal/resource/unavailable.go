@@ -21,6 +21,7 @@ const (
 	ReleaseOwnershipFirst     = "release Git ownership first"
 	OperationUnresolved       = "an unresolved operation already exists"
 	NoObserver                = "no observer is configured"
+	RemoteObservationOnly     = "a remote machine is observed through its agent only"
 	MaintenanceActive         = "maintenance is already active"
 	MaintenanceInactive       = "maintenance is not active"
 	IdentityNotChanged        = "the device identity has not changed"
@@ -78,6 +79,7 @@ var unavailableReasons = map[string]message.Message{
 	ReleaseOwnershipFirst:     message.New("action.releaseOwnershipFirst", ReleaseOwnershipFirst),
 	OperationUnresolved:       message.New("action.operationUnresolved", OperationUnresolved),
 	NoObserver:                message.New("action.noObserver", NoObserver),
+	RemoteObservationOnly:     message.New("action.remoteObservationOnly", RemoteObservationOnly),
 	MaintenanceActive:         message.New("action.maintenanceActive", MaintenanceActive),
 	MaintenanceInactive:       message.New("action.maintenanceInactive", MaintenanceInactive),
 	IdentityNotChanged:        message.New("action.identityNotChanged", IdentityNotChanged),

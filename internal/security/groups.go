@@ -9,8 +9,9 @@ import (
 // MaxGroups bounds one grouped listing.
 const MaxGroups = 200
 
-// IncidentGroup is every incident of one condition in a window: the
-// collector's 164 short backlogs of a month become one row with counts.
+// IncidentGroup is every incident of one condition on one machine in a
+// window: the collector's 164 short backlogs of a month become one row with
+// counts.
 type IncidentGroup struct {
 	Source      string `json:"source"`
 	Fingerprint string `json:"fingerprint"`
@@ -26,9 +27,10 @@ type IncidentGroup struct {
 }
 
 // Groups returns the conditions with incidents observed in [from, to),
-// most recently observed first. tier, when set, keeps one tier.
-func (m *Manager) Groups(ctx context.Context, from, to time.Time, tier string) ([]IncidentGroup, error) {
-	f := IncidentFilter{From: from, To: to, Tier: tier}
+// most recently observed first. tier, when set, keeps one tier and machineID
+// one machine, so the counts of a condition are that machine's own.
+func (m *Manager) Groups(ctx context.Context, from, to time.Time, tier, machineID string) ([]IncidentGroup, error) {
+	f := IncidentFilter{From: from, To: to, Tier: tier, MachineID: machineID}
 	if err := f.validate(); err != nil {
 		return nil, err
 	}
@@ -42,10 +44,11 @@ func (m *Manager) Groups(ctx context.Context, from, to time.Time, tier string) (
 	if tier != "" {
 		where, args = append(where, "tier=?"), append(args, tier)
 	}
+	where, args = appendScopeFilter(where, args, machineID, "")
 	args = append(args, MaxGroups)
 	rows, err := m.cfg.DB.Reader().QueryContext(ctx, `SELECT source,fingerprint,service,COUNT(*),SUM(observed_at>=?),SUM(state='firing'),MAX(seq),MAX(observed_at) AS latest
 		FROM security_incidents WHERE `+strings.Join(where, " AND ")+`
-		GROUP BY source,fingerprint,service ORDER BY latest DESC, MAX(seq) DESC LIMIT ?`, args...)
+		GROUP BY source,fingerprint,service,machine_id ORDER BY latest DESC, MAX(seq) DESC LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
 	}

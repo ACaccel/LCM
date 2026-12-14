@@ -60,12 +60,13 @@ function mount(entry = "/automation/policies") {
   return router;
 }
 
-const names = () => screen.getAllByRole("listitem").map((li) => li.querySelector(".name")?.textContent);
+const names = () => [...document.querySelectorAll(".card .card-head h3")].map((h) => h.textContent);
+const cardOf = (name: string) => screen.getByRole("link", { name }).closest(".card") as HTMLElement;
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("automation policies", () => {
-  it("lists a row per policy: failing first, running ones next, not enabled ones last", async () => {
+  it("lists a card per policy: failing first, running ones next, not enabled ones last", async () => {
     mount();
     await screen.findByRole("link", { name: "lcm-auto-deploy" });
     expect(names()).toEqual(["lcm-auto-deploy", "pleiades-backup", "health-alert", "konata-key-check"]);
@@ -73,34 +74,41 @@ describe("automation policies", () => {
 
   it("says in plain words what starts a policy and how its last run went", async () => {
     mount();
-    const bad = (await screen.findByRole("link", { name: "lcm-auto-deploy" })).closest("li")!;
+    await screen.findByRole("link", { name: "lcm-auto-deploy" });
+    const bad = cardOf("lcm-auto-deploy");
+    expect(bad.textContent).toContain(s.policies.states.failed);
     expect(bad.textContent).toContain(s.automation.trigger.git);
-    expect(bad.textContent).toContain(s.automation.lastRun(whenLabel(failedAt), s.runStatus.failed));
+    expect(bad.textContent).toContain(whenLabel(failedAt));
     expect(bad.textContent).not.toContain("trigger.git");
-    const backup = screen.getByRole("link", { name: "pleiades-backup" }).closest("li")!;
+    const backup = cardOf("pleiades-backup");
+    expect(backup.textContent).toContain(s.policies.states.lastRun(s.runStatus.succeeded));
     expect(backup.textContent).toContain(s.automation.trigger.daily("03:30"));
     expect(backup.textContent).toContain(s.automation.weekRuns(2));
-    const health = screen.getByRole("link", { name: "health-alert" }).closest("li")!;
+    const health = cardOf("health-alert");
+    expect(health.textContent).toContain(s.policies.states.enabled);
     expect(health.textContent).toContain(s.automation.trigger.signals.health);
     expect(health.textContent).toContain(s.automation.neverRun);
   });
 
   it("links a failing policy to its failed run and says so for one that is not enabled", async () => {
     mount();
-    const bad = (await screen.findByRole("link", { name: "lcm-auto-deploy" })).closest("li")!;
+    await screen.findByRole("link", { name: "lcm-auto-deploy" });
+    const bad = cardOf("lcm-auto-deploy");
     expect(within(bad).getByRole("link", { name: s.automation.viewFailure }).getAttribute("href")).toBe("/automation/runs/r-bad");
-    const draft = screen.getByRole("link", { name: "konata-key-check" }).closest("li")!;
-    expect(draft.textContent).toContain(s.automation.notEnabled(2));
+    const draft = cardOf("konata-key-check");
+    expect(draft.textContent).toContain(s.policies.states.draft);
+    expect(draft.textContent).toContain(s.policies.facts.draftVersion(2));
     expect(within(draft).queryByRole("img")).toBeNull();
     expect(within(draft).queryByRole("link", { name: s.automation.viewFailure })).toBeNull();
   });
 
   it("draws seven squares per policy, marking the days with a success or a failure", async () => {
     mount();
-    const backup = (await screen.findByRole("link", { name: "pleiades-backup" })).closest("li")!;
+    await screen.findByRole("link", { name: "pleiades-backup" });
+    const backup = cardOf("pleiades-backup");
     const cells = [...within(backup).getByRole("img", { name: s.automation.week.label }).querySelectorAll("i")];
     expect(cells.map((c) => c.className)).toEqual(["none", "none", "none", "none", "none", "ok", "ok"]);
-    const bad = screen.getByRole("link", { name: "lcm-auto-deploy" }).closest("li")!;
+    const bad = cardOf("lcm-auto-deploy");
     expect([...bad.querySelectorAll(".week i")].map((c) => c.className)).toEqual(["none", "none", "none", "bad", "none", "none", "none"]);
   });
 

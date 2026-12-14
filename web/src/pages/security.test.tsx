@@ -58,12 +58,12 @@ describe("security tabs", () => {
     }
   });
 
-  it("keeps the notification settings out of host protection", () => {
-    setup("/security/notifications");
-    expect(screen.getByRole("heading", { name: sec.notifications })).toBeTruthy();
-    cleanup();
-    setup("/security/host");
-    expect(screen.queryByRole("heading", { name: sec.notifications })).toBeNull();
+  it("does not repeat a tab's name as a heading under the tab bar", () => {
+    for (const tab of ["notifications", "host"]) {
+      cleanup();
+      setup(`/security/${tab}`);
+      expect(screen.queryByRole("heading", { name: sec.tabNotifications })).toBeNull();
+    }
   });
 
   it("keeps the incident deep link of the home page on the incidents tab", () => {

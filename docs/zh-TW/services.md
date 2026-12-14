@@ -258,7 +258,7 @@ MongoDB 的細節：
 
 ### 保留
 
-每次備份成功後，LCM 會要求 helper 套用 `keep`：最近 `daily` 天與 `weekly` 週（UTC）中，每一天、每一週最新的一組會保留，最新的一組一定保留，其餘移除。無法讀取的組絕不會被移除。備份紀錄（`GET /api/v1/resources/{name}/backups`、主控台分頁 *部署與備份*）在它們的組被移除之後，還會保留 `LCM_TIMELINE_RETENTION`（[console.md](console.md#資源詳情)）。
+每次備份成功後，LCM 會要求 helper 套用 `keep`：最近 `daily` 天與 `weekly` 週（UTC）中，每一天、每一週最新的一組會保留，最新的一組一定保留，其餘移除。無法讀取的組絕不會被移除。備份紀錄（`GET /api/v1/resources/{name}/backups`、主控台分頁 *管理*）在它們的組被移除之後，還會保留 `LCM_TIMELINE_RETENTION`（[console.md](console.md#資源詳情)）。
 
 ### 還原
 
