@@ -8,6 +8,8 @@
 
 ## 概觀
 
+標準安裝需要 Tailscale：console 透過 `tailscale serve` 發布在 tailnet 上。沒有 Tailscale 時請見[手動安裝](#手動安裝)與[遠端存取](#遠端存取)。
+
 `lcm host apply` 會在以 `tailscale serve` 發布 console 的 systemd 主機上安裝 LCM，之後由 LCM 自己從 `main` 部署自己。它安裝內嵌在二進位檔中的主機檔案（也就是 [`deploy/`](../../deploy/) 中經過審查的檔案），依據 root 擁有的[主機設定](#主機設定)執行，並且可以隨時重新執行。
 
 LCM 以無特權的系統帳號 `lcm` 執行。標準安裝只授予該帳號一個 root 指令：[`self-install`](#self-deploy)。
@@ -39,6 +41,97 @@ LCM 以無特權的系統帳號 `lcm` 執行。標準安裝只授予該帳號一
 | 資安元件 | `python3` 與 `apt` 存取權（它會安裝 `auditd` 和 `aide`） |
 | Deploy helper、typed backup | `postgres` 與 `mongodb` 來源需要 `pg_dump`/`pg_restore` 與 `mongodump`/`mongorestore`/`bsondump`（`sqlite` 與 `files` 不需要任何工具）；被管理服務的 `runtimes` 需要 runtime 目錄（例如 Node.js 目錄樹） |
 
+## 最小安裝
+
+這是到達可執行的 console 的最短路徑：有 self-deploy，沒有任何選用元件。需要[前置需求](#前置需求)，但不需要其中標明只有選用元件才需要的項目。
+
+1. 以 operator 身分建置。從經過審查的來源 clone LCM，並執行 `make build`。
+2. 以 root 安裝：
+
+   ```sh
+   sudo deploy/bootstrap.sh
+   ```
+
+   第一次執行時，它會以預設值寫入[主機設定](#主機設定)（`lcm host init`，operator 取自 `$SUDO_USER`），再安裝所有內容（`lcm host apply`）。先加 `--check` 可以看會有哪些變更。`host apply` 會在變更任何東西之前先驗證全部內容；驗證出錯時不會變更任何東西。`apply` 做了哪些事，列在[host apply 做了什麼](#host-apply-做了什麼)。
+3. 在 `apply` 詢問時設定 console 的管理員密碼，並記下第一個 API token 的位置（見[首次登入](#首次登入)）。
+4. 以 operator 身分建立 self-deploy 服務與 policy 的初始資料：
+
+   ```sh
+   deploy/seed.sh
+   ```
+
+   它從主機設定讀取 `repository`，套用 self-deploy 服務與 policy，並記錄第一次部署；細節見[安裝新主機](#安裝新主機)的步驟 5。
+5. 開啟 `https://<host>:9443`（`<host>` 是這個節點的 tailnet 名稱），以 `admin` 登入。
+6. 驗證：`sudo bin/lcm host status` 中每個元件都顯示 `up to date`，`curl http://127.0.0.1:7800/api/v1/health` 回傳 `{"status":"ok",...}`。
+
+此時 console 只列出 LCM 自己。接著依[安裝新主機](#安裝新主機)加入這台機器、被管理的服務與選用元件。
+
+## 安裝新主機
+
+從全新的機器到可運作的 console 的完整流程，包含 self-deploy 服務、選用元件與被管理的服務。步驟 1 到 5 就是[最小安裝](#最小安裝)，只是 `host init` 另外執行，以便帶入旗標；步驟 6 到 11 會註冊機器、部署服務並安裝選用元件，用不到的請略過。每個步驟都註明該用哪個帳號執行；root 只執行經過審查的 checkout 所建置的版本（見[重新執行與檢查](#重新執行與檢查)）。
+
+1. 以 operator 身分建置。從經過審查的來源 clone LCM，並執行 `make build`。
+2. 以 root 寫入主機設定：
+
+   ```sh
+   sudo bin/lcm host init --operator alice
+   ```
+
+   依主機需求加上 `--deploy`、`--backup-dir /var/backups/lcm-services`、`--backup-tool NAME=PATH`、`--runtime NAME=DIR` 與 `--ingress-domain`/`--ingress-email`（見 [Key](#key)）；每個旗標只用於它所指的選用元件。其他 ingress 設定之後用 `sudoedit /etc/lcm/host.json` 編輯。在步驟 10 之前，`components.security` 保持 `null`。檢查這份檔案。
+
+3. 先檢查會有哪些變更，再安裝：
+
+   ```sh
+   sudo bin/lcm host apply --check
+   sudo bin/lcm host apply
+   ```
+
+   `sudo deploy/bootstrap.sh` 會一次完成步驟 2 與 3，但只接受預設值或它列出的旗標（`--help`）。`host apply` 會在變更任何東西之前先驗證全部內容；驗證出錯時不會變更任何東西，請修正 `host.json` 後重新執行。`apply` 做了哪些事，列在[host apply 做了什麼](#host-apply-做了什麼)。
+
+4. 在 `apply` 詢問時設定 console 的管理員密碼，並記下第一個 API token 的位置（見[首次登入](#首次登入)）。
+5. 以 operator 身分建立 self-deploy 服務與 policy 的初始資料：
+
+   ```sh
+   deploy/seed.sh
+   ```
+
+   它會從主機設定（`LCM_HOST_CONFIG`，預設 `/etc/lcm/host.json`）讀取 `repository`，缺少或無效時會在變更任何東西之前停止。它會套用本機清單中選用的[僅監控服務](#僅監控服務)，套用 self-deploy 服務 [`deploy/lcm-self.service.yaml`](../../deploy/lcm-self.service.yaml)，在還沒有部署紀錄時記錄該儲存庫目前 `main` 的第一次部署（回復需要這筆紀錄），並套用 policy [`deploy/lcm-auto-deploy.yaml`](../../deploy/lcm-auto-deploy.yaml)。
+
+   兩份文件都以代入儲存庫後的渲染副本套用；追蹤中的檔案不會變動。除非你設定通知，否則這個 policy 不會傳送任何通知（見 [self-deploy 通知](#self-deploy-通知)）。`seed.sh` 可以重複執行；沒有變動的文件會維持不變。LCM 自己資料庫的備份不需要 seed 步驟：伺服器在第一次啟動時自行部署 policy `lcm-backup`（[operations.md](operations.md#自動備份)）。
+
+步驟 6 到 11 會加入機器、服務與選用元件。
+
+6. 用 `lcm apply -f workstation.yaml` 把這台主機註冊為機器（見 [machines.md](machines.md#註冊與設定)），並記下它的 immutable ID：`lcm get resources workstation -o json`，欄位 `id`。
+7. 對每個被管理的服務（需要 deploy helper），以 root 授權並放好它的機密：
+   1. `sudo bin/lcm host allow <svc> --port 3200 --runtime node24 --route /<svc>/ --check`，接著執行不帶 `--check` 的同一個指令（授權與路由；見 [host-components.md](host-components.md#deploy-helper)）。
+   2. 把服務的機密放進 `/etc/<svc>/env`（root:`<svc>` 0640，由 `allow` 建立為空檔），實例的機密放進 `/etc/<svc>/<instance>.env`。機密絕不放進文件或備份集。
+   3. 為 `postgres` 與 `mongodb` 來源建立空的資料庫與其使用者。
+
+8. 套用 Resource 與 Policy 文件。從 checkout 執行 `lcm apply -f <dir>`。
+9. 部署每個服務：`lcm resource action <svc> deploy --wait`。加上 `--version <commit>` 可以部署指定的 commit，而不是 branch 的最新版。第一次部署會寫入 unit、建置並啟動它。
+10. 選用元件：
+    - Ingress：用 `sudo bin/lcm host apply --check` 檢查產生的站台。網域解析到這台主機之後，用 `sudo bin/lcm host cert issue` 取得第一張憑證。要取代手工建立的 nginx 站台，請依 [host-components.md](host-components.md#ingress) 的切換流程處理。
+    - 資安元件：把 `components.security.machineId` 設為步驟 6 的 ID，然後執行 `sudo bin/lcm host apply --check` 與 `sudo bin/lcm host apply`。之後檢視主機，並在本機接受 AIDE 基準；`apply` 絕不會代為接受（見 [host-components.md](host-components.md#security-component)）。若這台主機上的其他專案在 LCM 之外保有 root 部署工具，請把它們的路徑列在 `components.security.watch.deploy`。
+11. 驗證：
+    - `sudo bin/lcm host status`：元件顯示 `up to date`（以一般使用者執行時，只有 root 能讀的檔案會顯示 `unknown`）。
+    - `lcm get resources`：服務為 `healthy`。
+    - `curl http://127.0.0.1:7800/api/v1/health` 回傳 `{"status":"ok",...}`。
+    - 每條路由都能以 HTTPS 回應。
+
+### host apply 做了什麼
+
+`host apply` 依序執行下列步驟，並為每個結果印出一行（見[重新執行與檢查](#重新執行與檢查)）：
+
+1. 建立 `lcm` 帳號與目錄，並在 `lcm.env` 不存在時寫入它。
+2. 複製工具鏈。離開工具鏈範圍的連結，以及不是 root 或 operator 擁有的項目都會被拒絕；複製的結果會先以 `lcm` 身分檢查，通過後才取代舊的。
+3. 只在尚未安裝時安裝二進位檔（`--replace-binary` 可強制安裝），接著安裝 `self-install`。
+4. 安裝 sudoers 規則，用 `visudo -c` 驗證，驗證失敗時會再移除。
+5. 安裝 unit，用 `systemd-analyze verify` 驗證；驗證失敗時會還原先前的 unit。
+6. 以 `lcm` 身分透過 HTTPS clone `work/lcm`，啟用並啟動服務（unit 有變動時會重新啟動），並等待最多 60 秒讓它回報健康。
+7. 安裝已啟用的選用元件：機器電源、deploy helper、ingress，最後是資安元件。
+8. 當 operator 的 `~/.config/lcm/token` 不存在時，建立一個管理員 API token，並由 operator 自己的行程把它寫到該處（權限 0600）。
+9. 最後加入 `tailscale serve` 的 handler。如果埠已被其他東西使用，就會拒絕。
+
 ### 安裝的檔案
 
 | 路徑 | 擁有者、權限 | 內容 |
@@ -52,6 +145,20 @@ LCM 以無特權的系統帳號 `lcm` 執行。標準安裝只授予該帳號一
 | `/etc/sudoers.d/lcm` | root 0440 | [`deploy/sudoers`](../../deploy/sudoers)：只讓 `lcm` 執行 `self-install /var/lib/lcm/work/lcm/bin/lcm` |
 | `/etc/systemd/system/lcm.service` | root 0644 | [`deploy/lcm.service`](../../deploy/lcm.service) |
 | `https://<host>:9443` | `tailscale serve` | 僅限 tailnet 的 HTTPS proxy，指向 `http://127.0.0.1:7800` |
+
+### 僅監控服務
+
+`seed.sh` 也可以註冊 LCM 只負責監看的服務。它讀取 `${LCM_SEED_INVENTORY:-$HOME/.config/lcm/seed-inventory}`；沒有這個檔案時不註冊任何服務。
+
+1. 把 [`deploy/seed-inventory.example`](../../deploy/seed-inventory.example) 複製到該路徑。
+2. 編輯它：每行一個項目，systemd unit 用 `service NAME UNIT_REGEX [HTTP_URL]`，docker 容器用 `container NAME CONTAINER [HTTP_URL]`。`#` 開頭為註解。
+3. 執行 `deploy/seed.sh`。它會在變更任何東西之前先驗證每個項目：名稱須符合 `^[a-z0-9-]{1,63}$` 且不是 `lcm`，不可重複，URL 須為不含憑證的 `http(s)://`。
+
+每個項目會成為一個 adapter 為 `external`、沒有 policy 的 service 資源。LCM 只監控它，所以 start、stop 與 restart 都停用（見 [services.md](services.md#runtime)）。
+
+- 符合 regex 的長時間執行 unit 會取得 critical 的 `systemd` 檢查；oneshot unit 則以其 timer 作為非 critical 的檢查。
+- 只有在 seed 當下該 URL 有回應時，才會加入 `http` 檢查。
+- 只有在 `lcm` 屬於 `docker` 群組時，才會加入 docker 檢查。Bootstrap 不會加入它，因為該群組等同 root。
 
 ## 主機設定
 
@@ -122,83 +229,6 @@ sudo bin/lcm host init --operator alice --deploy \
 
 - 每個路徑都是乾淨的絕對檔案路徑，檔名與其 key 相同，且位於 LCM、備份與服務的目錄樹之外。
 - 這項設定對整台主機有效。指定的工具會取代在 `/usr/bin` 與 `/usr/local/bin` 中搜尋的行為，當它不可信任時也不會退回搜尋。
-
-## 安裝新主機
-
-下列步驟會把一台全新的機器帶到可運作的 console，包含 self-deploy 服務、選用元件與被管理的服務。用不到的元件請略過對應步驟。每個步驟都註明該用哪個帳號執行；root 只執行經過審查的 checkout 所建置的版本（見[重新執行與檢查](#重新執行與檢查)）。
-
-1. 以 operator 身分建置。從經過審查的來源 clone LCM，並執行 `make build`。
-2. 以 root 寫入主機設定：
-
-   ```sh
-   sudo bin/lcm host init --operator alice
-   ```
-
-   依主機需求加上 `--deploy`、`--backup-dir /var/backups/lcm-services`、`--backup-tool NAME=PATH`、`--runtime NAME=DIR` 與 `--ingress-domain`/`--ingress-email`（見 [Key](#key)）。其他 ingress 設定之後用 `sudoedit /etc/lcm/host.json` 編輯。在步驟 11 之前，`components.security` 保持 `null`。檢查這份檔案。
-
-3. 先檢查會有哪些變更，再安裝：
-
-   ```sh
-   sudo bin/lcm host apply --check
-   sudo bin/lcm host apply
-   ```
-
-   `sudo deploy/bootstrap.sh` 會一次完成步驟 2 與 3。`host apply` 會在變更任何東西之前先驗證全部內容；驗證出錯時不會變更任何東西，請修正 `host.json` 後重新執行。`apply` 做了哪些事，列在[host apply 做了什麼](#host-apply-做了什麼)。
-
-4. 在 `apply` 詢問時設定 console 的管理員密碼，並記下第一個 API token 的位置（見[首次登入](#首次登入)）。
-5. 以 operator 身分建立 self-deploy 服務與 policy 的初始資料：
-
-   ```sh
-   deploy/seed.sh
-   ```
-
-   它會從主機設定（`LCM_HOST_CONFIG`，預設 `/etc/lcm/host.json`）讀取 `repository`，缺少或無效時會在變更任何東西之前停止。它會套用本機清單中選用的[僅監控服務](#僅監控服務)，套用 self-deploy 服務 [`deploy/lcm-self.service.yaml`](../../deploy/lcm-self.service.yaml)，在還沒有部署紀錄時記錄該儲存庫目前 `main` 的第一次部署（回復需要這筆紀錄），並套用 policy [`deploy/lcm-auto-deploy.yaml`](../../deploy/lcm-auto-deploy.yaml)。
-
-   兩份文件都以代入儲存庫後的渲染副本套用；追蹤中的檔案不會變動。除非你設定通知，否則這個 policy 不會傳送任何通知（見 [self-deploy 通知](#self-deploy-通知)）。`seed.sh` 可以重複執行；沒有變動的文件會維持不變。LCM 自己資料庫的備份不需要 seed 步驟：伺服器在第一次啟動時自行部署 policy `lcm-backup`（[operations.md](operations.md#自動備份)）。
-
-6. 用 `lcm apply -f workstation.yaml` 把這台主機註冊為機器（見 [machines.md](machines.md#註冊與設定)），並記下它的 immutable ID：`lcm get resources workstation -o json`，欄位 `id`。
-7. 對每個被管理的服務，以 root 授權並放好它的機密：
-   1. `sudo bin/lcm host allow <svc> --port 3200 --runtime node24 --route /<svc>/ --check`，接著執行不帶 `--check` 的同一個指令（授權與路由；見 [host-components.md](host-components.md#deploy-helper)）。
-   2. 把服務的機密放進 `/etc/<svc>/env`（root:`<svc>` 0640，由 `allow` 建立為空檔），實例的機密放進 `/etc/<svc>/<instance>.env`。機密絕不放進文件或備份集。
-   3. 為 `postgres` 與 `mongodb` 來源建立空的資料庫與其使用者。
-
-8. 套用 Resource 與 Policy 文件。從 checkout 執行 `lcm apply -f <dir>`。
-9. 部署每個服務：`lcm resource action <svc> deploy --wait`。加上 `--version <commit>` 可以部署指定的 commit，而不是 branch 的最新版。第一次部署會寫入 unit、建置並啟動它。
-10. 若啟用了 ingress，用 `sudo bin/lcm host apply --check` 檢查產生的站台。網域解析到這台主機之後，用 `sudo bin/lcm host cert issue` 取得第一張憑證。要取代手工建立的 nginx 站台，請依 [host-components.md](host-components.md#ingress) 的切換流程處理。
-11. 若使用資安元件，把 `components.security.machineId` 設為步驟 6 的 ID，然後執行 `sudo bin/lcm host apply --check` 與 `sudo bin/lcm host apply`。之後檢視主機，並在本機接受 AIDE 基準；`apply` 絕不會代為接受（見 [host-components.md](host-components.md#security-component)）。若這台主機上的其他專案在 LCM 之外保有 root 部署工具，請把它們的路徑列在 `components.security.watch.deploy`。
-12. 驗證：
-    - `sudo bin/lcm host status`：元件顯示 `up to date`（以一般使用者執行時，只有 root 能讀的檔案會顯示 `unknown`）。
-    - `lcm get resources`：服務為 `healthy`。
-    - `curl http://127.0.0.1:7800/api/v1/health` 回傳 `{"status":"ok",...}`。
-    - 每條路由都能以 HTTPS 回應。
-
-### host apply 做了什麼
-
-`host apply` 依序執行下列步驟，並為每個結果印出一行（見[重新執行與檢查](#重新執行與檢查)）：
-
-1. 建立 `lcm` 帳號與目錄，並在 `lcm.env` 不存在時寫入它。
-2. 複製工具鏈。離開工具鏈範圍的連結，以及不是 root 或 operator 擁有的項目都會被拒絕；複製的結果會先以 `lcm` 身分檢查，通過後才取代舊的。
-3. 只在尚未安裝時安裝二進位檔（`--replace-binary` 可強制安裝），接著安裝 `self-install`。
-4. 安裝 sudoers 規則，用 `visudo -c` 驗證，驗證失敗時會再移除。
-5. 安裝 unit，用 `systemd-analyze verify` 驗證；驗證失敗時會還原先前的 unit。
-6. 以 `lcm` 身分透過 HTTPS clone `work/lcm`，啟用並啟動服務（unit 有變動時會重新啟動），並等待最多 60 秒讓它回報健康。
-7. 安裝已啟用的選用元件：機器電源、deploy helper、ingress，最後是資安元件。
-8. 當 operator 的 `~/.config/lcm/token` 不存在時，建立一個管理員 API token，並由 operator 自己的行程把它寫到該處（權限 0600）。
-9. 最後加入 `tailscale serve` 的 handler。如果埠已被其他東西使用，就會拒絕。
-
-### 僅監控服務
-
-`seed.sh` 也可以註冊 LCM 只負責監看的服務。它讀取 `${LCM_SEED_INVENTORY:-$HOME/.config/lcm/seed-inventory}`；沒有這個檔案時不註冊任何服務。
-
-1. 把 [`deploy/seed-inventory.example`](../../deploy/seed-inventory.example) 複製到該路徑。
-2. 編輯它：每行一個項目，systemd unit 用 `service NAME UNIT_REGEX [HTTP_URL]`，docker 容器用 `container NAME CONTAINER [HTTP_URL]`。`#` 開頭為註解。
-3. 執行 `deploy/seed.sh`。它會在變更任何東西之前先驗證每個項目：名稱須符合 `^[a-z0-9-]{1,63}$` 且不是 `lcm`，不可重複，URL 須為不含憑證的 `http(s)://`。
-
-每個項目會成為一個 adapter 為 `external`、沒有 policy 的 service 資源。LCM 只監控它，所以 start、stop 與 restart 都停用（見 [services.md](services.md#runtime)）。
-
-- 符合 regex 的長時間執行 unit 會取得 critical 的 `systemd` 檢查；oneshot unit 則以其 timer 作為非 critical 的檢查。
-- 只有在 seed 當下該 URL 有回應時，才會加入 `http` 檢查。
-- 只有在 `lcm` 屬於 `docker` 群組時，才會加入 docker 檢查。Bootstrap 不會加入它，因為該群組等同 root。
 
 ## 首次登入
 

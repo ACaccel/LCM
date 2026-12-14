@@ -3063,7 +3063,7 @@ const msg: Record<string, (p: Params) => string> = {
     `${label(s.actionName, p.action)}${p.job ? ` ${p.job}` : ""}${p.instance ? ` instance ${p.instance}` : ""}: ${label(s.deployments.outcomes, p.outcome)}${p.version ? `, version ${p.version}` : ""}`,
   "timeline.check": (p) =>
     `Check ${p.check}: ${arrow(label(checkStatus, p.previous), label(checkStatus, p.status))}${p.message ? ` (${p.message})` : ""}`,
-  "timeline.health": (p) => `Health: ${arrow(label(s.health, p.previous), label(s.health, p.health))}`,
+  "timeline.health": (p) => `Health: ${arrow(p.previous === "unknown" ? "" : label(s.health, p.previous), label(s.health, p.health))}`,
   "timeline.alert": (p) => `Alert ${p.alert}: ${p.status === "firing" ? "firing" : p.status === "resolved" ? "resolved" : p.status}`,
   "timeline.route": (p) => `Route ${label(s.route.states, p.state).toLowerCase()}${p.message ? `: ${p.message}` : ""}`,
   "attention.runFailed": (p) => `The latest run of ${p.policy} failed`,

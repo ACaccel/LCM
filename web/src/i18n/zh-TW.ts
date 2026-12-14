@@ -3058,7 +3058,7 @@ const msg: Record<string, (p: Params) => string> = {
     `${label(s.actionName, p.action)}${p.job ? ` ${p.job}` : ""}${p.instance ? `實例 ${p.instance} ` : ""}${label(s.deployments.outcomes, p.outcome)}${p.version ? `，版本 ${p.version}` : ""}`,
   "timeline.check": (p) =>
     `檢查 ${p.check}：${arrow(label(checkStatus, p.previous), label(checkStatus, p.status))}${p.message ? `（${p.message}）` : ""}`,
-  "timeline.health": (p) => `健康狀態：${arrow(label(s.health, p.previous), label(s.health, p.health))}`,
+  "timeline.health": (p) => `健康狀態：${arrow(p.previous === "unknown" ? "" : label(s.health, p.previous), label(s.health, p.health))}`,
   "timeline.alert": (p) => `告警 ${p.alert}：${p.status === "firing" ? "觸發" : p.status === "resolved" ? "已恢復" : p.status}`,
   "timeline.route": (p) => `路由${label(s.route.states, p.state)}${p.message ? `：${p.message}` : ""}`,
   "attention.runFailed": (p) => `${p.policy} 最近一次執行失敗`,

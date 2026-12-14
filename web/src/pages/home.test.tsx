@@ -239,6 +239,14 @@ describe("home page", () => {
     expect(await screen.findByText(s.timeline.fold.deployedMany("web", 2, 0))).toBeTruthy();
   });
 
+  it("keeps the result and duration of a single deployment unbreakable and leaves a missing time empty", async () => {
+    setup(overview(), { generatedAt: "2026-11-01T12:00:00Z", items: [item({ since: "" })], truncated: false }, [deployEntry("2026-11-01T11:00:00Z", "cb3347be512f6eca")]);
+    const list = await screen.findByRole("list", { name: s.overview.attention.title });
+    expect(within(list).getAllByRole("listitem").find((li) => li.textContent?.includes("AIDE"))?.querySelector(".when")?.textContent).toBe("");
+    const today = (await screen.findByText(s.overview.today.title)).closest(".ui-card") as HTMLElement;
+    expect([...today.querySelectorAll(".home-today .nowrap")].length).toBeGreaterThan(0);
+  });
+
   it("offers to create the first resource when there are none", async () => {
     setup(overview({ types: [], resources: [], attention: [] }), { generatedAt: "2026-11-01T12:00:00Z", items: [], truncated: false });
     expect(await screen.findByText(s.overview.createFirst)).toBeTruthy();

@@ -97,7 +97,7 @@
 
 .rl-table .rl-act {
   display: inline-block;
-  max-width: 22ch;
+  max-width: 48ch;
   overflow: hidden;
   text-overflow: ellipsis;
   vertical-align: bottom;

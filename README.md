@@ -2,7 +2,15 @@ English | [繁體中文](docs/zh-TW/README.md)
 
 # LCM
 
-LCM is a self-hosted lifecycle control plane. It manages software services, the Linux workstation that runs the controller and network routers as one kind of object, the `lcm/v2` [Resource](docs/resources.md). It checks resources and performs deployments, rollbacks, restarts, backups and jobs from a web console, a CLI or policies. Relations between resources drive impact previews, acknowledgement of disruptive actions and ordered group actions. LCM ships as one Go binary with SQLite; Kubernetes is outside its scope.
+[![CI](https://github.com/ACaccel/LCM/actions/workflows/ci.yml/badge.svg)](https://github.com/ACaccel/LCM/actions/workflows/ci.yml) ![Go version](https://img.shields.io/github/go-mod/go-version/ACaccel/LCM) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+LCM is for one person or a small team who run a handful of services on their own Linux hosts. It gives you deploys, rollbacks, health checks, backups and automation in one web console (and a CLI), without Kubernetes.
+
+Technically, LCM is a self-hosted lifecycle control plane. It manages software services, the Linux workstation that runs the controller and network routers as one kind of object, the `lcm/v2` [Resource](docs/resources.md). It checks resources and performs deployments, rollbacks, restarts, backups and jobs from a web console, a CLI or policies. Relations between resources drive impact previews, acknowledgement of disruptive actions and ordered group actions. LCM ships as one Go binary with SQLite; Kubernetes is outside its scope.
+
+![The Overview page of the console: what needs attention, resource status and today's activity](docs/images/console-overview.png)
+
+![The Resources page of the console, listing services, machines and a router with their health](docs/images/console-resources.png)
 
 ## Status
 
@@ -22,7 +30,7 @@ Known limits:
 
 ## Quick start
 
-Requires Go 1.26 or newer (no cgo), and Node.js 24 to build the console.
+Requires Go 1.26 or newer (no cgo), and Node.js 24 to build the console. Install both from the official tarballs; the host install looks for them in `~/.local/go` and `~/.local/node` by default ([install.md](docs/install.md#prerequisites)).
 
 ```sh
 make build                       # bin/lcm, with the console embedded when Node is installed
@@ -30,11 +38,21 @@ bin/lcm admin set-password       # create the admin account (minimum 8 character
 bin/lcm serve                    # http://127.0.0.1:7800, data in ./data
 ```
 
-1. Open `http://127.0.0.1:7800` and log in as `admin`.
-2. Add a service with *+ Add resource* on *Resources* ([services.md](docs/services.md)), then attach a policy with *Apply template* on its overview ([policies.md](docs/policies.md#templates)).
+1. Open `http://127.0.0.1:7800` and log in as `admin`. The console starts empty: it shows nothing until you add a resource.
+2. Add your first service with *+ Add resource* on *Resources* ([services.md](docs/services.md)), then attach a policy with *Apply template* on its overview ([policies.md](docs/policies.md#templates)).
 3. For the CLI and scripts, create a token under *Settings > API and integrations*, or run `bin/lcm token create --name cli > token && chmod 600 token` ([cli.md](docs/cli.md#connection-and-authentication)).
 
-To run LCM on a real host, follow [docs/install.md](docs/install.md).
+To run LCM on a real host, follow [docs/install.md](docs/install.md), starting with its [minimal install](docs/install.md#minimal-install).
+
+## Development
+
+```sh
+make check   # format, vet, lint, tests and the console checks: run before finishing a change
+make web     # build the console into internal/webui/dist
+LCM_IT_E2E=1 go test ./internal/app -run TestRealScenarios -v -count=1   # opt-in end-to-end scenarios, about 90 s
+```
+
+The directory map and the repository rules are in [AGENTS.md](AGENTS.md).
 
 ## Documentation
 
@@ -56,3 +74,7 @@ To run LCM on a real host, follow [docs/install.md](docs/install.md).
 | [`internal/api/openapi.yaml`](internal/api/openapi.yaml) | The API v1 reference, also served at `GET /api/v1/openapi.yaml` |
 | [docs/architecture.md](docs/architecture.md) | Components, data flow, engine semantics, security model, key decisions |
 | [docs/roadmap.md](docs/roadmap.md) | Planned capabilities, priorities and completion criteria |
+
+## License
+
+LCM is released under the [MIT License](LICENSE).

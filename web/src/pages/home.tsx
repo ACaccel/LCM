@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { attentionQuery, overviewQuery, policiesQuery, runsQuery, timelineQuery } from "../api/queries";
 import { securityStatusQuery } from "../api/security";
@@ -49,6 +49,22 @@ const AREA_TAG: Record<HomeArea, string> = {
 
 const ACTION_LABEL = { view: t.attention.view, handle: t.attention.handle, viewRun: t.attention.viewRun } as const;
 
+/** Keeps each " · " detail of a story (result, duration) in one piece; only the first part may wrap inside. */
+function TitleSegments({ title }: { title: string }) {
+  const [head, ...rest] = title.split(" · ");
+  return (
+    <>
+      {head}
+      {rest.map((part, i) => (
+        <Fragment key={i}>
+          {" "}
+          <span className="nowrap">{`· ${part}`}</span>
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
 function ItemRow({ item, now, onDismiss }: { item: HomeItem; now: number; onDismiss: (item: HomeItem) => void }) {
   const since = item.since ? Date.parse(item.since) : NaN;
   return (
@@ -61,7 +77,7 @@ function ItemRow({ item, now, onDismiss }: { item: HomeItem; now: number; onDism
       </div>
       <Tag>{AREA_TAG[item.area]}</Tag>
       <span className="when muted small">
-        {item.area === "resource" ? <Duration ms={Number.isFinite(since) ? now - since : null} ongoing /> : <Time at={item.since} />}
+        {!item.since ? null : item.area === "resource" ? <Duration ms={Number.isFinite(since) ? now - since : null} ongoing /> : <Time at={item.since} />}
       </span>
       <Link className="btn small" to={item.href}>
         {ACTION_LABEL[item.action]}
@@ -185,7 +201,9 @@ function Today({ from }: { from: string }) {
             <li key={g.key}>
               <time dateTime={g.time}>{formatClock(g.time)}</time>
               <span className={`hdot ${g.tone}`} aria-hidden="true" />
-              <span className="what">{g.title}</span>
+              <span className="what">
+                <TitleSegments title={g.title} />
+              </span>
             </li>
           ))}
         </ul>

@@ -16,6 +16,11 @@ describe("server messages", () => {
     );
   });
 
+  it("shows only the new health when the previous one is unknown", () => {
+    expect(translate({ code: "timeline.health", params: { previous: "unknown", health: "healthy" }, message: "unknown -> healthy" })).toBe("健康狀態：健康");
+    expect(translate({ code: "timeline.health", params: { previous: "healthy", health: "down" }, message: "healthy -> down" })).toMatch(/^健康狀態：.+ → .+$/);
+  });
+
   it("translates the deploy helper steps of managed services", () => {
     expect(translate({ code: "step.stop", params: { runtime: "managed", name: "web", scope: "" }, message: "stop …" })).toBe(
       "停止 managed 服務 web（透過 deploy helper）",

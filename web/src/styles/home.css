@@ -70,8 +70,13 @@
 }
 
 .home-item > .status {
-  width: 3.6em;
+  width: 4.4em;
   flex: none;
+}
+
+/* English status words ("To handle", "Warning") are wider than the Chinese ones. */
+:lang(en) .home-item > .status {
+  width: 6.5em;
 }
 
 .home-item .what {
@@ -85,7 +90,8 @@
 }
 
 .home-item .when {
-  width: 7.5em;
+  flex: none;
+  min-width: 7.5em;
   text-align: right;
   white-space: nowrap;
 }

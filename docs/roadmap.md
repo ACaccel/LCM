@@ -8,6 +8,7 @@ What exists today is in the [README status](../README.md#status). Current behavi
 
 ## Near term: host platform follow-ups
 
+- **Demo mode.** A command that loads sample resources, policies and history into a throwaway data directory, so a new user sees a populated console without preparing a service. Priority: low. Done when one command starts a console with sample data that touches no real unit, host or secret, and removing the data directory removes it all.
 - **Multi-instance display.** An instance column in `lcm get`, and a paused marker on the checks of a stopped instance in the console checks tab.
 - **Backup worker account.** For MongoDB-source backups only, run the backup worker under an account other than the service's own. Today the service account can read the connection string in `backup.env` while the tool runs.
 - **Services with their own root helper.** First design and confirm an adapter and a unified operation protocol for service-owned helpers. Then move such services under LCM management.

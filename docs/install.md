@@ -8,6 +8,8 @@ Examples use `alice` as the operator account, `example.org` as the domain and `<
 
 ## Overview
 
+The standard installation requires Tailscale: the console is published on the tailnet with `tailscale serve`. Without Tailscale see [Manual install](#manual-install) and [Remote access](#remote-access).
+
 `lcm host apply` installs LCM on a systemd host whose console is published with `tailscale serve`, and lets LCM deploy itself from `main` afterwards. It installs the host files embedded in the binary (the reviewed files in [`deploy/`](../deploy/)) as described by the root-owned [host configuration](#host-configuration), and can be rerun at any time.
 
 LCM runs as the unprivileged system account `lcm`. The standard installation grants that account exactly one root command, [`self-install`](#self-deploy).
@@ -39,6 +41,97 @@ Needed only for optional components:
 | Security component | `python3` and `apt` access (it installs `auditd` and `aide`) |
 | Deploy helper, typed backups | `pg_dump`/`pg_restore` and `mongodump`/`mongorestore`/`bsondump` for `postgres` and `mongodb` sources (`sqlite` and `files` need nothing); runtime directories (for example a Node.js tree) for the `runtimes` of managed services |
 
+## Minimal install
+
+The shortest path to a running console with self-deploy and none of the optional components. It needs the [prerequisites](#prerequisites) except those listed for optional components.
+
+1. Build as the operator. Clone LCM from a reviewed source and run `make build`.
+2. Install, as root:
+
+   ```sh
+   sudo deploy/bootstrap.sh
+   ```
+
+   On the first run it writes the [host configuration](#host-configuration) with the defaults (`lcm host init`, operator taken from `$SUDO_USER`), then installs everything (`lcm host apply`). `--check` first shows what would change. `host apply` validates everything before it changes anything; on a validation error nothing is changed. What `apply` does is listed under [What host apply does](#what-host-apply-does).
+3. Set the console's admin password when `apply` asks, and note where the first API token went ([First login](#first-login)).
+4. Seed the self-deploy service and policy, as the operator:
+
+   ```sh
+   deploy/seed.sh
+   ```
+
+   It reads `repository` from the host configuration, applies the self-deploy service and policy, and records a first deployment; see [Install a new host](#install-a-new-host) step 5 for details.
+5. Open `https://<host>:9443`, where `<host>` is the node's tailnet name, and log in as `admin`.
+6. Verify: `sudo bin/lcm host status` reads `up to date` for every component, and `curl http://127.0.0.1:7800/api/v1/health` returns `{"status":"ok",...}`.
+
+The console then lists LCM itself and nothing else. Continue with [Install a new host](#install-a-new-host) to add the machine, managed services and optional components.
+
+## Install a new host
+
+The full path from a fresh machine to a running console with the self-deploy service, optional components and managed services. Steps 1 to 5 are the [Minimal install](#minimal-install) with `host init` run separately so that you can pass flags; steps 6 to 11 register the machine, deploy services and install optional components, so skip the ones you do not use. Run steps as the account noted at each step; root runs only a build of a reviewed checkout (see [Rerun and check](#rerun-and-check)).
+
+1. Build as the operator. Clone LCM from a reviewed source and run `make build`.
+2. Write the host configuration, as root:
+
+   ```sh
+   sudo bin/lcm host init --operator alice
+   ```
+
+   Add `--deploy`, `--backup-dir /var/backups/lcm-services`, `--backup-tool NAME=PATH`, `--runtime NAME=DIR` and `--ingress-domain`/`--ingress-email` as the host needs ([Keys](#keys)); each is only for the optional component it names. Edit the other ingress settings afterwards with `sudoedit /etc/lcm/host.json`. Leave `components.security` `null` until step 10. Review the file.
+
+3. Check what would change, then install:
+
+   ```sh
+   sudo bin/lcm host apply --check
+   sudo bin/lcm host apply
+   ```
+
+   `sudo deploy/bootstrap.sh` does steps 2 and 3 in one run, with its default or listed flags only (`--help`). `host apply` validates everything before it changes anything; on a validation error nothing is changed, so fix `host.json` and rerun. What `apply` does is listed under [What host apply does](#what-host-apply-does).
+
+4. Set the console's admin password when `apply` asks, and note where the first API token went ([First login](#first-login)).
+5. Seed the self-deploy service and policy, as the operator:
+
+   ```sh
+   deploy/seed.sh
+   ```
+
+   It reads `repository` from the host configuration (`LCM_HOST_CONFIG`, default `/etc/lcm/host.json`) and stops before changing anything when it is missing or invalid. It applies the optional [monitoring-only services](#monitoring-only-services) of a local inventory, applies the self-deploy service [`deploy/lcm-self.service.yaml`](../deploy/lcm-self.service.yaml), records a first deployment of the current `main` of that repository if there is none (a rollback needs one), and applies the policy [`deploy/lcm-auto-deploy.yaml`](../deploy/lcm-auto-deploy.yaml).
+
+   Both documents are applied as rendered copies with the repository substituted; the tracked files stay unchanged. The policy sends no notifications unless you configure them ([Self-deploy notifications](#self-deploy-notifications)). `seed.sh` can be rerun; unchanged documents stay unchanged. The backup of LCM's own database needs no seed step: the server deploys the policy `lcm-backup` itself at its first start ([operations.md](operations.md#self-backups)).
+
+Steps 6 to 11 add the machine, services and optional components.
+
+6. Register the host as a machine with `lcm apply -f workstation.yaml` (see [machines.md](machines.md#registration-and-configuration)) and note its immutable ID: `lcm get resources workstation -o json`, field `id`.
+7. For each managed service (needs the deploy helper), as root, grant it and put its secrets in place:
+   1. `sudo bin/lcm host allow <svc> --port 3200 --runtime node24 --route /<svc>/ --check`, then the same command without `--check` (grants and routes; see [host-components.md](host-components.md#deploy-helper)).
+   2. Put the service's secrets in `/etc/<svc>/env` (root:`<svc>` 0640, created empty by `allow`) and, for instances, `/etc/<svc>/<instance>.env`. Secrets never go into documents or backup sets.
+   3. Create the empty databases of `postgres` and `mongodb` sources, with their users.
+
+8. Apply the Resource and Policy documents. Run `lcm apply -f <dir>` from a checkout.
+9. Deploy each service: `lcm resource action <svc> deploy --wait`. Add `--version <commit>` to deploy a known commit instead of the branch head. The first deploy writes the unit, builds and starts it.
+10. Optional components:
+    - Ingress: check the rendered site with `sudo bin/lcm host apply --check`. When the domain resolves to this host, obtain the first certificate with `sudo bin/lcm host cert issue`. To replace a hand-made nginx site follow the cutover in [host-components.md](host-components.md#ingress).
+    - Security component: set `components.security.machineId` to the ID from step 6, then run `sudo bin/lcm host apply --check` and `sudo bin/lcm host apply`. Afterwards review the host and accept the AIDE baseline locally; `apply` never does (see [host-components.md](host-components.md#security-component)). If other projects on this host keep root deploy tooling outside LCM, list its paths in `components.security.watch.deploy`.
+11. Verify:
+    - `sudo bin/lcm host status`: components read `up to date` (as a plain user the root-only files read `unknown`).
+    - `lcm get resources`: services are `healthy`.
+    - `curl http://127.0.0.1:7800/api/v1/health` returns `{"status":"ok",...}`.
+    - Each route answers over HTTPS.
+
+### What host apply does
+
+`host apply` runs these steps in order and prints one line per result ([Rerun and check](#rerun-and-check)):
+
+1. Creates the `lcm` account and the directories, and writes `lcm.env` if it is missing.
+2. Copies the toolchains. Links that leave a toolchain and entries not owned by root or the operator are refused; the copy is checked as `lcm` before it replaces the previous one.
+3. Installs the binary, only when none is installed (`--replace-binary` forces it), then `self-install`.
+4. Installs the sudoers rule, validated with `visudo -c` and removed again when that fails.
+5. Installs the unit, verified with `systemd-analyze verify`; the previous unit is restored when that fails.
+6. Clones `work/lcm` over HTTPS as `lcm`, enables and starts the service (restarting it when the unit changed) and waits up to 60 s for health.
+7. Installs the enabled optional components: machine power, the deploy helper, ingress, then security.
+8. When `~/.config/lcm/token` of the operator is missing, creates an admin API token and has the operator's own process write it there (mode 0600).
+9. Adds the `tailscale serve` handler last. It refuses a port that something else uses.
+
 ### Installed files
 
 | Path | Owner, mode | Contents |
@@ -52,6 +145,20 @@ Needed only for optional components:
 | `/etc/sudoers.d/lcm` | root 0440 | [`deploy/sudoers`](../deploy/sudoers): lets `lcm` run exactly `self-install /var/lib/lcm/work/lcm/bin/lcm` |
 | `/etc/systemd/system/lcm.service` | root 0644 | [`deploy/lcm.service`](../deploy/lcm.service) |
 | `https://<host>:9443` | `tailscale serve` | Tailnet-only HTTPS proxy to `http://127.0.0.1:7800` |
+
+### Monitoring-only services
+
+`seed.sh` can also register services that LCM only watches. It reads `${LCM_SEED_INVENTORY:-$HOME/.config/lcm/seed-inventory}`; without that file it registers none.
+
+1. Copy [`deploy/seed-inventory.example`](../deploy/seed-inventory.example) to that path.
+2. Edit it: one entry per line, `service NAME UNIT_REGEX [HTTP_URL]` for systemd units or `container NAME CONTAINER [HTTP_URL]` for a docker container. `#` starts a comment.
+3. Run `deploy/seed.sh`. It validates every entry before it changes anything: names match `^[a-z0-9-]{1,63}$` and are not `lcm`, there are no duplicates, and URLs are `http(s)://` without credentials.
+
+Each entry becomes one service resource with adapter `external` and no policies. LCM only monitors it, so start, stop and restart are disabled (see [services.md](services.md#runtimes)).
+
+- Long-running units matching the regex get critical `systemd` checks; oneshot units are represented by their timer as non-critical checks.
+- An `http` check is added only when the URL answers at seed time.
+- The docker check is added only when `lcm` is in the `docker` group. Bootstrap does not add it, because that group is root-equivalent.
 
 ## Host configuration
 
@@ -122,83 +229,6 @@ The keys `extraPaths` and the instance keys `account`, `credentials`, `runtimeDi
 
 - Each path is a clean absolute file named like its key, outside LCM's, the backups' and the services' trees.
 - The setting is host-wide. A named tool is used instead of searching `/usr/bin` and `/usr/local/bin`, with no fallback when it cannot be trusted.
-
-## Install a new host
-
-These steps take a fresh machine to a running console with the self-deploy service, its optional components and managed services. Skip the steps for components you do not use. Run steps as the account noted at each step; root runs only a build of a reviewed checkout (see [Rerun and check](#rerun-and-check)).
-
-1. Build as the operator. Clone LCM from a reviewed source and run `make build`.
-2. Write the host configuration, as root:
-
-   ```sh
-   sudo bin/lcm host init --operator alice
-   ```
-
-   Add `--deploy`, `--backup-dir /var/backups/lcm-services`, `--backup-tool NAME=PATH`, `--runtime NAME=DIR` and `--ingress-domain`/`--ingress-email` as the host needs ([Keys](#keys)). Edit the other ingress settings afterwards with `sudoedit /etc/lcm/host.json`. Leave `components.security` `null` until step 11. Review the file.
-
-3. Check what would change, then install:
-
-   ```sh
-   sudo bin/lcm host apply --check
-   sudo bin/lcm host apply
-   ```
-
-   `sudo deploy/bootstrap.sh` does steps 2 and 3 in one run. `host apply` validates everything before it changes anything; on a validation error nothing is changed, so fix `host.json` and rerun. What `apply` does is listed under [What host apply does](#what-host-apply-does).
-
-4. Set the console's admin password when `apply` asks, and note where the first API token went ([First login](#first-login)).
-5. Seed the self-deploy service and policy, as the operator:
-
-   ```sh
-   deploy/seed.sh
-   ```
-
-   It reads `repository` from the host configuration (`LCM_HOST_CONFIG`, default `/etc/lcm/host.json`) and stops before changing anything when it is missing or invalid. It applies the optional [monitoring-only services](#monitoring-only-services) of a local inventory, applies the self-deploy service [`deploy/lcm-self.service.yaml`](../deploy/lcm-self.service.yaml), records a first deployment of the current `main` of that repository if there is none (a rollback needs one), and applies the policy [`deploy/lcm-auto-deploy.yaml`](../deploy/lcm-auto-deploy.yaml).
-
-   Both documents are applied as rendered copies with the repository substituted; the tracked files stay unchanged. The policy sends no notifications unless you configure them ([Self-deploy notifications](#self-deploy-notifications)). `seed.sh` can be rerun; unchanged documents stay unchanged. The backup of LCM's own database needs no seed step: the server deploys the policy `lcm-backup` itself at its first start ([operations.md](operations.md#self-backups)).
-
-6. Register the host as a machine with `lcm apply -f workstation.yaml` (see [machines.md](machines.md#registration-and-configuration)) and note its immutable ID: `lcm get resources workstation -o json`, field `id`.
-7. For each managed service, as root, grant it and put its secrets in place:
-   1. `sudo bin/lcm host allow <svc> --port 3200 --runtime node24 --route /<svc>/ --check`, then the same command without `--check` (grants and routes; see [host-components.md](host-components.md#deploy-helper)).
-   2. Put the service's secrets in `/etc/<svc>/env` (root:`<svc>` 0640, created empty by `allow`) and, for instances, `/etc/<svc>/<instance>.env`. Secrets never go into documents or backup sets.
-   3. Create the empty databases of `postgres` and `mongodb` sources, with their users.
-
-8. Apply the Resource and Policy documents. Run `lcm apply -f <dir>` from a checkout.
-9. Deploy each service: `lcm resource action <svc> deploy --wait`. Add `--version <commit>` to deploy a known commit instead of the branch head. The first deploy writes the unit, builds and starts it.
-10. If the ingress is enabled, check the rendered site with `sudo bin/lcm host apply --check`. When the domain resolves to this host, obtain the first certificate with `sudo bin/lcm host cert issue`. To replace a hand-made nginx site follow the cutover in [host-components.md](host-components.md#ingress).
-11. If you use the security component, set `components.security.machineId` to the ID from step 6, then run `sudo bin/lcm host apply --check` and `sudo bin/lcm host apply`. Afterwards review the host and accept the AIDE baseline locally; `apply` never does (see [host-components.md](host-components.md#security-component)). If other projects on this host keep root deploy tooling outside LCM, list its paths in `components.security.watch.deploy`.
-12. Verify:
-    - `sudo bin/lcm host status`: components read `up to date` (as a plain user the root-only files read `unknown`).
-    - `lcm get resources`: services are `healthy`.
-    - `curl http://127.0.0.1:7800/api/v1/health` returns `{"status":"ok",...}`.
-    - Each route answers over HTTPS.
-
-### What host apply does
-
-`host apply` runs these steps in order and prints one line per result ([Rerun and check](#rerun-and-check)):
-
-1. Creates the `lcm` account and the directories, and writes `lcm.env` if it is missing.
-2. Copies the toolchains. Links that leave a toolchain and entries not owned by root or the operator are refused; the copy is checked as `lcm` before it replaces the previous one.
-3. Installs the binary, only when none is installed (`--replace-binary` forces it), then `self-install`.
-4. Installs the sudoers rule, validated with `visudo -c` and removed again when that fails.
-5. Installs the unit, verified with `systemd-analyze verify`; the previous unit is restored when that fails.
-6. Clones `work/lcm` over HTTPS as `lcm`, enables and starts the service (restarting it when the unit changed) and waits up to 60 s for health.
-7. Installs the enabled optional components: machine power, the deploy helper, ingress, then security.
-8. When `~/.config/lcm/token` of the operator is missing, creates an admin API token and has the operator's own process write it there (mode 0600).
-9. Adds the `tailscale serve` handler last. It refuses a port that something else uses.
-
-### Monitoring-only services
-
-`seed.sh` can also register services that LCM only watches. It reads `${LCM_SEED_INVENTORY:-$HOME/.config/lcm/seed-inventory}`; without that file it registers none.
-
-1. Copy [`deploy/seed-inventory.example`](../deploy/seed-inventory.example) to that path.
-2. Edit it: one entry per line, `service NAME UNIT_REGEX [HTTP_URL]` for systemd units or `container NAME CONTAINER [HTTP_URL]` for a docker container. `#` starts a comment.
-3. Run `deploy/seed.sh`. It validates every entry before it changes anything: names match `^[a-z0-9-]{1,63}$` and are not `lcm`, there are no duplicates, and URLs are `http(s)://` without credentials.
-
-Each entry becomes one service resource with adapter `external` and no policies. LCM only monitors it, so start, stop and restart are disabled (see [services.md](services.md#runtimes)).
-
-- Long-running units matching the regex get critical `systemd` checks; oneshot units are represented by their timer as non-critical checks.
-- An `http` check is added only when the URL answers at seed time.
-- The docker check is added only when `lcm` is in the `docker` group. Bootstrap does not add it, because that group is root-equivalent.
 
 ## First login
 

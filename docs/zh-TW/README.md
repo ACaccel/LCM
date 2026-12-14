@@ -2,7 +2,15 @@
 
 # LCM
 
-LCM 是自架的生命週期控制平面。它把軟體服務、執行控制器的 Linux 工作站，以及網路路由器，當成同一種物件來管理，也就是 `lcm/v2` [Resource](resources.md)。它檢查資源，並從網頁主控台、CLI 或 policy 執行部署、回復、重新啟動、備份與作業。資源之間的關係會用於影響預覽、破壞性動作的確認，以及依序執行的群組動作。LCM 以單一 Go 執行檔搭配 SQLite 提供；Kubernetes 不在範圍內。
+[![CI](https://github.com/ACaccel/LCM/actions/workflows/ci.yml/badge.svg)](https://github.com/ACaccel/LCM/actions/workflows/ci.yml) ![Go version](https://img.shields.io/github/go-mod/go-version/ACaccel/LCM) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../../LICENSE)
+
+LCM 適合一個人或小團隊在自己的 Linux 主機上執行少量服務。它在同一個網頁主控台（以及 CLI）中提供部署、回復、健康檢查、備份與自動化，不需要 Kubernetes。
+
+技術上，LCM 是自架的生命週期控制平面。它把軟體服務、執行控制器的 Linux 工作站，以及網路路由器，當成同一種物件來管理，也就是 `lcm/v2` [Resource](resources.md)。它檢查資源，並從網頁主控台、CLI 或 policy 執行部署、回復、重新啟動、備份與作業。資源之間的關係會用於影響預覽、破壞性動作的確認，以及依序執行的群組動作。LCM 以單一 Go 執行檔搭配 SQLite 提供；Kubernetes 不在範圍內。
+
+![主控台的總覽頁：待處理事項、資源狀態與今日活動](../images/console-overview.png)
+
+![主控台的資源頁，列出服務、機器與路由器及其健康狀態](../images/console-resources.png)
 
 ## 狀態
 
@@ -22,7 +30,7 @@ LCM 是自架的生命週期控制平面。它把軟體服務、執行控制器�
 
 ## 快速開始
 
-需要 Go 1.26 或更新版本（不使用 cgo），以及建置主控台用的 Node.js 24。
+需要 Go 1.26 或更新版本（不使用 cgo），以及建置主控台用的 Node.js 24。兩者都請用官方 tarball 安裝；主機安裝預設在 `~/.local/go` 與 `~/.local/node` 尋找它們（[install.md](install.md#前置需求)）。
 
 ```sh
 make build                       # bin/lcm, with the console embedded when Node is installed
@@ -30,11 +38,21 @@ bin/lcm admin set-password       # create the admin account (minimum 8 character
 bin/lcm serve                    # http://127.0.0.1:7800, data in ./data
 ```
 
-1. 開啟 `http://127.0.0.1:7800`，以 `admin` 登入。
-2. 用 *資源* 的 *＋ 新增資源* 新增服務（[services.md](services.md)），再用該服務概況的 *套用範本* 附加 policy（[policies.md](policies.md#範本)）。
+1. 開啟 `http://127.0.0.1:7800`，以 `admin` 登入。主控台一開始是空的：新增資源之前不會顯示任何內容。
+2. 先新增第一個服務：用 *資源* 的 *＋ 新增資源* 新增服務（[services.md](services.md)），再用該服務概況的 *套用範本* 附加 policy（[policies.md](policies.md#範本)）。
 3. CLI 與指令碼需要 token：在 *設定 > API 與整合* 建立，或執行 `bin/lcm token create --name cli > token && chmod 600 token`（[cli.md](cli.md#連線與驗證)）。
 
-要在真實主機上執行 LCM，請依照 [docs/install.md](install.md) 操作。
+要在真實主機上執行 LCM，請依照 [docs/install.md](install.md) 操作，從其中的[最小安裝](install.md#最小安裝)開始。
+
+## 開發
+
+```sh
+make check   # format, vet, lint, tests and the console checks: run before finishing a change
+make web     # build the console into internal/webui/dist
+LCM_IT_E2E=1 go test ./internal/app -run TestRealScenarios -v -count=1   # opt-in end-to-end scenarios, about 90 s
+```
+
+目錄對照與儲存庫規則見 [AGENTS.md](../../AGENTS.md)。
 
 ## 文件
 
@@ -56,3 +74,7 @@ bin/lcm serve                    # http://127.0.0.1:7800, data in ./data
 | [`internal/api/openapi.yaml`](../../internal/api/openapi.yaml) | API v1 參考文件，也由 `GET /api/v1/openapi.yaml` 提供 |
 | [docs/architecture.md](architecture.md) | 元件、資料流、引擎語意、安全模型、重要決策 |
 | [docs/roadmap.md](roadmap.md) | 規劃中的能力、優先順序與完成條件 |
+
+## 授權
+
+LCM 以 [MIT License](../../LICENSE) 釋出。
