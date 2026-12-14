@@ -297,6 +297,11 @@ Choices that are costly to reverse, or that a maintainer would likely undo witho
 - Reason: remote machines can join without Tailscale or a certificate from a public authority, and the first connection is still verified, so the code and credential never go to an impostor.
 - Rejected: requiring Tailscale or a public certificate for every machine, and client certificates for now, which would add issuing and revoking certificates beside the credential that already revokes at once.
 
+**Policies report their own outcomes.**
+- Decision: an event a policy can cover (a deployment, a backup, a check) is notified only by that policy's own notify steps, and a failure path ends in `flow.fail` so the run is recorded as failed. The overview lists every deployed policy whose latest run failed ([policies.md](policies.md)). LCM's own backup is such a policy.
+- Reason: one rule for every policy. The operator sees in the policy what is sent and where, and a failure that was handled (notified, rolled back) is still visible as a failure.
+- Rejected: implicit system notifications when a policy sends none, and dedicated reminders for single features such as the backup, which duplicate or contradict what policies say.
+
 **Notification destinations come from the host.**
 - Decision: delivery sends every due notification to all configured channels (Konata, webhook) at least once. Destinations and credentials come from host environment variables and secrets, never from the console or documents ([security.md](security.md#notification-channels)).
 - Reason: documents and the console carry no privileges, and a destination holds credentials that would let anyone who can sign in redirect security alerts.

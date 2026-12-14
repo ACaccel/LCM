@@ -42,7 +42,7 @@ bin/lcm serve                    # http://127.0.0.1:7800, data in ./data
 2. Add your first service with *+ Add resource* on *Resources* ([services.md](docs/services.md)), then attach a policy with *Apply template* on its overview ([policies.md](docs/policies.md#templates)).
 3. For the CLI and scripts, create a token under *Settings > API and integrations*, or run `bin/lcm token create --name cli > token && chmod 600 token` ([cli.md](docs/cli.md#connection-and-authentication)).
 
-To run LCM on a real host, follow [docs/install.md](docs/install.md), starting with its [minimal install](docs/install.md#minimal-install).
+To run LCM on a real host, follow [docs/install.md](docs/install.md), starting with its [minimal install](docs/install.md#minimal-install). Tailscale publishes the console by default and is optional.
 
 ## Development
 

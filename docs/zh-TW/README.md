@@ -42,7 +42,7 @@ bin/lcm serve                    # http://127.0.0.1:7800, data in ./data
 2. 先新增第一個服務：用 *資源* 的 *＋ 新增資源* 新增服務（[services.md](services.md)），再用該服務概況的 *套用範本* 附加 policy（[policies.md](policies.md#範本)）。
 3. CLI 與指令碼需要 token：在 *設定 > API 與整合* 建立，或執行 `bin/lcm token create --name cli > token && chmod 600 token`（[cli.md](cli.md#連線與驗證)）。
 
-要在真實主機上執行 LCM，請依照 [docs/install.md](install.md) 操作，從其中的[最小安裝](install.md#最小安裝)開始。
+要在真實主機上執行 LCM，請依照 [docs/install.md](install.md) 操作，從其中的[最小安裝](install.md#最小安裝)開始。預設以 Tailscale 發布主控台，也可以不使用。
 
 ## 開發
 
