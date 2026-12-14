@@ -18,9 +18,43 @@ import (
 // does not keep a state that is no longer true.
 const reconcileInterval = time.Minute
 
+// systemNoticeInterval is how often the system notification sweeps look for
+// new events and the queue is delivered. A notice is queued within one
+// interval of its event, plus the settling time of the sweep.
+const systemNoticeInterval = 30 * time.Second
+
+// loopStaleAfter is how long the reconcile loop may go without running
+// before the heartbeat stops vouching for the background loops.
+const loopStaleAfter = 5 * reconcileInterval
+
+// activePlans gives the system notifications the deployed policies, which
+// exist only after the engine is built.
+type activePlans struct{ a *App }
+
+func (p activePlans) ActivePlans() []*engine.Plan {
+	if p.a.Engine == nil {
+		return nil
+	}
+	return p.a.Engine.ActivePlans()
+}
+
+// healthy is the heartbeat's condition: the database accepts a write and
+// the background loops are running (the reconcile loop ran lately).
+func (a *App) healthy(ctx context.Context) error {
+	if err := a.SysNotify.Probe(ctx); err != nil {
+		return errors.New("the database does not accept a write")
+	}
+	last := a.loopBeat.Load()
+	if last == 0 || a.Clock.Now().Sub(time.UnixMilli(last)) > loopStaleAfter {
+		return errors.New("the background loops have stopped")
+	}
+	return nil
+}
+
 // reconcileStates runs Manager.Reconcile; the manager audits and records
 // each correction, so only failures are logged here.
 func (a *App) reconcileStates(ctx context.Context) {
+	a.loopBeat.Store(a.Clock.Now().UnixMilli())
 	if a.recoveryDeferred.Load() {
 		if err := a.Engine.Recover(ctx); !errors.Is(err, engine.ErrRecoveryDeferred) {
 			if err != nil {
@@ -60,14 +94,10 @@ func every(ctx context.Context, clk clock.Clock, interval time.Duration, kick <-
 	}
 }
 
-// selfBackupDirName is the directory of LCM's own backups inside the data
-// directory, and selfBackupInterval the shortest time between two of them:
-// a backup about once a day, whenever the retention loop first finds the
-// last one older.
-const (
-	selfBackupDirName  = "backups"
-	selfBackupInterval = 23 * time.Hour
-)
+// selfBackupInterval is the shortest time between two backups of LCM's own
+// database: a backup about once a day, whenever the retention loop first
+// finds the last one older.
+const selfBackupInterval = 23 * time.Hour
 
 // retentionJobs deletes expired data. Each job reports how many rows it
 // removed; failures are logged and retried at the next interval.
@@ -75,6 +105,9 @@ func (a *App) retentionJobs(ctx context.Context) {
 	actorCtx := auth.WithActor(ctx, auth.Actor{Kind: auth.KindSystem, ID: "security", Name: "security"})
 	if err := a.Security.Prune(actorCtx); err != nil && ctx.Err() == nil {
 		a.log.Warn("security retention failed", "error", err)
+	}
+	if err := a.SysNotify.Prune(ctx); err != nil && ctx.Err() == nil {
+		a.log.Warn("system notification retention failed", "error", err)
 	}
 	if a.SelfBackup != nil {
 		switch res, err := a.SelfBackup.Run(ctx); {

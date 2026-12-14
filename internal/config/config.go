@@ -57,6 +57,7 @@ const (
 	EnvRunRetentionAge           = "LCM_RUN_RETENTION_AGE"
 	EnvDeploymentKeep            = "LCM_DEPLOYMENT_RETENTION_KEEP"
 	EnvSelfBackupKeep            = "LCM_SELF_BACKUP_KEEP"
+	EnvSelfBackupCopyDir         = "LCM_SELF_BACKUP_COPY_DIR"
 	EnvVersionKeep               = "LCM_VERSION_RETENTION_KEEP"
 	EnvOperationRetention        = "LCM_OPERATION_RETENTION"
 	EnvFailedLoginKeep           = "LCM_FAILED_LOGIN_RETENTION_KEEP"
@@ -64,6 +65,8 @@ const (
 	EnvPprofListen               = "LCM_PPROF_LISTEN"
 	EnvAutomation                = "LCM_AUTOMATION"
 	EnvPruneInterval             = "LCM_PRUNE_INTERVAL"
+	EnvHeartbeatURLSecret        = "LCM_HEARTBEAT_URL_SECRET" //nolint:gosec // names an environment variable, not a credential
+	EnvHeartbeatInterval         = "LCM_HEARTBEAT_INTERVAL"
 	EnvGitHubWebhookSecret       = "LCM_GITHUB_WEBHOOK_SECRET" //nolint:gosec // names an environment variable, not a credential
 	EnvConnectionsFile           = "LCM_CONNECTIONS_FILE"
 	EnvHostConfig                = "LCM_HOST_CONFIG"
@@ -98,6 +101,8 @@ const (
 	CalendarDirName = "calendars"
 	// WorkDirName holds the build checkout of every service with a source.
 	WorkDirName = "work"
+	// SelfBackupDirName holds LCM's own backups inside the data directory.
+	SelfBackupDirName = "backups"
 
 	// NoPrivilege disables the systemctl privilege prefix. An empty value
 	// does the same in a flag, but an empty environment variable counts as
@@ -126,6 +131,10 @@ const (
 	// resident-memory target of the design.
 	DefaultMemoryLimit   = "40MiB"
 	DefaultPruneInterval = time.Hour
+	// DefaultHeartbeatInterval and MinHeartbeatInterval bound the time
+	// between the requests of the outbound heartbeat.
+	DefaultHeartbeatInterval = 5 * time.Minute
+	MinHeartbeatInterval     = time.Minute
 )
 
 // DefaultAlertResourceLabels name the alert labels that map an external
@@ -144,6 +153,12 @@ type Config struct {
 	// SecurityWebhookTokenSecret optionally names a bearer token secret.
 	SecurityWebhookURLSecret   string
 	SecurityWebhookTokenSecret string
+
+	// HeartbeatURLSecret names the secret holding the address LCM requests
+	// every HeartbeatInterval while it is healthy (the outbound dead-man
+	// switch); empty turns the heartbeat off.
+	HeartbeatURLSecret string
+	HeartbeatInterval  time.Duration
 
 	Journalctl   string
 	MachinePower bool
@@ -196,6 +211,11 @@ type Config struct {
 	// SelfBackupKeep is how many days of LCM's own database backups are
 	// kept in <data dir>/backups, one per day; 0 turns the backups off.
 	SelfBackupKeep int
+	// SelfBackupCopyDir is an absolute directory that receives a copy of
+	// every self backup, typically a mounted external or network disk. Empty
+	// means no second copy. It need not exist at startup: a mount may come
+	// later, and a copy into a missing directory fails and is reported.
+	SelfBackupCopyDir string
 	// VersionKeep is how many versions of each Resource, Policy and Module
 	// document are kept; versions still in use are kept beyond it.
 	VersionKeep int
@@ -282,6 +302,7 @@ func Default() Config {
 		FailedLoginKeep:    DefaultFailedLoginKeep,
 		MemoryLimit:        DefaultMemoryLimit,
 		PruneInterval:      DefaultPruneInterval,
+		HeartbeatInterval:  DefaultHeartbeatInterval,
 	}
 }
 
@@ -373,6 +394,8 @@ func (c *Config) componentsFromEnv(getenv func(string) string) error {
 	str(&c.SecurityTokenSecret, "LCM_SECURITY_TOKEN_SECRET")
 	str(&c.SecurityWebhookURLSecret, "LCM_SECURITY_WEBHOOK_URL_SECRET")
 	str(&c.SecurityWebhookTokenSecret, "LCM_SECURITY_WEBHOOK_TOKEN_SECRET")
+	str(&c.HeartbeatURLSecret, EnvHeartbeatURLSecret)
+	dur(&c.HeartbeatInterval, EnvHeartbeatInterval)
 	if v := getenv("LCM_SECURITY_ENABLED"); v != "" {
 		b, err := strconv.ParseBool(v)
 		if err != nil {
@@ -404,6 +427,7 @@ func (c *Config) componentsFromEnv(getenv func(string) string) error {
 	dur(&c.RunRetentionAge, EnvRunRetentionAge)
 	num(&c.DeploymentKeep, EnvDeploymentKeep)
 	num(&c.SelfBackupKeep, EnvSelfBackupKeep)
+	str(&c.SelfBackupCopyDir, EnvSelfBackupCopyDir)
 	num(&c.VersionKeep, EnvVersionKeep)
 	dur(&c.OperationRetention, EnvOperationRetention)
 	num(&c.FailedLoginKeep, EnvFailedLoginKeep)
@@ -499,6 +523,7 @@ func (c *Config) RegisterFlags(fs *flag.FlagSet) {
 	fs.IntVar(&c.RunRetentionKeep, "run-retention-keep", c.RunRetentionKeep, "finished runs kept per policy regardless of age ("+EnvRunRetentionKeep+")")
 	fs.IntVar(&c.DeploymentKeep, "deployment-retention-keep", c.DeploymentKeep, "deployment records kept per service ("+EnvDeploymentKeep+")")
 	fs.IntVar(&c.SelfBackupKeep, "self-backup-keep", c.SelfBackupKeep, "days of backups of LCM's own database kept in <data dir>/backups, 0 turns them off ("+EnvSelfBackupKeep+")")
+	fs.StringVar(&c.SelfBackupCopyDir, "self-backup-copy-dir", c.SelfBackupCopyDir, "absolute directory that receives a second copy of every self backup, for example a mounted disk; it need not exist at startup ("+EnvSelfBackupCopyDir+")")
 	fs.DurationVar(&c.RunRetentionAge, "run-retention-age", c.RunRetentionAge, "finished runs younger than this are kept ("+EnvRunRetentionAge+")")
 	fs.IntVar(&c.VersionKeep, "version-retention-keep", c.VersionKeep, "versions kept per Resource, Policy and Module document ("+EnvVersionKeep+")")
 	fs.DurationVar(&c.OperationRetention, "operation-retention", c.OperationRetention, "how long finished operations are kept ("+EnvOperationRetention+")")
@@ -593,6 +618,9 @@ func (c Config) validateComponents() []error {
 	if c.SelfBackupKeep < 0 || c.SelfBackupKeep > 366 {
 		errs = append(errs, fmt.Errorf("self backup keep %d: must be between 0 and 366", c.SelfBackupKeep))
 	}
+	if err := c.validateSelfBackupCopyDir(); err != nil {
+		errs = append(errs, err)
+	}
 	if c.DeploymentKeep < 1 {
 		errs = append(errs, fmt.Errorf("deployment retention keep %d: must be at least 1", c.DeploymentKeep))
 	}
@@ -633,6 +661,12 @@ func (c Config) validateComponents() []error {
 	}
 	if c.GitHubWebhookSecret != "" && !secret.ValidName(c.GitHubWebhookSecret) {
 		errs = append(errs, fmt.Errorf("github webhook secret %q: not a valid secret name", c.GitHubWebhookSecret))
+	}
+	if c.HeartbeatURLSecret != "" && !secret.ValidName(c.HeartbeatURLSecret) {
+		errs = append(errs, fmt.Errorf("heartbeat URL secret %q: not a valid secret name", c.HeartbeatURLSecret))
+	}
+	if c.HeartbeatInterval < MinHeartbeatInterval {
+		errs = append(errs, fmt.Errorf("heartbeat interval %s: must be at least %s", c.HeartbeatInterval, MinHeartbeatInterval))
 	}
 	if c.SecurityEnabled && strings.TrimSpace(c.SecurityMachineID) == "" {
 		errs = append(errs, errors.New("security: immutable Machine id is required when enabled"))
@@ -699,6 +733,24 @@ func (c Config) Privilege() []string {
 	return fields
 }
 
+// validateSelfBackupCopyDir checks the second backup location without
+// touching the filesystem. It must be a clean absolute path outside the
+// primary backup directory, because a copy on the same disk protects nothing.
+func (c Config) validateSelfBackupCopyDir() error {
+	dir := c.SelfBackupCopyDir
+	if dir == "" {
+		return nil
+	}
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return fmt.Errorf("self backup copy dir %q: must be a clean absolute path", dir)
+	}
+	primary := c.SelfBackupPath()
+	if rel, err := filepath.Rel(primary, dir); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("self backup copy dir %q: must not be the primary backup directory %q or inside it", dir, primary)
+	}
+	return nil
+}
+
 // HostConfigPath returns the effective host configuration file.
 func (c Config) HostConfigPath() string {
 	if c.HostConfig != "" {
@@ -713,6 +765,60 @@ func (c Config) SecretsPath() string {
 		return c.SecretsDir
 	}
 	return filepath.Join(c.DataDir, SecretsDirName)
+}
+
+// SecretReferences returns the secrets that server settings name, each with
+// the settings that name it. The console must not write or delete these: a
+// changed value could redirect security alerts or forge a webhook. Settings
+// are read from the configuration, so a flag counts as much as a variable.
+func (c Config) SecretReferences() map[string][]string {
+	out := map[string][]string{}
+	for setting, name := range map[string]string{
+		"LCM_SECURITY_TOKEN_SECRET":         c.SecurityTokenSecret,
+		"LCM_SECURITY_WEBHOOK_URL_SECRET":   c.SecurityWebhookURLSecret,
+		"LCM_SECURITY_WEBHOOK_TOKEN_SECRET": c.SecurityWebhookTokenSecret,
+		EnvGitHubWebhookSecret:              c.GitHubWebhookSecret,
+		EnvHeartbeatURLSecret:               c.HeartbeatURLSecret,
+	} {
+		if name != "" {
+			out[name] = append(out[name], setting)
+		}
+	}
+	return out
+}
+
+// EnvSecretReferences returns the secrets that LCM_*_SECRET variables in
+// environ ("NAME=value" entries) name, each with the variables naming it. It
+// covers settings added after this was written, so that a new setting that
+// names a secret is host-managed without being listed anywhere. Variables of
+// the LCM_SECRET_ family hold secret values, not names, and are skipped.
+func EnvSecretReferences(environ []string) map[string][]string {
+	out := map[string][]string{}
+	for _, kv := range environ {
+		key, value, ok := strings.Cut(kv, "=")
+		if !ok || !strings.HasPrefix(key, "LCM_") || !strings.HasSuffix(key, "_SECRET") ||
+			strings.HasPrefix(key, secret.EnvPrefix) || !secret.ValidName(value) {
+			continue
+		}
+		out[value] = append(out[value], key)
+	}
+	return out
+}
+
+// MergeSecretReferences returns the union of the maps; each setting list is
+// sorted and free of duplicates.
+func MergeSecretReferences(maps ...map[string][]string) map[string][]string {
+	out := map[string][]string{}
+	for _, m := range maps {
+		for name, settings := range m {
+			out[name] = append(out[name], settings...)
+		}
+	}
+	for name, settings := range out {
+		slices.Sort(settings)
+		out[name] = slices.Compact(settings)
+	}
+	return out
 }
 
 // CalendarPath returns the effective calendar directory.
@@ -779,6 +885,11 @@ func (c Config) EnsureDataDir() error {
 		return fmt.Errorf("data dir %q: %w", c.DataDir, err)
 	}
 	return nil
+}
+
+// SelfBackupPath returns the directory of LCM's own backups.
+func (c Config) SelfBackupPath() string {
+	return filepath.Join(c.DataDir, SelfBackupDirName)
 }
 
 // DBPath returns the SQLite file path.

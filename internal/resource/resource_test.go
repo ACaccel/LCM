@@ -448,13 +448,17 @@ func TestMaintenanceGateBlocksWrites(t *testing.T) {
 	}
 }
 
-func TestPutDocument(t *testing.T) {
+func TestPutEncodedDocument(t *testing.T) {
 	h := newHarness(t)
 	doc := &model.Resource{
 		Header: model.Header{APIVersion: model.APIVersion, Kind: model.KindResource, Metadata: model.Metadata{Name: "router"}},
 		Spec:   model.ResourceSpec{Type: model.ResourceRouter, Adapter: model.AdapterXiaomi, Connection: "home", Config: &model.RouterConfig{}},
 	}
-	res, err := h.store.PutDocument(h.ctx, doc, 0)
+	data, err := model.Encode(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := h.store.Put(h.ctx, data, 0)
 	if err != nil || !res.Created {
 		t.Fatalf("put = %+v %v", res, err)
 	}
@@ -464,7 +468,11 @@ func TestPutDocument(t *testing.T) {
 		t.Fatalf("stored router = %+v", rec.Document.Spec)
 	}
 	// The stored text is the canonical encoding, so an equal save is a no-op.
-	if res, err := h.store.PutDocument(h.ctx, rec.Document, 1); err != nil || res.Changed {
+	again, err := model.Encode(rec.Document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := h.store.Put(h.ctx, again, 1); err != nil || res.Changed {
 		t.Fatalf("resave = %+v %v", res, err)
 	}
 }

@@ -12,7 +12,8 @@ import { ChartRange } from "../../components/chart-range";
 import { Stat } from "../../components/stat";
 import { ErrorBox, Spinner } from "../../components/ui";
 import { reasonText } from "../../lib/actions";
-import { formatBytes, formatDateTime, formatDuration } from "../../lib/format";
+import { formatBytes } from "../../lib/format";
+import { formatAbsolute, formatSpan } from "../../lib/time";
 import { capabilityReason, coverageView, thresholdOf } from "../../lib/machine";
 import { translate } from "../../lib/messages";
 import { s } from "../../strings";
@@ -23,7 +24,7 @@ import { UsageTrend } from "./machine/trend";
 import { usePowerRequest } from "./power";
 import type { PowerControl } from "./power";
 
-const seconds = (v: number | null): string => (v != null ? formatDuration(v * 1000) : s.machine.unknown);
+const seconds = (v: number | null): string => (v != null ? formatSpan(v * 1000) : s.machine.unknown);
 const rate = (v: number | null): string => (v != null ? `${formatBytes(v)}/s` : s.machine.unknown);
 
 /** A fact only when the router reported the value: a source that did not answer is listed in the sources card instead. */
@@ -133,8 +134,8 @@ export function RouterOverview({ resource, selector }: { resource: ResourceDetai
     { label: s.router.model, value: snapshot.model },
     { label: s.router.firmware, value: snapshot.firmware },
     { label: s.router.uptime, value: snapshot.uptimeSeconds === null ? null : seconds(snapshot.uptimeSeconds) },
-    { label: s.router.bootAt, value: status?.bootAt ? formatDateTime(status.bootAt) : null },
-    { label: s.machine.observed, value: formatDateTime(snapshot.observedAt) },
+    { label: s.router.bootAt, value: status?.bootAt ? formatAbsolute(status.bootAt) : null },
+    { label: s.machine.observed, value: formatAbsolute(snapshot.observedAt) },
   ]);
   const wanRows = known([
     { label: s.router.wanLink, value: wan.link == null ? null : wan.link ? s.router.linkUp : s.router.linkDown },

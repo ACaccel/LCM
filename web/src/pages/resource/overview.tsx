@@ -23,6 +23,7 @@ import { ServiceTrafficCard } from "../security/traffic-card";
 import { TemplateDialog } from "../template-dialog";
 import { ActionDialog } from "./action-dialog";
 import { LatencyCard, ChecksCard } from "./checks";
+import { OUTPUT_ANCHOR, hasOutput } from "./output";
 import { TechnicalDetails } from "./facts";
 import { FactList, dashboardRows } from "./facts";
 import { MachineOverview } from "./machine/monitoring";
@@ -172,6 +173,11 @@ export function AutomationCard({ detail }: { detail: ResourceDetail }) {
           </div>
         );
       })}
+      {matched.length > 0 && (
+        <div className="rd-li">
+          <Link to={`/automation/runs?resource=${encodeURIComponent(detail.name)}&range=30d`}>{s.rd.automation.runs}</Link>
+        </div>
+      )}
       {applying && (
         <TemplateDialog
           resource={detail.name}
@@ -332,6 +338,7 @@ function ServiceOverview({
               resource={selector}
               checks={detail.checks}
               props={props}
+              outputTo={hasOutput(detail) ? `${base}/records#${OUTPUT_ANCHOR}` : undefined}
             />
             <LatencyCard resource={selector} checks={detail.checks} />
           </>

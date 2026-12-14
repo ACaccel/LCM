@@ -355,7 +355,7 @@ func TestResourceTypeErrors(t *testing.T) {
 	assertIssue(t, err, "spec.type", "required")
 
 	_, err = model.Decode([]byte("apiVersion: lcm/v1\nkind: Service\nmetadata: { name: x }\n"))
-	assertIssue(t, err, "apiVersion", "lcm convert")
+	assertIssue(t, err, "apiVersion", "no longer accepted")
 	_, err = model.Decode([]byte("apiVersion: lcm/v2\nkind: Service\nmetadata: { name: x }\n"))
 	assertIssue(t, err, "kind", "Resource")
 	if _, err := model.DecodeResource([]byte(validPolicy)); err == nil {

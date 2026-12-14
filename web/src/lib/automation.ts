@@ -1,9 +1,20 @@
-import type { PolicyNotification, PolicySummary, RunNode, RunStatus, Trigger } from "../api/types";
+import type { PolicyNotification, PolicySummary, RunNode, RunStatus, RunSummary, Trigger } from "../api/types";
 import type { RecordOutcome } from "../components/status-badge";
 import type { ObjectState } from "./state";
 import type { StepState } from "../components/step-list";
 import { s } from "../strings";
-import { formatTime, shortVersion, startOfDay } from "./format";
+import { shortVersion } from "./format";
+import { formatAbsolute, formatClock, startOfDay } from "./time";
+
+/**
+ * The runs that are not finished, split the way the runs page does: "running" is a run that is executing,
+ * everything else that is open (queued, suspended) is "waiting". `total` is the server's count of open runs, so a
+ * run beyond the first page of `runs` still counts, as waiting.
+ */
+export function activeRunCounts(total: number, runs: readonly Pick<RunSummary, "status">[]): { running: number; waiting: number } {
+  const running = runs.filter((r) => r.status === "running").length;
+  return { running, waiting: Math.max(0, total - running) };
+}
 
 /** Local midnight `days` days before the day containing `now`. */
 export function daysAgo(days: number, now: Date = new Date()): Date {
@@ -12,12 +23,11 @@ export function daysAgo(days: number, now: Date = new Date()): Date {
   return d;
 }
 
-/** "today 13:51" for today, "11/14 14:41" for other days. */
+/** "today 13:51" for today, otherwise the absolute time ("11/14 14:41"). */
 export function whenLabel(iso: string, now: Date = new Date()): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "-";
-  const time = formatTime(iso, now);
-  return startOfDay(d).getTime() === startOfDay(now).getTime() ? `${s.resource.today} ${time}` : time;
+  return startOfDay(d).getTime() === startOfDay(now).getTime() ? `${s.resource.today} ${formatClock(iso)}` : formatAbsolute(iso, now);
 }
 
 const t = () => s.automation.trigger;

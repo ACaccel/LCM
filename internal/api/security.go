@@ -102,36 +102,3 @@ func (s *Server) handleSecurityTrafficHook(w http.ResponseWriter, r *http.Reques
 	}
 	writeJSON(w, http.StatusAccepted, receipt)
 }
-
-func (s *Server) handleSecurityTraffic(w http.ResponseWriter, r *http.Request) {
-	if !s.securityAvailable(w) {
-		return
-	}
-	p, ok := pageParams(w, r)
-	if !ok {
-		return
-	}
-	before, ok := idCursor(w, p)
-	if !ok {
-		return
-	}
-	if !validSecurityQuery(w, r, "machineId|service|category|from|to|limit|cursor") {
-		return
-	}
-	from, to, ok := securityTimes(w, r)
-	if !ok {
-		return
-	}
-	q := r.URL.Query()
-	items, err := s.security.TrafficFiltered(r.Context(), security.TrafficFilter{MachineID: q.Get("machineId"), Service: q.Get("service"), Category: q.Get("category"), From: from, To: to}, before, p.limit+1)
-	if err != nil {
-		s.fail(w, r, err, nil)
-		return
-	}
-	var next *string
-	if len(items) > p.limit {
-		items = items[:p.limit]
-		next = encodeCursor(strconv.FormatInt(items[len(items)-1].ID, 10))
-	}
-	writeList(w, items, next)
-}

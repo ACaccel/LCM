@@ -4,17 +4,23 @@ import { issuesAt, issuesExactlyAt } from "../policy/issues";
 import type { MappedIssue, PathToken } from "../policy/issues";
 import { formatAny, formatNumber, parseAny, parseNumber, prune, setIn } from "../policy/values";
 import { s } from "../strings";
+import { SecretNameInput } from "./secret-name-input";
 
 type Path = readonly PathToken[];
 
 interface Ctx {
   idPrefix: string;
   issues: readonly MappedIssue[];
+  /** The names of the secrets that exist; when given, secret props offer them. */
+  secretNames?: readonly string[];
   /** Replaces the value at a path inside the node's props. */
   set: (path: Path, value: unknown) => void;
 }
 
 const idFor = (ctx: Ctx, path: Path) => `${ctx.idPrefix}-${path.join("-")}`;
+
+/** A prop that holds the name of a secret (urlSecret, tokenSecret, bearerSecret, hmacSecret). */
+const isSecretProp = (name: string) => name.endsWith("Secret");
 
 function FieldIssues({ ctx, path, deep }: { ctx: Ctx; path: Path; deep?: boolean }) {
   const found = (deep ? issuesAt : issuesExactlyAt)(ctx.issues, ["props", ...path]);
@@ -111,6 +117,9 @@ function Scalar({ schema, value, ctx, path }: { schema: NodeProp; value: unknown
       return <ParsedInput id={id} value={value} mono multiline format={formatAny} parse={parseAny} onValue={onValue} placeholder={s.editor.jsonValue} />;
     default: {
       const mono = !!schema.expr;
+      if (ctx.secretNames && isSecretProp(schema.name) && (value === undefined || typeof value === "string")) {
+        return <SecretNameInput id={id} value={typeof value === "string" ? value : ""} names={ctx.secretNames} mono={mono} onChange={(v) => onValue(v === "" ? undefined : v)} />;
+      }
       return (
         <input
           id={id}
@@ -186,7 +195,11 @@ function MapField({ schema, value, ctx, path }: { schema: NodeProp; value: unkno
         <div key={k} className="row top prop-entry">
           <code className="prop-key">{k}</code>
           <div className="fill">
-            <PropInput schema={{ ...item, name: k }} value={v} ctx={ctx} path={[...path, k]} />
+            {ctx.secretNames && schema.name === "headerSecrets" && typeof v === "string" ? (
+              <SecretNameInput id={idFor(ctx, [...path, k])} value={v} names={ctx.secretNames} onChange={(next) => ctx.set([...path, k], next)} link={false} />
+            ) : (
+              <PropInput schema={{ ...item, name: k }} value={v} ctx={ctx} path={[...path, k]} />
+            )}
           </div>
           <button
             type="button"
@@ -267,6 +280,8 @@ export interface PropsFormProps {
   onChange: (next: Record<string, unknown>) => void;
   issues?: readonly MappedIssue[];
   idPrefix?: string;
+  /** The names of the secrets that exist: props that name a secret then offer them and a link that creates one. */
+  secretNames?: readonly string[];
 }
 
 /**
@@ -274,10 +289,11 @@ export interface PropsFormProps {
  * markers, defaults, descriptions and nested lists and objects all come from
  * the server. Keys the schema does not list are kept as they are.
  */
-export function PropsForm({ schema, value, onChange, issues = [], idPrefix = "prop" }: PropsFormProps) {
+export function PropsForm({ schema, value, onChange, issues = [], idPrefix = "prop", secretNames }: PropsFormProps) {
   const ctx: Ctx = {
     idPrefix,
     issues,
+    secretNames,
     set: (path, v) => {
       const next = (prune(setIn(value, path, v)) ?? {}) as Record<string, unknown>;
       onChange(next);

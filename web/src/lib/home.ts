@@ -3,7 +3,8 @@ import { s } from "../strings";
 import { hostComponentsHref } from "./host-components";
 import type { HostDrift } from "./host-components";
 import { translate } from "./messages";
-import { countProblems, resourceState } from "./resource-status";
+import { countProblems, hostFlagged, resourceState } from "./resource-status";
+import type { HostFlag } from "./resource-status";
 import type { ObjectState } from "./state";
 
 /** Where an attention item is handled. */
@@ -15,11 +16,15 @@ export function attentionHref(item: AttentionItem): string {
       return `/automation/runs?run=${encodeURIComponent(item.ref)}`;
     case "alert":
       return item.subject ? `/resources/${encodeURIComponent(item.subject)}` : "/history/activity?kind=alert";
+    case "backup":
+      return "/settings/account";
   }
 }
 
+const AREA_OF_KIND: Record<AttentionItem["kind"], HomeArea> = { security: "security", run: "automation", alert: "alert", backup: "backup" };
+
 /** The area an item belongs to, which labels its tag and picks its button. */
-export type HomeArea = "resource" | "security" | "automation" | "alert";
+export type HomeArea = "resource" | "security" | "automation" | "alert" | "backup";
 
 /** The button of a row: it opens the place that explains or handles the item. */
 export type HomeAction = "view" | "handle" | "viewRun";
@@ -62,10 +67,13 @@ export const factsOfOverview = (r: Pick<OverviewResource, "state" | "health" | "
   firingAlerts: r.firingAlerts,
 });
 
-/** The overview's managed resources counted by the one status rule, with the number that are plainly fine. */
-export function resourceCounts(resources: readonly OverviewResource[]) {
-  const counts = countProblems(resources.map(factsOfOverview));
-  const ok = resources.filter((r) => resourceState(factsOfOverview(r)).state === "ok").length;
+/** The overview's managed resources counted by the one status rule (host files behind this build included), with the number that are plainly fine. */
+export function resourceCounts(resources: readonly OverviewResource[], host?: HostFlag) {
+  const counts = countProblems(
+    resources.map((r) => ({ ...factsOfOverview(r), name: r.name })),
+    host,
+  );
+  const ok = resources.filter((r) => resourceState(factsOfOverview(r)).state === "ok" && !hostFlagged(r.name, host)).length;
   return { ...counts, ok };
 }
 
@@ -141,7 +149,7 @@ export function buildItems(overview: Overview, attention: readonly AttentionItem
       state,
       title: translate(item.title),
       reason: item.detail.message ? translate(item.detail) : "",
-      area: item.kind === "security" ? "security" : item.kind === "run" ? "automation" : "alert",
+      area: AREA_OF_KIND[item.kind],
       since: item.since,
       href: attentionHref(item),
       action: item.kind === "security" ? "handle" : item.kind === "run" ? "viewRun" : "view",

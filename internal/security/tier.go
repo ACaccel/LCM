@@ -147,6 +147,9 @@ var collectorKinds = map[string]string{
 
 // Title is the translatable one-line name of an incident's condition.
 func Title(source, fingerprint, service, severity, summary string) message.Message {
+	if source == "lcm" && strings.HasPrefix(fingerprint, SystemPrefix) {
+		return SystemTitle(strings.TrimPrefix(fingerprint, SystemPrefix), service)
+	}
 	switch source {
 	case "lcm":
 		if fingerprint == SettingsNoticeFingerprint {

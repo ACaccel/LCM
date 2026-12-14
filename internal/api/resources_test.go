@@ -218,10 +218,10 @@ func TestResourceValidationErrors(t *testing.T) {
 	if len(issues) == 0 || !strings.HasPrefix(issues[0].(map[string]any)["path"].(string), "spec.config") {
 		t.Fatalf("issues = %v", issues)
 	}
-	// lcm/v1 documents are refused with a pointer to lcm convert.
+	// lcm/v1 documents are refused.
 	v1Doc := "apiVersion: lcm/v1\nkind: Service\nmetadata: { name: web }\nspec:\n  runtime: { type: command, start: x }\n"
 	d = x.call("POST", v1+"/resources", v1Doc, yamlBody()).wantError(http.StatusUnprocessableEntity, "validation_failed")
-	if msg := d["issues"].([]any)[0].(map[string]any)["message"].(string); !strings.Contains(msg, "lcm convert") {
+	if msg := d["issues"].([]any)[0].(map[string]any)["message"].(string); !strings.Contains(msg, "no longer accepted") {
 		t.Fatalf("v1 issue = %q", msg)
 	}
 	// Bad check props are found by the running system.

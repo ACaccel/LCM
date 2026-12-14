@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ResourceDetail } from "../../api/types";
 import { sec } from "../../strings";
 import { ResourceSecurityTab } from "./resource-tab";
-import { host, json, stub, wrap } from "./test-fixtures";
+import { attentionItem, host, json, stub, wrap } from "./test-fixtures";
 
 afterEach(() => {
   cleanup();
@@ -127,6 +127,13 @@ describe("service security tab", () => {
     render(wrap(<ResourceSecurityTab resource={service("demo-site", route({ state: "failed", current: false }))} />));
     expect(await screen.findByText(sec.service.notCurrent)).toBeTruthy();
     expect(screen.getByText(sec.service.states.failed!)).toBeTruthy();
+  });
+
+  it("shows the pending incidents that name the service, so the header count and the page agree", async () => {
+    stub({ "GET /attention": () => json({ generatedAt: "2026-11-05T00:00:00Z", items: [{ ...attentionItem, subject: "demo-site" }, { ...attentionItem, id: "security:other", ref: "other", subject: "web" }], truncated: false }) });
+    render(wrap(<ResourceSecurityTab resource={service()} />, "/resources/demo-site/security"));
+    const list = await screen.findByRole("list", { name: sec.incidents.pendingMachineTitle });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
   });
 
   it("says that a service without a route has no traffic through Nginx, and how to add one", async () => {

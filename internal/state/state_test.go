@@ -147,7 +147,7 @@ func TestLimitsAndKeys(t *testing.T) {
 	}
 }
 
-func TestListAllAndDeletePolicy(t *testing.T) {
+func TestListAll(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
 	_, _ = s.Set(ctx, "p", "b", 2)
@@ -161,11 +161,8 @@ func TestListAllAndDeletePolicy(t *testing.T) {
 	if all["a"] != int64(1) || all["b"] != int64(2) || len(all) != 2 {
 		t.Fatalf("All = %v", all)
 	}
-	if n, _ := s.DeletePolicy(ctx, "p"); n != 2 {
-		t.Fatalf("DeletePolicy = %d", n)
-	}
 	if e, _ := s.Get(ctx, "q", "z"); !e.Found() {
-		t.Fatal("DeletePolicy removed another policy's state")
+		t.Fatal("List or All touched another policy's state")
 	}
 }
 

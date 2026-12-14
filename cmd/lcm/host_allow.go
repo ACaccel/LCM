@@ -158,3 +158,29 @@ func (a *app) hostAllow(ctx context.Context, fs *flag.FlagSet, args []string) er
 	}
 	return nil
 }
+
+// hostJournal adds a system unit to components.journal, or takes it out.
+func (a *app) hostJournal(ctx context.Context, fs *flag.FlagSet, args []string) error {
+	remove := fs.Bool("remove", false, "take the unit out of components.journal")
+	check := fs.Bool("check", false, "report what would change without changing anything")
+	path := fs.String("config", hostsetup.ConfigPath, "host configuration file")
+	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return usagef("host journal: expected one unit name such as app.service")
+	}
+	h, err := a.hostEnv()
+	if err != nil {
+		return err
+	}
+	res, err := hostsetup.Journal(ctx, h, hostsetup.JournalOptions{ConfigPath: *path, Unit: pos[0], Remove: *remove, Check: *check, Out: a.stdout})
+	if err != nil {
+		return err
+	}
+	if *check && res.Changes > 0 {
+		return problemError{fmt.Sprintf("%d changes pending", res.Changes)}
+	}
+	return nil
+}

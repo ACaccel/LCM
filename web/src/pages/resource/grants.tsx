@@ -7,6 +7,7 @@ import { StatusBadge } from "../../components/status-badge";
 import { Card, CardGrid, StateLine } from "../../components/layout-blocks";
 import type { Tone } from "../../components/layout-blocks";
 import { useToast } from "../../components/toast";
+import { Banner } from "../../components/banner";
 import { ErrorBox } from "../../components/ui";
 import { translate } from "../../lib/messages";
 import { s } from "../../strings";
@@ -102,7 +103,7 @@ export function GrantsView({ grants }: { grants: Pick<ResourceGrants, "host" | "
   const revokes = items.filter((i) => i.revoke);
   return (
     <div className="stack">
-      {!host.readable && host.reason && <div className="banner warn">{translate(host.reason)}</div>}
+      {!host.readable && host.reason && <Banner tone="warn">{translate(host.reason)}</Banner>}
       <CardGrid min={230}>
         {items.map((i) => (
           <Card key={i.key} title={itemName(i.key)} state={<StateLine tone={TONE[i.state]} value={s.grants.state[i.state]} />}>

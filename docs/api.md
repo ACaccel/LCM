@@ -56,7 +56,7 @@ The `code` is stable; the `message` is for people.
 
 ### Pagination
 
-Lists take `limit` (default 50, maximum 500) and an opaque `cursor`, and answer `{items, nextCursor}`. `nextCursor` is `null` on the last page. Short enumerations (`/resource-types`, `/node-types`, `/check-types`) answer `{items}` only. `GET /audit` pages with `before` and `nextBefore` instead ([Audit and alerts](#audit-and-alerts)).
+Lists take `limit` (default 50, maximum 500) and an opaque `cursor`, and answer `{items, nextCursor}`. `nextCursor` is `null` on the last page. Short enumerations (`/resource-types`, `/node-types`) answer `{items}` only. `GET /audit` pages with `before` and `nextBefore` instead ([Audit and alerts](#audit-and-alerts)).
 
 ### Documents and versions
 
@@ -72,9 +72,9 @@ Resource, Policy and Module documents (`lcm/v2`) are sent as YAML (`application/
 
 Browsers authenticate with the session cookie `lcm_session`, set by `POST /auth/login`. Scripts send `Authorization: Bearer <token>`. `GET /auth/me` returns the caller.
 
-- A session or an `admin` token may use the whole API except token management.
+- A session or an `admin` token may use the whole API except token management and the account endpoints below.
 - An `ingest` token may call only the alert, heartbeat, webhook and security-event endpoints ([Inbound endpoints](#inbound-endpoints)) and `GET /auth/me`. Any other endpoint answers 403 with the token's scope in `details`.
-- Creating, listing and revoking tokens (`/tokens`) needs a session, so a leaked token cannot mint more tokens.
+- Creating, listing and revoking tokens (`/tokens`) needs a session, so a leaked token cannot mint more tokens. So do the account endpoints ([Account](#account)) and secrets ([Secrets](#secrets)), for the same reason.
 - Browser writes from another origin are refused with 403 `cross_origin`. Clients that send a bearer token and no `Origin` header are not affected.
 - Failed logins are rate limited per client address: 429 with `Retry-After`. Behind a reverse proxy, set `LCM_TRUSTED_PROXIES` so the client address is read from `X-Forwarded-For` ([install.md](install.md#remote-access)).
 - `GET /health` and `GET /openapi.yaml` are public.
@@ -92,11 +92,13 @@ Resources of every type live under `/resources`. `{resource}` in a path is the r
 | `/resource-archives` | Archived incarnations. |
 | `/resources/{resource}/phase` | Retire, resume or unmanage ([resources.md](resources.md#identity-and-phases)). |
 | `/resources/{resource}/impact` | Dependents and control dependents of an action ([resources.md](resources.md#relations-and-impact)). |
-| `/resources/{resource}/checks`, `/summary`, `/timeline`, `/deployments`, `/backups` | Health checks, usage summary, timeline, deployments and backup sets of a service. |
+| `/resources/{resource}/checks/{check}/series`, `/summary`, `/timeline`, `/deployments`, `/backups` | Result series of a health check, usage summary, timeline, deployments and backup sets of a service. The current checks are part of the resource itself. |
+| `/resources/{resource}/output` | `GET` the last `lines` (1-500, default 200) of a local service's own output, optionally of one `instance`: `{source, lines, truncated}`. Admin tokens only, never cached, audited as `service.output`; refused for services without output and when the host does not grant the read ([services.md](services.md#service-output)). |
 | `/timeline` | The timeline across resources. Both timelines take `kinds` and `excludeKinds` (repeated or comma separated), `from` and `to`. |
 | `/connections` | Host connections, read only; they never return an address or user name ([resources.md](resources.md#connections)). |
 | `/overview` | One response with what the console home shows: counts per type and health, resources needing attention (most urgent first), a day of hourly availability and the newest timeline entry per resource, active runs, deployments since `since` (default 24 hours) and firing alerts. |
-| `/attention` | One list of what needs an operator across components ([console.md](console.md#home)). |
+| `/attention` | One list of what needs an operator across components ([console.md](console.md#home)). Its kinds are `security`, `run`, `alert` and `backup` (the second copy of the newest self backup failed). |
+| `/self-backups` | LCM's own backups, newest first, including failed ones: `enabled` (false when `LCM_SELF_BACKUP_KEEP` is 0), `copyDir` (`LCM_SELF_BACKUP_COPY_DIR`, empty when unset) and `items`, backup records with `copyState` (`copied`, `failed` or empty for none configured) and `copyError`. Restoring is the command `lcm admin restore` ([operations.md](operations.md#restore)), not an API operation. |
 | `/host/components` | Host component files compared with the running binary; read only ([operations.md](operations.md#component-status)). |
 | `/onboarding/plan` | `POST` a draft to get the document, its validation, the state of each management item and the root command that grants the rest; stores nothing ([resources.md](resources.md#adding-a-resource)). |
 | `/resources/{resource}/grants` | Management items of a resource and what the host grants; read only ([resources.md](resources.md#host-grants)). |
@@ -106,6 +108,17 @@ Resources of every type live under `/resources`. `{resource}` in a path is the r
 Machine and router work is stored as durable operation records under `/resources/{resource}/operations`; `POST` submits one, and `/operations/{id}` and `/operations/{id}/resolve` read and close one. Observation (`/observe`), `/history`, `/events`, `/capabilities`, `/maintenance` (with `/preview` and `/exit`) and `/identity/rebind` belong to the same group.
 
 Acceptance does not prove completion: the response shows what is known, and the record keeps the evidence. Power requests carry an idempotency key. The rules are in [machines.md](machines.md#maintenance-and-power-requests) and [routers.md](routers.md#reboot).
+
+## Account
+
+These endpoints need a session; a token of any scope gets 403, and a token's attempt to change the password or end a session is audited as denied. The password and the sessions belong to the one administrator account.
+
+| Endpoint | Contents |
+|---|---|
+| `POST /auth/password` | Body `{currentPassword, newPassword}` (the new one at least 8 bytes, the rule of `lcm admin set-password`). Answers 204 and a new `lcm_session` cookie for the calling session, with the same expiry; every other session of the account ends. A wrong current password is 422 `validation_failed` with `details.field` `currentPassword`, audited as denied and counted per client address and per account: 10 in 10 minutes, then 429 with `Retry-After`. The passwords are never audited. |
+| `GET /auth/sessions` | The account's unexpired sessions, newest first: `id`, `createdAt`, `expiresAt` and `current`. Nothing else is stored about a session. |
+| `DELETE /auth/sessions/{id}` | Ends another session (204). The calling session is 409 `conflict`; log out instead. |
+| `POST /auth/revoke-other-sessions` | Ends every other session and answers `{revoked}`. |
 
 ## Actions
 
@@ -151,13 +164,30 @@ Filter with the query parameters `resource`, `resourceId`, `policy`, `run` and `
 
 `GET /alerts` lists external alerts with `state=firing` (the default), `resolved` or `all`.
 
+## Secrets
+
+Secrets are write-only: no endpoint returns a value. All three routes need a console session; an API token of any scope is refused with 403.
+
+| Path | Contents |
+|---|---|
+| `GET /secrets` | Names with `state` (`set`, `missing`, `unusable`), `source` (`file`, `environment`, `none`), `modified`, `usedBy` (policies, modules, connections and resources that name the secret) and `protected` with the settings in `protectedBy`. A name that documents mention but nothing provides is listed as `missing`. |
+| `PUT /secrets/{name}` | Body `{value, password}`: creates (201) or replaces (200) the secret. `password` is the signed-in account's password. |
+| `DELETE /secrets/{name}` | Body `{password, force, reason}`. While something still names the secret the answer is 409 `secret_in_use` with `usedBy` in `details`, unless `force` is true. |
+
+A wrong password answers 403 `reauthentication_failed`; failures count per account like failed logins, and too many answer 429. A protected secret answers 403 `secret_protected`, and one that only the server environment provides 409 `secret_environment`. Rules, limits and audit entries are in [operations.md](operations.md#managing-secrets).
+## System notifications
+
+`GET /system-notifications` returns the switches of the four kinds (`run`, `health`, `backup`, `deploy`) with the last time each sent, the channel kinds, the queue counters (`pending`, `expired`, `dropped`, `lastError`), `policyLastSentAt` and the state of the outbound `heartbeat`. It never carries a destination or credential. The `ETag` is the settings version. What each kind reports is in [operations.md](operations.md#system-notifications).
+
+`PUT /system-notifications` changes switches. It takes `If-Match` with the version (a mismatch is 409), a body `{"kinds": {"run": false}, "reason": "..."}` and answers with the new state. Kinds left out keep their value; the reason is 1 to 500 printable characters and is audited. Both routes need an `admin` token.
+
 ## Inbound endpoints
 
 These endpoints feed LCM from outside. `ingest` tokens may call them; bodies are capped as in [Conventions](#conventions).
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /hooks/alerts/{source}` | Alerts. `{source}` is `alertmanager`, `uptime-kuma`, `gatus` or `generic`. Answers 202 with the number of signals; a malformed payload answers 400. The alert labels that name the affected resource are set by `LCM_ALERT_RESOURCE_LABELS` ([operations.md](operations.md#configuration)). |
+| `POST /hooks/alerts/{source}` | Alerts. `{source}` is `alertmanager` or `generic`. Answers 202 with the number of signals; a malformed payload answers 400. The alert labels that name the affected resource are set by `LCM_ALERT_RESOURCE_LABELS` ([operations.md](operations.md#configuration)). |
 | `POST` or `GET /heartbeats/{resource}/{check}` | Heartbeat of a heartbeat check ([services.md](services.md#health-checks)). Answers 409 when the check is of another kind. |
 | `POST /hooks/{name}` | Generic webhook for the `trigger.webhook` nodes listening on `{name}`. A token may start any listener; without a token only listeners that verify an HMAC signature (`hmacSecret`) start. Answers 202 with the run IDs. |
 | `POST /hooks/github` | GitHub push events for `trigger.git`. With `LCM_GITHUB_WEBHOOK_SECRET` set, a valid `X-Hub-Signature-256` replaces the token; without it the endpoint needs a token. |

@@ -104,6 +104,31 @@ const (
 		`{"id":"stop","type":"module","props":{"module":"stopper","params":{"target":"{{ keys(service)[0] }}"}}}]}}`
 )
 
+// Git ownership rows that would collide once Service and Machine merge into
+// Resource never block the upgrade: they are dropped with the config source
+// feature.
+func TestResourceMigrationIgnoresConflictingOwnership(t *testing.T) {
+	db := legacyDB(t, 13)
+	execAll(t, db,
+		`INSERT INTO service_versions VALUES('web',1,`+quote(indent(t, webV1))+`,NULL,10,'user','u1','alice')`,
+		`INSERT INTO services VALUES('web','local',1,'running',21,10,20)`,
+		`INSERT INTO machines(id,name,version,phase,identity_hash,status,created_at,updated_at) VALUES('m-1','workstation',1,'managed','hash','{}',1,2)`,
+		`INSERT INTO machine_versions VALUES('m-1',1,`+quote(wsV1)+`,0,1,'{"kind":"user","id":"u1","name":"alice"}')`,
+		`INSERT INTO config_ownership VALUES('Service','web','repo','web.yaml','c1',1,`+quote(webV1)+`,'','','',0,0,1)`,
+		`INSERT INTO config_ownership VALUES('Machine','web','repo','ws.yaml','c1',1,`+quote(wsV1)+`,'','','',0,0,1)`,
+	)
+	if err := migrate(context.Background(), db, testEnv(t)); err != nil {
+		t.Fatal(err)
+	}
+	if v, want := schemaOf(t, db), latestSchema(t); v != want {
+		t.Fatalf("schema = %d, want %d", v, want)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM resources`).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("resources = %d %v", n, err)
+	}
+}
+
 func TestResourceMigration(t *testing.T) {
 	db := legacyDB(t, 13)
 	execAll(t, db,
@@ -315,16 +340,9 @@ func TestResourceMigration(t *testing.T) {
 		}
 	}
 
-	// Ownership merges into Resource with converted documents.
-	webA, _, _ := model.ConvertServiceV1JSON([]byte(webV1a))
-	if s := one(`SELECT document || '|' || pending || '|' || pending_path || conflict_commit || acknowledged FROM config_ownership WHERE kind = 'Resource' AND name = 'web'`); s != string(webV2)+"|"+string(webA)+"|web2.yamlc21" {
-		t.Fatalf("web ownership = %s", s)
-	}
-	if s := one(`SELECT document FROM config_ownership WHERE kind = 'Resource' AND name = 'workstation'`); s != string(wsV2) {
-		t.Fatalf("machine ownership = %s", s)
-	}
-	if s := one(`SELECT document FROM config_ownership WHERE kind = 'Policy'`); s != string(polV2) {
-		t.Fatalf("policy ownership = %s", s)
+	// Git ownership is not copied: the config source feature is gone.
+	if n := one(`SELECT COUNT(*) FROM config_ownership`); n != "0" {
+		t.Fatalf("config_ownership rows = %s, want none", n)
 	}
 
 	for _, table := range []string{"services", "service_versions", "hosts", "machines", "machine_versions", "machine_events", "monitor_services", "config_ownership_v1"} {

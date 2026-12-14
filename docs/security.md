@@ -49,6 +49,8 @@ LCM_SECURITY_WEBHOOK_TOKEN_SECRET=security-webhook-token
 
 Sending security notifications is optional. Without a channel, LCM still records every incident and shows it in the console; incidents then show delivery `disabled`. LCM does not depend on any particular destination.
 
+The same channels carry LCM's [system notifications](operations.md#system-notifications) (failed runs, health changes, failed backups, self-deploy failures) and the messages of policies that use the notify node's `system` target, also when the security module is off.
+
 A channel is one kind of destination. Two kinds exist: [Konata](#konata) and [Webhook](#webhook). Configure either or both. Destinations and credentials live in the host's environment file and secrets, never in the console or in documents, so nobody who can sign in to the console can redirect notifications ([Architecture](architecture.md#key-decisions)).
 
 **Delivery.**
@@ -66,6 +68,7 @@ Konata is a Discord bot in the public repository <https://github.com/ACaccel/ple
 **Request contract.** For each incident, LCM sends:
 
 - `PUT <LCM_SECURITY_KONATA_URL>/<incident id>` with `Authorization: Bearer <secret value>` and a JSON body: `title`, `summary`, `status` (`failed` while the incident is open, `succeeded` once it is resolved or ended), `stages` (an empty list) and `occurredAt` (RFC 3339).
+- A [system notification](operations.md#system-notifications) uses the same request with the title `LCM: <title>` and only its summary as `summary`; its stable id is the message key.
 - The incident id is the message key. A later PUT with the same key must update the same message rather than post a new one, which makes retries and state changes safe.
 - Any 2xx response counts as delivered. Redirects are refused, and an attempt times out after ten seconds.
 
@@ -77,7 +80,7 @@ Konata is a Discord bot in the public repository <https://github.com/ACaccel/ple
 **Set up.**
 
 1. In the relay, define a route for the private channel the messages should reach (in Konata, an entry of `notificationRoutes`) and note its API key.
-2. Save the key as an LCM secret ([Files, secrets and programs](operations.md#files-secrets-and-programs)).
+2. Save the key as an LCM secret in the shell ([Managing secrets](operations.md#managing-secrets)). The console cannot write it: secrets that these settings name are host-managed.
 3. Set `LCM_SECURITY_KONATA_URL` to the route URL and `LCM_SECURITY_TOKEN_SECRET` to the secret's name, then restart LCM.
 4. Send a [notification test](#notification-test) from the console.
 
@@ -128,11 +131,12 @@ The webhook channel posts one JSON event per incident revision to a URL of your 
 - `LCM_SECURITY_WEBHOOK_TOKEN_SECRET` is optional and names the secret whose value is sent as the bearer token. It needs the URL secret.
 - LCM reads and validates the secrets at startup and refuses to start when one is missing or the URL is not acceptable. It reads the URL again before every send, so replacing the secret's value rotates the destination without a restart.
 - Incident summaries leave the host over this channel. They are sanitized collector text, not raw logs.
+- The same channel carries the [system notifications](operations.md#system-notifications) with `"type": "system.notice"`; `incident.source` is `lcm` and `incident.fingerprint` starts with `system:`.
 
 **Set up.**
 
 1. Create the receiving endpoint and note its URL and, if it checks one, its bearer token.
-2. Save the URL, and the token if any, as LCM secrets ([Files, secrets and programs](operations.md#files-secrets-and-programs)).
+2. Save the URL, and the token if any, as LCM secrets in the shell ([Managing secrets](operations.md#managing-secrets)). The console cannot write them.
 3. Set `LCM_SECURITY_WEBHOOK_URL_SECRET` (and `LCM_SECURITY_WEBHOOK_TOKEN_SECRET`) to the secrets' names, then restart LCM.
 4. Send a [notification test](#notification-test) from the console.
 
@@ -167,7 +171,7 @@ Pending updates keep the latest revision even when ingestion races a delivery at
 
 ### Removed services
 
-When a service resource is unmanaged, reconciliation retires its existing episodes for the configured machine, cancels pending delivery and frees the active condition capacity. The history of a retired episode says `retired`, which does not assert that the service recovered. Episodes of source `service` that an earlier version opened are retired the same way, since nothing recovers them any more.
+When a service resource is unmanaged, reconciliation retires its existing episodes for the configured machine, cancels pending delivery and frees the active condition capacity. The history of a retired episode says `retired`, which does not assert that the service recovered.
 
 External ingestion still cannot reference an unknown service. An HTTP request already in flight at retirement may complete, but its late result cannot restore a cancelled queue or overwrite the retirement state.
 
@@ -231,7 +235,7 @@ LCM's own changes get the fingerprint `change:<category>:lcm`; other changes kee
 | `eventId`, `fingerprint` | 1 to 100 characters from `[A-Za-z0-9._:-]`, starting with a letter or digit. |
 | `machineId` | A managed immutable machine id. The server validates it. |
 | `service` | Optional. A registered service name; an unknown service is refused. |
-| `source` | `nginx`, `auditd`, `aide` or `collector`. `machine` and `service` are reserved for native observations; LCM no longer opens `service` incidents, but earlier ones remain in the history. |
+| `source` | `nginx`, `auditd`, `aide` or `collector`. `machine` and `service` are reserved for native observations and refused in submitted events. |
 | `status` | `firing` or `resolved`. |
 | `severity` | `info`, `warning` or `critical`. |
 | `summary` | 1 to 500 printable characters. |
@@ -277,7 +281,7 @@ Do not submit raw logs, query strings, bodies, cookies, tokens or command output
 
 ### Traffic queries
 
-`GET /api/v1/security/traffic` lists observations. Filters are machine, service (`__unassigned__` selects no service), category and time. `GET /api/v1/security/traffic/series` groups them into buckets of 60, 300, 900 or 3600 seconds, and `GET /api/v1/security/traffic/services` sums them per service over a range of at most seven days.
+`GET /api/v1/security/traffic/series` groups observations into buckets of 60, 300, 900 or 3600 seconds; its filters are machine, service (`__unassigned__` selects no service), category and time. `GET /api/v1/security/traffic/services` sums them per service over a range of at most seven days.
 
 - A series needs complete contained observations, covers at most seven days and at most 1000 UTC buckets.
 - Counters belong to the bucket where their observation starts. Latency averages use sum over request count; maxima use the source maxima.
@@ -329,7 +333,7 @@ All require an administrator ([API](api.md#reference) and `internal/api/openapi.
 |---|---|
 | `GET /api/v1/security/status` | Delivery configuration, pending and failed counts, cumulative overflow and expiry, the latest processing error and the last poll time. |
 | `GET /api/v1/security/incidents?limit=50&cursor=...` | Stable newest-first pages with source identity, severity, firing or recovered state and delivery failure details. |
-| `GET /api/v1/security/traffic?limit=50&cursor=...` | Typed category counters, latency sums and maxima, and window times. |
+| `GET /api/v1/security/traffic/series`, `GET /api/v1/security/traffic/services` | Typed category counters and latency per bucket or per service. |
 
 Operational state changes are audited without secret values or raw summaries.
 

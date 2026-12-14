@@ -70,8 +70,30 @@ spec:
         title: "service[x] is plain text"
 `
 
+// convertV1 converts one lcm/v1 document of any kind through the JSON
+// converters of the storage migration and decodes the result.
+func convertV1(data []byte) ([]model.Document, []string, error) {
+	var convert func([]byte) ([]byte, []string, error)
+	switch text := string(data); {
+	case strings.Contains(text, "kind: Service"):
+		convert = model.ConvertServiceV1JSON
+	case strings.Contains(text, "kind: Machine"):
+		convert = model.ConvertMachineV1JSON
+	case strings.Contains(text, "kind: Policy"):
+		convert = model.ConvertPolicyV1JSON
+	default:
+		convert = model.ConvertModuleV1JSON
+	}
+	b, warns, err := convert(data)
+	if err != nil {
+		return nil, warns, err
+	}
+	doc, err := model.Decode(b)
+	return []model.Document{doc}, warns, err
+}
+
 func TestConvertService(t *testing.T) {
-	docs, warns, err := model.ConvertV1([]byte(v1Service))
+	docs, warns, err := convertV1([]byte(v1Service))
 	if err != nil || len(warns) != 0 || len(docs) != 1 {
 		t.Fatalf("convert: %v %v %d", err, warns, len(docs))
 	}
@@ -101,7 +123,7 @@ func TestConvertService(t *testing.T) {
 // checkout's git config, which an offline conversion cannot read.
 func TestConvertServiceSourceRefused(t *testing.T) {
 	doc := strings.Replace(v1Service, "  backup:", "  source: { repo: /srv/web, remote: upstream, branch: main }\n  backup:", 1)
-	_, _, err := model.ConvertV1([]byte(doc))
+	_, _, err := convertV1([]byte(doc))
 	if err == nil || !strings.Contains(err.Error(), "spec.config.source.repo: source.repo and source.remote were replaced by source.url") ||
 		strings.Contains(err.Error(), "url: is required") {
 		t.Fatalf("err = %v", err)
@@ -117,7 +139,7 @@ func TestConvertServiceErrors(t *testing.T) {
 		"kind":          strings.Replace(v1Service, "kind: Service", "kind: Host", 1),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, _, err := model.ConvertV1([]byte(doc)); err == nil || !strings.Contains(err.Error(), "document 1:") {
+			if _, _, err := convertV1([]byte(doc)); err == nil {
 				t.Fatalf("err = %v", err)
 			}
 		})
@@ -126,7 +148,7 @@ func TestConvertServiceErrors(t *testing.T) {
 
 func TestConvertMachine(t *testing.T) {
 	v1 := "apiVersion: lcm/v1\nkind: Machine\nmetadata: {name: workstation}\nspec:\n  host: local\n  monitoring: {interval: 10s, units: [lcm.service], journal: true}\n"
-	docs, _, err := model.ConvertV1([]byte(v1))
+	docs, _, err := convertV1([]byte(v1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,13 +166,13 @@ func TestConvertMachine(t *testing.T) {
 	if string(b) != want {
 		t.Fatalf("got  %s\nwant %s", b, want)
 	}
-	if _, _, err := model.ConvertV1([]byte(strings.Replace(v1, "host: local", "host: ssh", 1))); err == nil {
+	if _, _, err := convertV1([]byte(strings.Replace(v1, "host: local", "host: ssh", 1))); err == nil {
 		t.Fatal("remote machine converted")
 	}
 }
 
 func TestConvertPolicy(t *testing.T) {
-	docs, warns, err := model.ConvertV1([]byte(v1Policy))
+	docs, warns, err := convertV1([]byte(v1Policy))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +238,7 @@ func mustV1(t *testing.T, doc string) *model.Policy {
 	return p
 }
 
-func TestConvertModuleAndMultiDoc(t *testing.T) {
+func TestConvertModule(t *testing.T) {
 	data := `apiVersion: lcm/v1
 kind: Module
 metadata: { name: m }
@@ -226,34 +248,24 @@ spec:
     - { id: in, type: module.input, next: { out: [act] } }
     - { id: act, type: lifecycle.stop, props: { service: "{{ params.target }}" }, next: { out: [out] } }
     - { id: out, type: module.output, props: { port: "{{ service?.db.health }}" } }
----
-` + v2Service + "---\n" + v1Service
-	docs, warns, err := model.ConvertV1([]byte(data))
-	if err != nil || len(warns) != 1 || !strings.Contains(warns[0], "Module m: added acknowledgeImpact") || len(docs) != 3 {
+`
+	docs, warns, err := convertV1([]byte(data))
+	if err != nil || len(warns) != 1 || !strings.Contains(warns[0], "Module m: added acknowledgeImpact") || len(docs) != 1 {
 		t.Fatalf("convert: %v %q %d", err, warns, len(docs))
 	}
 	m := docs[0].(*model.Module)
 	if m.Spec.Nodes[1].Props["resource"] != "{{ params.target }}" || m.Spec.Nodes[2].Props["port"] != "{{ resource?.db.health }}" {
 		t.Fatalf("module nodes = %+v", m.Spec.Nodes)
 	}
-	a, _ := model.Encode(docs[1])
-	b, _ := model.Encode(docs[2])
-	if string(a) != string(b) {
-		t.Fatalf("v2 passthrough and conversion differ:\n%s\n%s", a, b)
-	}
-
-	docs, _, err = model.ConvertV1([]byte(v1Service + "---\napiVersion: lcm/v1\nkind: Machine\nmetadata: {name: Bad}\n"))
-	if err == nil || !strings.Contains(err.Error(), "document 2:") || len(docs) != 1 {
-		t.Fatalf("err = %v, %d documents", err, len(docs))
-	}
-	if _, _, err := model.ConvertV1([]byte("  \n")); err == nil {
-		t.Fatal("empty input accepted")
+	// A document that is not lcm/v1 is refused by the storage converters.
+	if _, _, err := model.ConvertModuleV1JSON([]byte(strings.Replace(data, "lcm/v1", "lcm/v2", 1))); err == nil {
+		t.Fatal("lcm/v2 document converted")
 	}
 }
 
 func TestConvertPropClash(t *testing.T) {
 	doc := strings.Replace(v1Policy, `props: { service: "{{ trigger.service }}" }`, `props: { service: a, resource: b }`, 1)
-	_, warns, err := model.ConvertV1([]byte(doc))
+	_, warns, err := convertV1([]byte(doc))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +322,7 @@ spec:
       type: flow.if
       props: { condition: "nodes.restart?.service == 'web'" }
 `
-			docs, warns, err := model.ConvertV1([]byte(doc))
+			docs, warns, err := convertV1([]byte(doc))
 			if err != nil || (len(warns) == 1) != c.warn || len(warns) > 1 {
 				t.Fatalf("convert: %v %q", err, warns)
 			}
@@ -336,7 +348,7 @@ spec:
     - { id: deploy, type: lifecycle.deploy, props: { service: web, acknowledgeImpact: false }, next: { out: [job] } }
     - { id: job, type: lifecycle.run-job, props: { service: web, job: reindex } }
 `
-	docs, warns, err := model.ConvertV1([]byte(doc))
+	docs, warns, err := convertV1([]byte(doc))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,15 +361,6 @@ spec:
 	}
 	if len(warns) != 1 || !strings.Contains(warns[0], "Policy p: added acknowledgeImpact: true to lifecycle nodes stop, job") {
 		t.Fatalf("warnings = %q", warns)
-	}
-	// A converted document converts to itself.
-	b, _ := model.Encode(docs[0])
-	again, warns, err := model.ConvertV1(b)
-	if err != nil || len(warns) != 0 {
-		t.Fatalf("v2 again: %v %q", err, warns)
-	}
-	if a, _ := model.Encode(again[0]); string(a) != string(b) {
-		t.Fatalf("v2 changed:\n%s\n%s", a, b)
 	}
 }
 
@@ -374,7 +377,7 @@ spec:
     - { id: d, type: lock, props: { name: "host:db1" }, next: { out: [e] } }
     - { id: e, type: unlock, props: { name: "service:web" } }
 `
-	docs, warns, err := model.ConvertV1([]byte(doc))
+	docs, warns, err := convertV1([]byte(doc))
 	if err != nil {
 		t.Fatal(err)
 	}

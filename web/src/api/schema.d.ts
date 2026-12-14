@@ -97,6 +97,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change the password
+         * @description Session only. Checks the current password, applies the same length rule as
+         *     `lcm admin set-password`, ends every other session of the user and continues the
+         *     calling session under a new `lcm_session` cookie (same expiry). A wrong current
+         *     password is audited as denied and counted per client address and per account; too
+         *     many are 429, like failed logins. The password is never audited.
+         */
+        post: operations["changePassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the account's sessions
+         * @description Session only. The unexpired sessions of the user, newest first, with the calling one marked. Only what login stores is listed.
+         */
+        get: operations["listSessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/revoke-other-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End every other session
+         * @description Session only. Ends all sessions of the user except the calling one.
+         */
+        post: operations["revokeOtherSessions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * End another session
+         * @description Session only. The calling session cannot be ended here (409); sign out instead.
+         */
+        delete: operations["revokeSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/tokens": {
         parameters: {
             query?: never;
@@ -141,6 +225,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List secrets by name
+         * @description Session only. Secrets are write-only: names, state, modification time and
+         *     what names each secret are listed, never a value. `protected` secrets are
+         *     named by the server's own settings (the security notification channels, the
+         *     outbound heartbeat, the GitHub webhook key) and can only be changed on the
+         *     host. Names that documents mention but nothing provides are listed with
+         *     state `missing`.
+         */
+        get: operations["listSecrets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/secrets/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Create or replace a secret
+         * @description Session only, and the account password confirms every change (wrong
+         *     passwords are counted like failed logins and answered 429 when too many).
+         *     The value is stored as a file of the secrets directory (mode 0600, written
+         *     atomically) and is never returned, logged or put in the audit log, which
+         *     records `secret.create` or `secret.replace` with the name only. A
+         *     protected secret is refused with 403 `secret_protected`; a secret that only
+         *     the server environment provides with 409 `secret_environment`.
+         */
+        put: operations["putSecret"];
+        post?: never;
+        /**
+         * Delete a secret
+         * @description Session only, confirmed by the account password like a write. While
+         *     policies, modules, connections or resources still name the secret the
+         *     request is refused with 409 `secret_in_use` (details carry `usedBy`)
+         *     unless `force` is true. Audited as `secret.delete` with the name only.
+         */
+        delete: operations["deleteSecret"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/audit": {
         parameters: {
             query?: never;
@@ -170,23 +312,6 @@ export interface paths {
          * @description Only the most recent 500 actions are remembered, and not across restarts.
          */
         get: operations["getAction"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/check-types": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Registered check types */
-        get: operations["listCheckTypes"];
         put?: never;
         post?: never;
         delete?: never;
@@ -525,6 +650,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/resources/{resource}/output": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Recent output of a service
+         * @description Reads, on demand, the last lines a local service printed itself: its journal for
+         *     systemd units and managed services, its container logs for Docker and Compose.
+         *     Nothing is stored, followed or searched, and a time range cannot be asked for.
+         *     `lines` are oldest first and carry the timestamp the source prints. Each line is
+         *     cut at 2000 bytes and all lines together at 96 KiB; `truncated` says that anything
+         *     was cut or left out. Escape sequences and control characters are removed.
+         *
+         *     The text is the service's own and unfiltered, so it may hold secrets. The response
+         *     is not cached and the text is neither logged nor audited; the audit entry
+         *     `service.output` records who read how many lines of which resource.
+         *
+         *     The runtime must have output: services run by commands and external services are
+         *     refused (`precondition_failed`), as are resources that are not services. Reading
+         *     needs a host grant for system units, which `precondition_failed` explains with the
+         *     root command that opens it: a managed service needs the deploy helper, a plain
+         *     system unit needs `lcm host journal UNIT`, a user unit and Docker nothing more than
+         *     the access LCM already has. The grants of the resource (`getResourceGrants`) list it
+         *     as the item `output`.
+         */
+        get: operations["readServiceOutput"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/self-backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Backups of LCM's own database
+         * @description The records of LCM's own backups (kind `self`), newest first, including failed ones,
+         *     with whether the backups are on and where the second copy goes. `copyState` of a record
+         *     says whether its copy was made (`copied`), failed (`failed`, with `copyError`) or was
+         *     not configured (empty). Restoring is the offline command `lcm admin restore`, not an
+         *     API operation.
+         */
+        get: operations["listSelfBackups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/resources/{resource}/timeline": {
         parameters: {
             query?: never;
@@ -599,23 +785,6 @@ export interface paths {
          *     an acknowledged incident, a later run, a resolved alert.
          */
         get: operations["getAttention"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/resources/{resource}/checks": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Current health and checks of a resource */
-        get: operations["listChecks"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1728,23 +1897,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/security/traffic": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Read bounded typed traffic history for Machine/Service correlation */
-        get: operations["listSecurityTraffic"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/hooks/security": {
         parameters: {
             query?: never;
@@ -1815,7 +1967,7 @@ export interface paths {
         put?: never;
         /**
          * Receive alerts from a monitoring system
-         * @description Accepts Alertmanager, Uptime Kuma, Gatus and generic payloads. Allowed for
+         * @description Accepts Alertmanager and generic payloads. Allowed for
          *     `admin` and `ingest` tokens. Bodies are limited to 1 MiB.
          */
         post: operations["ingestAlert"];
@@ -1994,6 +2146,30 @@ export interface paths {
          * @description Admin-only. Ingest tokens cannot read or manage this resource.
          */
         put: operations["updateSecuritySettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/system-notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * getSystemNotifications
+         * @description Admin-only. The switches of the four system notification kinds, the channels they use, the bounded queue and the state of the outbound heartbeat. The ETag is the settings version. It never carries a destination, address or credential.
+         */
+        get: operations["getSystemNotifications"];
+        /**
+         * updateSystemNotifications
+         * @description Admin-only. Switches kinds on or off; kinds left out keep their value. A reason is required and recorded in the audit log, and turning a kind off is announced to the channels.
+         */
+        put: operations["updateSystemNotifications"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2296,6 +2472,56 @@ export interface components {
             /** @description Kinds of the configured notification channels, empty when none. Destinations and credentials stay in host configuration and are never returned. */
             notificationChannels: ("konata" | "webhook")[];
             maxSilenceSeconds: number;
+        };
+        /**
+         * @description `run`: a policy run failed or was interrupted and no notify step reported it. `health`: a service or machine went down or recovered, unless a deployed policy triggers on that health. `backup`: a service or self backup failed outside a policy run. `deploy`: the self-deploy failed or was reverted and the policy did not report it.
+         * @enum {string}
+         */
+        SystemNotificationKind: "run" | "health" | "backup" | "deploy";
+        SystemNotifications: {
+            version: number;
+            /** @description Whether any notification channel is configured; without one nothing is queued. */
+            configured: boolean;
+            /** @description Kinds of the configured channels; destinations and credentials stay in host configuration. */
+            channels: ("konata" | "webhook")[];
+            kinds: {
+                kind: components["schemas"]["SystemNotificationKind"];
+                enabled: boolean;
+                /** Format: date-time */
+                lastSentAt: string | null;
+            }[];
+            /**
+             * Format: date-time
+             * @description The last message a policy sent through the notify step's `system` target.
+             */
+            policyLastSentAt: string | null;
+            /** @description Notices waiting for delivery. */
+            pending: number;
+            /** @description Notices that could not be delivered within their lifetime. */
+            expired: number;
+            /** @description Notices discarded because the queue was full. */
+            dropped: number;
+            /** @description The last delivery failure, one sanitized line; empty when none. */
+            lastError: string;
+            /** @description The outbound heartbeat, which pings an external monitor while LCM is healthy. State is kept in memory and starts empty after a restart. */
+            heartbeat: {
+                configured: boolean;
+                intervalSeconds: number;
+                /** Format: date-time */
+                lastSuccessAt: string | null;
+                /** Format: date-time */
+                lastFailureAt: string | null;
+                /** @description One line without the address. */
+                lastFailure: string;
+            };
+        };
+        SystemNotificationsUpdate: {
+            /** @description The switches to change, by kind. */
+            kinds: {
+                [key: string]: boolean;
+            };
+            /** @description Why the setting changes; recorded in the audit log. */
+            reason: string;
         };
         SecuritySettingsUpdate: {
             preset?: components["schemas"]["SecurityPreset"];
@@ -2877,6 +3103,21 @@ export interface components {
             /** @default admin */
             scope: components["schemas"]["TokenScope"];
         };
+        PasswordChangeRequest: {
+            currentPassword: string;
+            /** @description At least 8 bytes */
+            newPassword: string;
+        };
+        Session: {
+            /** Format: int64 */
+            id: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** @description This is the session of the request. */
+            current: boolean;
+        };
         Token: {
             /** Format: int64 */
             id: number;
@@ -2892,6 +3133,50 @@ export interface components {
         TokenCreated: components["schemas"]["Token"] & {
             /** @description The secret. It is shown only here. */
             token: string;
+        };
+        SecretPutRequest: {
+            /** @description The secret. Surrounding white space is dropped. It is never returned. */
+            value: string;
+            /** @description The password of the signed-in account. */
+            password: string;
+        };
+        SecretDeleteRequest: {
+            /** @description The password of the signed-in account. */
+            password: string;
+            /**
+             * @description Delete although documents still name the secret.
+             * @default false
+             */
+            force: boolean;
+            /** @description Why a forced deletion is needed, kept in the audit entry; never put a secret value here. */
+            reason?: string;
+        };
+        SecretReference: {
+            /** @enum {string} */
+            kind: "policy" | "module" | "connection" | "resource";
+            name: string;
+        };
+        Secret: {
+            name: string;
+            /**
+             * @description `missing`: documents name it but nothing provides it. `unusable`: a file exists that LCM refuses to read (see `problem`).
+             * @enum {string}
+             */
+            state: "set" | "missing" | "unusable";
+            /**
+             * @description `environment` secrets come from the server's environment and are read-only here.
+             * @enum {string}
+             */
+            source: "file" | "environment" | "none";
+            /** @enum {string|null} */
+            problem: "notRegular" | "mode" | "empty" | "tooLarge" | null;
+            /** Format: date-time */
+            modified: string | null;
+            usedBy: components["schemas"]["SecretReference"][];
+            /** @description Named by the server's settings, so only the host can change it. */
+            protected: boolean;
+            /** @description The settings that name the secret, such as `LCM_SECURITY_TOKEN_SECRET`. */
+            protectedBy: string[];
         };
         AuditEntry: {
             /** Format: int64 */
@@ -2939,7 +3224,7 @@ export interface components {
         };
         Check: {
             name: string;
-            /** @description See `GET /check-types`. */
+            /** @description A registered check type: http, tcp, tls, systemd, docker, command, heartbeat or prometheus. */
             type: string;
             interval?: components["schemas"]["Duration"];
             timeout?: components["schemas"]["Duration"];
@@ -3259,10 +3544,34 @@ export interface components {
             /** Format: date-time */
             prunedAt: string | null;
             restorable: boolean;
+            /**
+             * @description The second copy of a self backup (`LCM_SELF_BACKUP_COPY_DIR`). Empty when none was configured at the time, and for other kinds of backup.
+             * @enum {string}
+             */
+            copyState: "" | "copied" | "failed";
+            /** @description Why the second copy failed; empty otherwise. */
+            copyError: string;
+        };
+        SelfBackups: {
+            /** @description False when `LCM_SELF_BACKUP_KEEP=0` turned the backups off. */
+            enabled: boolean;
+            /** @description The configured second location; empty when none is set. */
+            copyDir: string;
+            items: components["schemas"]["Backup"][];
         };
         BackupList: {
             items: components["schemas"]["Backup"][];
             nextCursor: string | null;
+        };
+        ServiceOutput: {
+            /**
+             * @description Where the lines were read.
+             * @enum {string}
+             */
+            source: "journal" | "docker" | "compose";
+            lines: string[];
+            /** @description Lines or text were cut or left out to stay within the bounds. */
+            truncated: boolean;
         };
         TimelineEntry: {
             /**
@@ -3313,13 +3622,6 @@ export interface components {
             /** @description The check's instance was stopped by an operator; the check does not run, does not count towards health and reads unknown, and `message` says why. */
             paused?: boolean;
         };
-        Checks: {
-            resource: string;
-            health: components["schemas"]["Health"];
-            /** Format: date-time */
-            since: string | null;
-            checks: components["schemas"]["CheckStatus"][];
-        };
         SeriesPoint: {
             /** Format: date-time */
             time: string;
@@ -3366,10 +3668,6 @@ export interface components {
                 [key: string]: components["schemas"]["SummaryStats"];
             };
         };
-        CheckType: {
-            type: string;
-            description: string;
-        };
         Alert: {
             source: string;
             fingerprint: string;
@@ -3408,7 +3706,7 @@ export interface components {
         PolicyNotification: {
             /** @description Scoped node id of the notify step. */
             node: string;
-            /** @description The notify target (`discord`, `konata`, `webhook`, `ntfy`); empty when the policy decides it while running. */
+            /** @description The notify target (`discord`, `konata`, `webhook`, `ntfy`, `system`); empty when the policy decides it while running. */
             kind: string;
             /** @description Name of the secret that holds the destination (`urlSecret`, or for `konata` the relay's `tokenSecret`); empty when the address is written in the document or decided while running. */
             destination: string;
@@ -3907,13 +4205,13 @@ export interface components {
             /** @description Unique and stable while the same condition lasts, so a client can remember a dismissal; a new failure gets a new id. */
             id: string;
             /** @enum {string} */
-            kind: "security" | "run" | "alert";
+            kind: "security" | "run" | "alert" | "backup";
             /**
              * @description What the item is about: the incident id (security), the run id
-             *     (run) or the alert fingerprint (alert).
+             *     (run), the alert fingerprint (alert) or the self backup id (backup).
              */
             ref: string;
-            /** @description The service (security, may be empty), policy (run) or resource (alert, may be empty). */
+            /** @description The service (security, may be empty), policy (run), resource (alert, may be empty) or `lcm` (backup). */
             subject: string;
             /** @enum {string} */
             severity: "critical" | "warning";
@@ -4454,7 +4752,7 @@ export interface components {
         };
         GrantItem: {
             /** @enum {string} */
-            key: "monitor" | "run" | "deploy" | "backup" | "route" | "control" | "security" | "maintenance" | "power" | "reboot";
+            key: "monitor" | "run" | "deploy" | "backup" | "route" | "control" | "output" | "security" | "maintenance" | "power" | "reboot";
             /** @enum {string} */
             state: "notRequired" | "granted" | "waiting" | "off" | "unused" | "manual" | "unknown";
             /** @enum {string} */
@@ -4601,6 +4899,19 @@ export interface components {
                 "application/json": components["schemas"]["ErrorEnvelope"];
             };
         };
+        /**
+         * @description Not a session, the password is wrong (`error.code` `reauthentication_failed`),
+         *     or the secret is protected (`secret_protected`; details carry the `settings`
+         *     that name it).
+         */
+        SecretForbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
         /** @description The request body exceeds the limit. */
         TooLarge: {
             headers: {
@@ -4645,6 +4956,8 @@ export interface components {
         Limit: number;
         /** @description The `nextCursor` of the previous page. */
         Cursor: string;
+        /** @description A secret name: 1 to 64 letters, digits, `.`, `_` or `-`, starting with a letter or digit. */
+        SecretName: string;
         /** @description The version the change is based on, or `*` to create. */
         IfMatch: string;
         /** @description Name of an active resource, or `@<id>` for any incarnation including archives. */
@@ -4810,6 +5123,106 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
         };
     };
+    changePassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description Changed; the response sets the new session cookie. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    listSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sessions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Session"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    revokeOtherSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description How many sessions ended. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: int64 */
+                        revoked: number;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    revokeSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ended. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
     listTokens: {
         parameters: {
             query?: never;
@@ -4885,6 +5298,111 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    listSecrets: {
+        parameters: {
+            query?: {
+                /** @description Page size. */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Secrets ordered by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Secret"][];
+                        nextCursor: string | null;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    putSecret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A secret name: 1 to 64 letters, digits, `.`, `_` or `-`, starting with a letter or digit. */
+                name: components["parameters"]["SecretName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecretPutRequest"];
+            };
+        };
+        responses: {
+            /** @description Replaced. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Secret"];
+                };
+            };
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Secret"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["SecretForbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    deleteSecret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A secret name: 1 to 64 letters, digits, `.`, `_` or `-`, starting with a letter or digit. */
+                name: components["parameters"]["SecretName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecretDeleteRequest"];
+            };
+        };
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["SecretForbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
     listAudit: {
         parameters: {
             query?: {
@@ -4953,30 +5471,6 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-        };
-    };
-    listCheckTypes: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Check types. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        items: components["schemas"]["CheckType"][];
-                    };
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
         };
     };
     listAlerts: {
@@ -5529,6 +6023,64 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    readServiceOutput: {
+        parameters: {
+            query?: {
+                /** @description How many of the last lines to read. */
+                lines?: number;
+                /** @description One instance of a managed service with instances; without it, every instance together. */
+                instance?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Name of an active resource, or `@<id>` for any incarnation including archives. */
+                resource: components["parameters"]["Resource"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The last lines, oldest first; empty when the source has none. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceOutput"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    listSelfBackups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Self backups. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SelfBackups"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
     listResourceTimeline: {
         parameters: {
             query?: {
@@ -5653,32 +6205,6 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-        };
-    };
-    listChecks: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Name of an active resource, or `@<id>` for any incarnation including archives. */
-                resource: components["parameters"]["Resource"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Checks; empty for a resource without checks. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Checks"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
         };
     };
     getCheckSeries: {
@@ -7445,47 +7971,6 @@ export interface operations {
             503: components["responses"]["Unavailable"];
         };
     };
-    listSecurityTraffic: {
-        parameters: {
-            query?: {
-                /** @description Page size. */
-                limit?: components["parameters"]["Limit"];
-                /** @description The `nextCursor` of the previous page. */
-                cursor?: components["parameters"]["Cursor"];
-                machineId?: string;
-                service?: string;
-                category?: string;
-                from?: string;
-                to?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Newest receipt first, with original observation window times */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        items: (components["schemas"]["SecurityTraffic"] & {
-                            id: number;
-                        })[];
-                        nextCursor: string | null;
-                    };
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            422: components["responses"]["Unprocessable"];
-            500: components["responses"]["Internal"];
-            503: components["responses"]["Unavailable"];
-        };
-    };
     ingestSecurityEvent: {
         parameters: {
             query?: never;
@@ -7590,7 +8075,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                source: "alertmanager" | "uptime-kuma" | "gatus" | "generic";
+                source: "alertmanager" | "generic";
             };
             cookie?: never;
         };
@@ -7879,6 +8364,70 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             413: components["responses"]["TooLarge"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["Internal"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getSystemNotifications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The current state. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemNotifications"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["Internal"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    updateSystemNotifications: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Strong quoted version; first version is "0". */
+                "If-Match": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SystemNotificationsUpdate"];
+            };
+        };
+        responses: {
+            /** @description The state after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemNotifications"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["Unprocessable"];
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["Internal"];

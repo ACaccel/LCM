@@ -30,7 +30,7 @@ Opt-in end-to-end scenarios (a real throwaway user-scope systemd unit, git repos
 
 | Path | Contents |
 |---|---|
-| `cmd/lcm/` | Entry point and subcommands: `serve` (a thin wrapper over `internal/app`), `admin`, `token`, `version`, `storage-schema`, restricted `machine-helper` and `deploy-helper`, root `host init`/`host apply`/`host allow`/`host upgrade`/`host cert`/`host ingress`/`host security`/`host join` and `host status`, the remote machine `agent` (`run`, `enroll`, `status`), offline `convert` (`lcm/v1` -> `lcm/v2`), and the API client commands `apply`, `export`, `validate`, `get`, `run`, `resource` (`client.go` holds shared token/document handling) |
+| `cmd/lcm/` | Entry point and subcommands: `serve` (a thin wrapper over `internal/app`), `admin`, `token`, `version`, `storage-schema`, restricted `machine-helper` and `deploy-helper`, the unprivileged `backup-worker` of the deploy helper, root `host init`/`host apply`/`host allow`/`host upgrade`/`host cert`/`host ingress`/`host security`/`host join` and `host status`, the remote machine `agent` (`run`, `enroll`, `status`), and the API client commands `add`, `apply`, `export`, `validate`, `get`, `run`, `resource`, `policy` (`client.go` holds shared token/document handling) |
 | `internal/app/` | Composition root: builds every component in dependency order, registers resource types, adapters (lock -> catalog, execx -> monitor), the `resource` expression variable, monitor sync, retention jobs, `Run`/`Close` |
 | `internal/config/` | Env and flag configuration, validation, slog setup |
 | `internal/store/` | SQLite handles (writer + reader pool), migrator (including the Go part of the v2 resource migration, `migrate_resources.go`), `storetest.Open(t)` test helper |
@@ -38,7 +38,7 @@ Opt-in end-to-end scenarios (a real throwaway user-scope systemd unit, git repos
 | `internal/audit/` | Audit log writer and reader |
 | `internal/clock/` | Injectable clock (`clock.Real`, `clock.Fake` for tests) and clock-driven context timeouts |
 | `internal/signal/` | In-process signal bus (check, health, lifecycle, alert, `resource.config.*`), signals carry `resource`/`resourceType`; lossy by design |
-| `internal/model/` | `lcm/v2` Resource (typed config per type/adapter, checks, relations), Policy and Module documents: strict decoding, value normalization, structural validation, resource type registry, `lcm/v1` converter |
+| `internal/model/` | `lcm/v2` Resource (typed config per type/adapter, checks, relations), Policy and Module documents: strict decoding, value normalization, structural validation, resource type registry, the `lcm/v1` converters of the store migrations |
 | `internal/expr/` | Expression and `{{ }}` template compiler over expr-lang, with static reference extraction |
 | `internal/node/` | Node SDK: `Spec[P]` (including `ResourceProp`, the prop naming the resource a node acts on), registry, props schema reflection and validation, `RunContext` |
 | `internal/nodes/core/` | Built-in flow, data and module nodes |
@@ -52,7 +52,7 @@ Opt-in end-to-end scenarios (a real throwaway user-scope systemd unit, git repos
 | `internal/security/` | Bounded security incidents and traffic, operator handling, notification settings and durable Konata outbox |
 | `internal/securityhost/` | Typed preview/apply/query client and durable intent for the restricted helper of the security component |
 | `internal/deployhelper/` | Restricted root deploy helper (`lcm deploy-helper`: build, install, activate, unit control, ledger) and its sudo client and fake; the protocol reference is `protocol.go` |
-| `internal/monitor/` | Health checks, history, rollups, health aggregation combining checks with native machine/router health, alert ingestion; `alert/` parses Alertmanager, Uptime Kuma, Gatus and generic payloads |
+| `internal/monitor/` | Health checks, history, rollups, health aggregation combining checks with native machine/router health, alert ingestion; `alert/` parses Alertmanager and generic payloads |
 | `internal/machine/` | Machine resource type: identity, snapshots/minute points, health transitions, journal checkpoints, maintenance and durable operations; `observe/` contains bounded native probes, `local/` the observer of the machine it runs on, `power/` the restricted privileged protocol and independent receipts |
 | `internal/enroll/` | Remote machines: one-time join codes, per-machine agent credentials (hashed, revocable), the join command and the server URL rules |
 | `internal/agent/` | The agent of a remote machine (`lcm agent run`): observes with `machine/local`, buffers and pushes reports, relays the security collector from a systemd-created Unix socket |
@@ -63,11 +63,12 @@ Opt-in end-to-end scenarios (a real throwaway user-scope systemd unit, git repos
 | `internal/connection/` | Host connections file (`LCM_CONNECTIONS_FILE`): strict loading, validation, secret references; documents can name but not widen a connection |
 | `internal/maintenance/` | Common local write gate held across resource/service/document writes and persisted across machine maintenance; shared by all components in the controller |
 | `internal/trigger/` | `trigger.*` nodes and the manager running signal, git, cron and webhook watchers |
-| `internal/lock/` | Durable named locks with expiry |
+| `internal/onboard/` | Planning for `lcm add` and the console's add wizard: a draft becomes the Resource document, the management items it asks for, the comparison with what the host grants and the root command that closes the difference; reads and renders only |
+| `internal/selfbackup/` | Backups of LCM's own database and secret files, written by the server without privileges |
 | `internal/retention/` | Cross-component retention as bounded SQL batches: document versions and their references, finished operations, failed-login audit entries |
-| `internal/state/` | Per-policy key-value state and the `state` expression variable |
-| `internal/secret/` | Secret resolution from files and environment; values never logged |
-| `internal/message/` | `Message` (code, params, English text) for server text that clients translate |
+| `internal/state/`, `internal/lock/` | Per-policy key-value state and the `state` expression variable; durable named locks with expiry |
+| `internal/secret/`, `internal/message/` | Secret resolution from files and environment (`Resolver`) and the write side the console uses (`Store`: atomic 0600 files, names only), values never logged; `Message` (code, params, English text) for server text that clients translate |
+| `internal/secretadmin/` | Console secret management: names with where they are used, create/replace/delete with audit, host-managed names (named by server settings) refused |
 | `internal/events/` | In-process event hub behind SSE: bounded, filtered subscriptions fed by the bus, engine/catalog hooks, resource changes and machine/router observations |
 | `internal/modules/` | Versioned module store; also the engine's module resolver |
 | `internal/api/` | HTTP handlers (one file per resource), middleware chain, error envelope, `openapi.yaml` |
@@ -75,12 +76,9 @@ Opt-in end-to-end scenarios (a real throwaway user-scope systemd unit, git repos
 | `internal/client/` | HTTP client of the API behind the `lcm` client commands; sends the token to the configured server only |
 | `internal/webui/` | Embeds `dist/` (built console) and serves it with SPA fallback, caching and CSP; `dist/.gitkeep` is the only committed file there |
 | `web/` | React 19 + TypeScript + Vite console; `src/api` (generated types, client, SSE), `src/policy` (YAML/graph logic), `src/pages`, `src/i18n` (UI text dictionaries; `src/strings.ts` exports the active one) |
-| `internal/templates/` | Built-in policy templates: descriptors and the renderer over `examples/templates/*.yaml` (embedded through the data-only `examples` package) |
-| `internal/buildinfo/` | Version metadata |
+| `internal/templates/` | Built-in policy templates: descriptors and the renderer over `examples/templates/*.yaml` (embedded through the data-only `examples` package); `internal/buildinfo/` holds the version metadata |
 | `deploy/` | Host installation files, embedded through the data-only `deploy.go` and installed by `lcm host apply`: `bootstrap.sh` (root wrapper of `lcm host init`/`apply`), `seed.sh`, `uninstall.sh`, `self-install` (the only sudo command of the `lcm` account), unit, env, sudoers, the self-deploy documents and `security/` (the optional security component's installer, collector and helper); tested by `internal/app/deploy_test.go`, opt-in end-to-end `LCM_IT_SELFDEPLOY=1 go test ./internal/app -run TestRealSelfDeploy` |
 | `docs/` | English user docs: `install.md`, `operations.md`, `host-components.md`, `migration.md` (operators); `console.md`; `resources.md`, `services.md`, `machines.md`, `routers.md`, `policies.md`, `security.md` (behavior and documents); `cli.md`, `api.md` (reference); `architecture.md` (components, security model, key decisions); `roadmap.md`. `zh-TW/` mirrors README and every page in Traditional Chinese |
-
-See the README status for planned capabilities.
 
 ## Repo rules
 

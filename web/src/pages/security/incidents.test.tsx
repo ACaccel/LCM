@@ -108,8 +108,20 @@ describe("incidents tab", () => {
     expect(await screen.findByText(sec.drawer.what)).toBeTruthy();
   });
 
+  it("lists a condition that waits for handling once, in the to-handle card and not again in the records", async () => {
+    serve({ "GET /security/incident-groups": () => json({ items: [aide, { ...backlog, latest: { ...backlog.latest, id: "incident-9" } }] }) });
+    view();
+    const list = await screen.findByRole("list", { name: sec.incidents.pendingTitle });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    // The aide group's latest incident is the pending one; only the other condition is left in the records.
+    await waitFor(() => expect(screen.getByRole("button", { name: chip(sec.incidents.chips.all) }).textContent).toContain("1"));
+    expect(screen.getByRole("button", { name: chip(sec.incidents.chips.important) }).textContent).toContain("0");
+    await userEvent.click(screen.getByRole("button", { name: chip(sec.incidents.chips.all) }));
+    await waitFor(() => expect(document.querySelectorAll(".sec-table tbody tr")).toHaveLength(1));
+  });
+
   it("shows the important conditions first and the routine ones behind their chip", async () => {
-    serve();
+    serve({ "GET /attention": () => json({ generatedAt: "2026-11-05T00:00:00Z", items: [], truncated: false }) });
     view();
     const rows = async () => Array.from(document.querySelectorAll(".sec-table tbody tr .name")).map((n) => n.textContent);
     await waitFor(async () => expect(await rows()).toHaveLength(1));
@@ -122,6 +134,7 @@ describe("incidents tab", () => {
 
   it("opens a group of several incidents to its own incidents and a single one in the drawer", async () => {
     const seen = serve({
+      "GET /attention": () => json({ generatedAt: "2026-11-05T00:00:00Z", items: [], truncated: false }),
       "GET /security/incidents": () => json({ items: [{ ...incident, id: "incident-a", fingerprint: "backlog:audit", source: "collector" }, { ...incident, id: "incident-b", fingerprint: "backlog:nginx", source: "collector" }], nextCursor: null }),
     });
     view();

@@ -43,7 +43,7 @@ Needed only for optional components:
 
 | Path | Owner, mode | Contents |
 |---|---|---|
-| `/var/lib/lcm/` | `lcm` 0750 | Data directory (`lcm.db`, `secrets/`, `sources/`), `work/` (build checkouts; `work/lcm` is LCM's own, used for self-deploy), `cache/` (Go and npm caches of its builds) |
+| `/var/lib/lcm/` | `lcm` 0750 | Data directory (`lcm.db`, `secrets/`), `work/` (build checkouts; `work/lcm` is LCM's own, used for self-deploy), `cache/` (Go and npm caches of its builds) |
 | `/etc/lcm/host.json` | root 0644 | [Host configuration](#host-configuration) of `lcm host apply` |
 | `/etc/lcm/lcm.env` | root:`lcm` 0640 | Server settings ([`deploy/lcm.env`](../deploy/lcm.env), see [operations.md](operations.md#configuration)); written only when missing |
 | `/opt/lcm/toolchain/{go,node}` | root | Copies of the Go and Node.js toolchains that self-deploy builds with |
@@ -95,6 +95,7 @@ sudo bin/lcm host init --operator alice --deploy \
 | `components.machinePower` | `--machine-power` (`false`) | Install the [machine power helper](host-components.md#machine-power-helper) |
 | `components.security` | `--security-machine-id` (`null`) | `{"machineId": "<immutable Machine ID>", "watch": {"deploy": ["/opt/extra"]}}` installs the [security component](host-components.md#security-component). `watch` is optional and adds at most 32 absolute paths per category: `accounts`, `ssh`, `sudoers`, `cron`, `systemd`, `deploy`, `nginx` |
 | `components.deploy` | `--deploy` (`false`) | Install the [deploy helper](host-components.md#deploy-helper) and the build account |
+| `components.journal` | none; `lcm host journal` | System units whose journal the console may read for [service output](services.md#service-output); needs `components.deploy` ([Journal grants](host-components.md#journal-grants)) |
 | `components.ingress` | `--ingress-domain` and `--ingress-email` together, optional `--ingress-webroot` (`null`) | The [ingress](host-components.md#ingress) site. The flags set `domain`, `tls.email` and `acmeWebroot`; listen addresses, HSTS, domain-level files, the site to adopt and the certbot key type are set by editing the file |
 | `runtimes` | `--runtime NAME=DIR` (repeatable; none) | Named runtimes that managed services may use, such as `{"node24": "/home/alice/.local/node"}`. Names match `^[a-z][a-z0-9]{0,15}$`; directories are checked like `toolchains` and copied to `/opt/lcm/runtimes/<name>` |
 | `backup.dir` | `--backup-dir` (none; needs `--deploy`) | Where typed backups of managed services are kept; see [Backup directory](#backup-directory) |
@@ -204,7 +205,7 @@ Each entry becomes one service resource with adapter `external` and no policies.
 The console listens on `https://<host>:9443`, where `<host>` is the node's tailnet name (`tailscale.port` in the host configuration).
 
 1. When `host apply` created the database and runs in a terminal, it asks for the console's admin password (minimum 8 characters) with echo off and passes it to `lcm admin set-password` through a pipe. No process of another account gets the terminal.
-2. Without a terminal `apply` skips the prompt. Set the password later: `sudo -u lcm /usr/local/bin/lcm admin set-password --data-dir /var/lib/lcm`. The same command changes it again.
+2. Without a terminal `apply` skips the prompt. Set the password later: `sudo -u lcm /usr/local/bin/lcm admin set-password --data-dir /var/lib/lcm`. The same command changes it again, and so does *Change password…* in the console ([console.md](console.md#account-and-preferences)).
 3. Open the console and log in as `admin`.
 4. For the CLI, the operator's first admin API token is in `~/.config/lcm/token` (see [cli.md](cli.md#connection-and-authentication)).
 
@@ -291,18 +292,18 @@ To pause self-deploy, pause the policy `lcm-auto-deploy` in the console. To insp
 
 ### Self-deploy notifications
 
-The shipped policy sends none: `notifyUrl` and `notifyTokenSecret` are empty and the notify nodes skip. To get one message per deployment, use the template notifications ([policies.md](policies.md#templates)).
+The shipped policy sends no progress messages: `notifyUrl` and `notifyTokenSecret` are empty, so the announcement and result nodes skip. A failed, blocked or rolled-back deployment is still reported through the [system notification](operations.md#system-notifications) channels when any is configured. To get one message per deployment, use the template notifications ([policies.md](policies.md#templates)).
 
 For a Konata relay:
 
 1. Define a route for LCM in the relay's configuration.
-2. Store the relay's bearer key as an LCM secret from your own secret store:
+2. Store the relay's bearer key as an LCM secret ([operations.md](operations.md#managing-secrets)). In the shell:
 
    ```sh
    sudo -u lcm sh -c 'umask 077 && cat > /var/lib/lcm/secrets/<secret-name>'
    ```
 
-   Paste the key, then press Ctrl-D.
+   Paste the key, then press Ctrl-D. The console's *Settings > API and integrations > Secrets* writes the same file.
 3. Seed with the route and the secret's name:
 
    ```sh
@@ -312,7 +313,7 @@ For a Konata relay:
 
    `seed.sh` applies a rendered copy of the policy and leaves the tracked file unchanged. Set both variables on every rerun: a rerun without them applies the no-notification policy again.
 
-For Discord, store a webhook URL as a secret and set `notifyTarget: discord` and `notifySecret: <secret-name>` in the policy's `spec.params`.
+For Discord, store a webhook URL as a secret (the same two ways) and set `notifyTarget: discord` and `notifySecret: <secret-name>` in the policy's `spec.params`.
 
 A configured destination whose secret is missing fails its notification node, and with it the run.
 

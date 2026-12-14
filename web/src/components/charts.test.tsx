@@ -44,6 +44,14 @@ describe("latency chart", () => {
     expect(container.querySelectorAll(".chart-axis-x .chart-tick").length).toBeGreaterThanOrEqual(3);
   });
 
+  it("never repeats a tick when the latency is about a millisecond", () => {
+    const fast = [point(0, { avgLatencyMs: 0.8 }), point(1, { avgLatencyMs: 1.2 }), point(2, { avgLatencyMs: 1 })];
+    const { container } = render(<LatencyChart name="http" points={fast} from={FROM} to={FROM + 3 * HOUR} stepMs={HOUR} />);
+    const ticks = [...container.querySelectorAll(".chart-axis-y .chart-tick")].map((t) => t.textContent);
+    expect(ticks.length).toBeGreaterThanOrEqual(3);
+    expect(new Set(ticks).size).toBe(ticks.length);
+  });
+
   it("breaks the line at the failed bucket and marks it", () => {
     const { container } = render(<LatencyChart name="http" points={points} from={FROM} to={FROM + 5 * HOUR} stepMs={HOUR} />);
     expect(container.querySelectorAll("path.chart-path")).toHaveLength(2);
@@ -53,9 +61,9 @@ describe("latency chart", () => {
 
   it("names the latest value and range and walks the buckets by keyboard", () => {
     render(<LatencyChart name="http" points={points} from={FROM} to={FROM + 5 * HOUR} stepMs={HOUR} />);
-    const frame = screen.getByRole("group", { name: /http 延遲，最新 2s/ });
+    const frame = screen.getByRole("group", { name: /http 延遲，最新 2 秒/ });
     fireEvent.focus(frame);
-    expect(screen.getByRole("status").textContent).toContain("2s");
+    expect(screen.getByRole("status").textContent).toContain("2 秒");
     fireEvent.keyDown(frame, { key: "ArrowLeft" });
     fireEvent.keyDown(frame, { key: "ArrowLeft" });
     expect(screen.getByRole("status").textContent).toContain("全部失敗");

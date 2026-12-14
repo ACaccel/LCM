@@ -71,6 +71,8 @@ func budget(req Request) time.Duration {
 		return 3*(restoreWorkerSec*time.Second+buildRunMargin+systemctlTimeout) + 4*systemctlTimeout
 	case OpStatus:
 		return systemctlTimeout
+	case OpOutput:
+		return journalTimeout
 	case OpIngressApply:
 		// The ingress and legacy locks, nginx -t and a reload, the probes,
 		// and nginx -t and a reload after putting the previous site back.
@@ -153,6 +155,8 @@ func (h *Helper) Handle(ctx context.Context, raw []byte) Response {
 		return h.query(req)
 	case req.Op == OpIngressStatus:
 		return h.ingressStatus(req)
+	case req.Op == OpOutput:
+		return h.output(ctx, req)
 	case !req.Op.Changes():
 		return h.read(ctx, req)
 	}

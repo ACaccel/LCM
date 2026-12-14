@@ -22,9 +22,15 @@ describe("navCounts", () => {
   });
 
   it("counts host components that are behind this build once on resources, amber unless a resource is failing", () => {
-    expect(navCounts({ resources: [resource({})], hostComponentsBehind: 2 }).resources).toEqual({ count: 1, tone: "warn" });
-    expect(navCounts({ resources: [resource({ health: "down" })], hostComponentsBehind: 1 }).resources).toEqual({ count: 2, tone: "bad" });
-    expect(navCounts({ resources: [resource({})], hostComponentsBehind: 0 }).resources).toBeUndefined();
+    expect(navCounts({ resources: [resource({})], host: { behind: true } }).resources).toEqual({ count: 1, tone: "warn" });
+    expect(navCounts({ resources: [resource({ health: "down" })], host: { behind: true } }).resources).toEqual({ count: 2, tone: "bad" });
+    expect(navCounts({ resources: [resource({})], host: { behind: false } }).resources).toBeUndefined();
+  });
+
+  it("counts the local machine once when it is a problem already or has the host finding", () => {
+    const machine = resource({ name: "workstation", health: "degraded" });
+    expect(navCounts({ resources: [machine], host: { behind: true, machine: "workstation" } }).resources).toEqual({ count: 1, tone: "warn" });
+    expect(navCounts({ resources: [resource({ name: "workstation" }), resource({ name: "web", health: "down" })], host: { behind: true, machine: "workstation" } }).resources).toEqual({ count: 2, tone: "bad" });
   });
 
   it("counts the policies whose last run failed, in amber", () => {

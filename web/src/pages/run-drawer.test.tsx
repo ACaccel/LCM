@@ -40,8 +40,8 @@ describe("run gantt component", () => {
   it("draws a row per started node with status and duration in its name", () => {
     render(<RunGantt nodes={nodes} selected={null} onSelect={() => undefined} now={T0} />);
     expect(screen.getAllByRole("button")).toHaveLength(2);
-    expect(screen.getByRole("button", { name: "build，失敗，36s" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "fetch，完成，4s" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "build，失敗，36 秒" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "fetch，完成，4 秒" })).toBeTruthy();
   });
 
   it("marks the selected node and reports clicks", () => {

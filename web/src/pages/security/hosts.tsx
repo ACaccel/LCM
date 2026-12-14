@@ -5,7 +5,7 @@ import { hostStatusQuery } from "../../api/security";
 import type { HostStatus } from "../../api/security";
 import { Card } from "../../components/card";
 import { EmptyState } from "../../components/empty-state";
-import { StatusBadge } from "../../components/status-badge";
+import { HealthWord, StatusBadge } from "../../components/status-badge";
 import type { StatusTone } from "../../components/status-badge";
 import { Time } from "../../components/time";
 import { translate } from "../../lib/messages";
@@ -18,9 +18,9 @@ import { pendingIncidents } from "./summary";
 
 type Machine = ReturnType<typeof useMachines>["items"][number];
 
-/** A protection column: a dot and a word, or a quiet "not installed". */
+/** A protection column: a health word, or a quiet "not installed". */
 function Cell({ conclusion }: { conclusion: Pick<Conclusion, "tone" | "word"> }) {
-  return <StatusBadge tone={conclusion.tone} label={conclusion.word} />;
+  return <HealthWord tone={conclusion.tone} label={conclusion.word} />;
 }
 
 const NOT_INSTALLED: Conclusion = { tone: "off", word: sec.hosts.cells.notInstalled, help: "" };

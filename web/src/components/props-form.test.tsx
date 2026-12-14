@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
+import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import type { NodeType } from "../api/types";
 import { PropsForm } from "./props-form";
@@ -141,5 +142,44 @@ describe("PropsForm", () => {
       />,
     );
     expect(screen.getByRole("alert").textContent).toBe("is required");
+  });
+
+  it("offers the existing secret names to props that name a secret, and still takes free text", async () => {
+    const secretSchema: NodeType = {
+      type: "x.notify",
+      category: "demo",
+      effect: "none",
+      ports: ["out"],
+      props: [
+        { name: "urlSecret", type: "string" },
+        { name: "headerSecrets", type: "object", items: { name: "", type: "string" } },
+        { name: "message", type: "string" },
+      ],
+    };
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    const { container } = render(
+      <MemoryRouter>
+        <PropsForm schema={secretSchema} value={{ headerSecrets: { "X-Key": "api-key" } }} onChange={onChange} secretNames={["discord-ops", "api-key"]} />
+      </MemoryRouter>,
+    );
+    const url = screen.getByLabelText("urlSecret") as HTMLInputElement;
+    const list = container.querySelector(`datalist#${CSS.escape(url.getAttribute("list") ?? "")}`)!;
+    expect([...list.querySelectorAll("option")].map((o) => o.getAttribute("value"))).toEqual(["discord-ops", "api-key"]);
+    await user.type(url, "x");
+    expect(onChange).toHaveBeenLastCalledWith({ headerSecrets: { "X-Key": "api-key" }, urlSecret: "x" });
+    // Header values name secrets too; other text props are plain.
+    expect(container.querySelectorAll("input[list]")).toHaveLength(2);
+    expect((screen.getByLabelText("message") as HTMLInputElement).getAttribute("list")).toBeNull();
+    // The link that creates a secret opens the settings page in a new tab.
+    const link = screen.getByRole("link", { name: "建立 secret" });
+    expect(link.getAttribute("href")).toBe("/settings/api?secret=new");
+    expect(link.getAttribute("target")).toBe("_blank");
+  });
+
+  it("is a plain text field when no secret names are given", () => {
+    const secretSchema: NodeType = { type: "x.notify", category: "demo", effect: "none", ports: ["out"], props: [{ name: "urlSecret", type: "string" }] };
+    render(<PropsForm schema={secretSchema} value={{}} onChange={() => undefined} />);
+    expect((screen.getByLabelText("urlSecret") as HTMLInputElement).getAttribute("list")).toBeNull();
   });
 });

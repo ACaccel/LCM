@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { hostComponentsQuery, resourcesQuery } from "../api/queries";
 import type { HostComponent, ResourceSummary } from "../api/types";
+import type { HostFlag } from "./resource-status";
 
 /** A component that is installed and differs from this build; an optional one that is not installed is a choice, not a finding. */
 export const behind = (c: HostComponent): boolean => c.state === "outdated" || c.state === "missing";
@@ -14,6 +15,11 @@ export function localMachine(resources: readonly ResourceSummary[] | undefined):
 /** Where the host components are shown: the local machine's config tab, or the settings page while no machine resource stands for the host. */
 export function hostComponentsHref(machine: Pick<ResourceSummary, "name"> | undefined): string {
   return machine ? `/resources/${encodeURIComponent(machine.name)}/config` : "/settings/api";
+}
+
+/** The host finding as the shared problem counts take it. */
+export function hostFlagOf(drift: HostDrift | undefined): HostFlag | undefined {
+  return drift ? { behind: drift.behind.length > 0, machine: drift.machine?.name } : undefined;
 }
 
 export interface HostDrift {

@@ -16,7 +16,7 @@ A router resource observes a Xiaomi router with stock firmware through its local
 
 Before the router document can be saved, the host needs a secret and a connection.
 
-1. Store the router's web password as a secret file owned by `lcm` with mode 0600, in `LCM_SECRETS_DIR` (default `<data dir>/secrets`):
+1. Store the router's web password as a secret file owned by `lcm` with mode 0600, in `LCM_SECRETS_DIR` (default `<data dir>/secrets`). The console writes the same file under *Settings > API and integrations > Secrets* ([operations.md](operations.md#managing-secrets)); in the shell:
 
    ```sh
    sudo -u lcm sh -c 'umask 077; cat > /var/lib/lcm/secrets/home-router-password'

@@ -476,6 +476,21 @@ func (e *Engine) Plans() []*Plan {
 	return out
 }
 
+// ActivePlans returns the deployed plans of the policies that are not paused,
+// sorted by name: the ones that react to events.
+func (e *Engine) ActivePlans() []*Plan {
+	e.mu.Lock()
+	out := make([]*Plan, 0, len(e.deployed))
+	for _, d := range e.deployed {
+		if !d.paused {
+			out = append(out, d.plan)
+		}
+	}
+	e.mu.Unlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
+	return out
+}
+
 func (e *Engine) groupLocked(name string) *group {
 	g := e.groups[name]
 	if g == nil {

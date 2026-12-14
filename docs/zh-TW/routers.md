@@ -16,7 +16,7 @@
 
 在路由器文件能儲存之前，主機需要有 secret 與連線。
 
-1. 將路由器的 web 密碼存成 secret 檔案，由 `lcm` 擁有、模式 0600，放在 `LCM_SECRETS_DIR`（預設 `<data dir>/secrets`）：
+1. 將路由器的 web 密碼存成 secret 檔案，由 `lcm` 擁有、模式 0600，放在 `LCM_SECRETS_DIR`（預設 `<data dir>/secrets`）。主控台在「設定 > API 與整合 > Secret」寫入的是同一個檔案（[operations.md](operations.md#管理-secret)）；在 shell 中：
 
    ```sh
    sudo -u lcm sh -c 'umask 077; cat > /var/lib/lcm/secrets/home-router-password'
@@ -116,7 +116,7 @@ CLI 會印出影響、版本與產生的冪等 key，並在送出前詢問。當
 - 該路由器沒有其他未結束的 operation，且本機機器沒有在維護中。
 - 請求是管理員的直接請求，帶有 reason、在 `confirm` 填入路由器的完整名稱、目前版本、冪等 key，而且當路由器有 dependents 或 control dependents 時還要帶 `acknowledgeImpact`。
 
-請求會被儲存、只送出一次，且絕不重送，重新啟動後也一樣。提交後，路由器的迴圈會立刻進行觀測。結果為下列其中之一：
+請求會被儲存、只送出一次，且絕不重送，重新啟動後也一樣。提交後，路由器的迴圈會立刻觀測。結果為下列其中之一：
 
 | Outcome | 時機 |
 |---|---|

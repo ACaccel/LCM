@@ -67,7 +67,7 @@ Module（`kind: Module`）是可重複使用的子圖，具有 `spec.params`（�
 
 除了 trigger、目標與最近一次 run，`GET /policies` 還回報兩項摘要，讓主控台不必逐一開啟 policy：
 
-- `notifications` 列出已部署版本中能發送的 `notify` 步驟。每一項有節點 id、目標（`discord`、`konata`、`webhook`、`ntfy`）與存放目的地的密鑰名稱。位址本身不會回報。標示 `optional` 且位址為空（範本參數留白）的步驟不會發送，因此不列入。`GET /policies/{p}` 也帶有同一份清單。
+- `notifications` 列出已部署版本中能發送的 `notify` 步驟。每一項有節點 id、目標（`discord`、`konata`、`webhook`、`ntfy`、`system`）與存放目的地的密鑰名稱。位址本身不會回報。標示 `optional` 且位址為空（範本參數留白）的步驟不會發送，因此不列入。`GET /policies/{p}` 也帶有同一份清單。
 - `recentRuns` 計算最近七天每天已結束的 run（成功、失敗或中斷），今天在最後。日期依 `tz` 查詢參數（IANA 名稱，例如 `Asia/Taipei`）切分，未提供時用 UTC。
 
 ## Policy 中的資源
@@ -98,25 +98,26 @@ curl -H "Authorization: Bearer $LCM_TOKEN" -X POST localhost:7800/api/v1/templat
 | `scheduled-backup` | Cron（停機後會補執行一次）、帶重試與 backoff 的 `lifecycle.backup`、選用地等待 heartbeat 檢查，失敗時通知。 |
 | `post-deploy-verify` | 服務的任何一次部署之後，等待健康狀態，逾時則回復。不適用於同時使用 `auto-deploy` 的服務，因為 `auto-deploy` 自己會做這件事。 |
 | `cert-expiry` | 資源的 `tls` 檢查轉為 `down`（憑證即將到期、驗證失敗或無法連線），然後通知。 |
-| `restart-on-down` | 健康狀態轉為 `down`，重新啟動，等待恢復，通知。 |
+| `restart-on-down` | 健康狀態轉為 `down`，若冷卻時間內沒有重啟過就重新啟動，等待恢復，通知。冷卻時間內會通知流程已放棄。 |
 
 需求與限制：
 
 - 目標服務至少需要一個 critical 健康檢查：服務只有在 `healthy` 且檢查結果比部署或重新啟動更新時，才算已恢復。
 - 回復需要 LCM 記錄過的先前一次成功部署。在依賴 `auto-deploy` 之前，先部署一次已知良好的版本（`lcm resource action <service> deploy --version <sha>`）。
-- `restart-on-down` 需要能重新啟動服務的 runtime（[services.md](services.md#runtime)）；對 `external` 服務，重新啟動會被拒絕。它沒有頻率限制：持續失敗的服務每次都會被重新啟動。
+- `restart-on-down` 需要能重新啟動服務的 runtime（[services.md](services.md#runtime)）；對 `external` 服務，重新啟動會被拒絕。上次重啟的時間記在流程的 state 中，因此每個服務請用各自的流程。在上次重啟後的 `cooldown` 內再次失敗時不會重啟：流程會送出放棄通知，並等待下一次健康狀態變化。
 - `cert-expiry` 需要資源上有 `tls` 檢查；檢查的 `minValidity` 決定提前多久通知。
 - `trigger.git` 會拒絕位於 LCM 建置目錄（`<data dir>/work/`）內的 `repo`：那些 checkout 只會移到 LCM 部署的 commit，所以監看它們的 trigger 永遠不會觸發。請監看新版本的來源儲存庫，也就是服務的 `source.url`（[services.md](services.md#來源)）。
 
 ### 參數
 
-`notifySecret` 指向一個內含 Discord webhook URL 的 secret；留空則不發送任何通知。
+`notifySecret` 指向一個內含 Discord webhook URL 的 secret。留空時，失敗仍會經由[系統管道](#流程發出的通知)送出。secret 可在主控台或主機上建立（[operations.md](operations.md#管理-secret)）；範本對話框會建議現有的名稱。
 
 | 參數 | 預設 | 說明 |
 |---|---|---|
 | `resource` | 必填 | Policy 作用的服務（`cert-expiry`：具有 `tls` 檢查的資源）。 |
 | `healthTimeout` | `5m` | 等待服務變為 healthy 的時間（`auto-deploy`、`post-deploy-verify`、`restart-on-down`）。 |
-| `notifySecret` | 空 | 內含 Discord webhook URL 的 secret。 |
+| `cooldown` | `15m` | `restart-on-down`：兩次重啟之間的最短間隔。 |
+| `notifySecret` | 空 | 內含 Discord webhook URL 的 secret。留空則把失敗送到系統管道。 |
 | `schedule` | `0 3 * * *` | `scheduled-backup`：五欄位的 cron 運算式。 |
 | `timezone` | `Asia/Taipei` | `auto-deploy` 與 `scheduled-backup`：時段或排程使用的 IANA 時區。這是範本的預設，不是通用的預設。 |
 | `heartbeatCheck` | 空 | `scheduled-backup`：備份指令回報的 heartbeat 檢查名稱。留空則略過確認；managed 服務的 typed 備份不需要它。 |
@@ -138,11 +139,19 @@ curl -H "Authorization: Bearer $LCM_TOKEN" -X POST localhost:7800/api/v1/templat
 | `notifyTarget` | `discord` | `discord` 或 `konata`；不接受其他值。 |
 | `notifyUrl`、`notifyTokenSecret` | 空 | 給 `konata` 使用：路由 URL，以及內含 relay 的 bearer key 的 secret。 |
 
+沒有設定目的地時（Discord 的 `notifySecret`、konata 的 `notifyUrl`），關於失敗、回復、被擋下的部署或被拒絕的備份的訊息會送到[系統管道](#流程發出的通知)；部署的進度訊息則不送出。
+
 `auto-deploy` 在部署因 `deploy.needsUpgrade` 失敗後不會回復（[services.md](services.md#來源)），而是發出公告。開啟通知後，每次部署會發送一則訊息，並隨各階段完成而更新。
 
 konata 通知 relay 可以取代 Discord：設定 `notifyTarget: konata`，把 `notifyUrl` 設為路由（`http://127.0.0.1:<NOTIFY_API_PORT>/notifications/<route>`，該路由定義在 relay 的 `notificationRoutes`），並把 `notifyTokenSecret` 設為內含 relay 的 `NOTIFY_API_KEY` 的 secret。使用 konata 時，每次 run 都有自己的訊息；訊息顯示各階段（CI、部署時段、建置與安裝、健康檢查、回復），並依結果上色。
 
-`cert-expiry` 在設定 `notifySecret` 之前不會發送通知。
+### 流程發出的通知
+
+每個範本都把每一條失敗路徑接到 notify 步驟，包括其他每個節點的錯誤輸出。設定了目的地時，步驟送到該目的地；沒有時，步驟改用 notify 節點的 `system` 目標。
+
+`system` 目標把標題與訊息送到伺服器設定中的通知管道，也就是[系統通知](operations.md#系統通知)與[資安通知](security.md#通知管道)使用的同一組。步驟本身沒有位址：部署 policy 時會拒絕 `url`、`urlSecret` 與 `payload`，`stateKey`、`stages`、`link` 與 `tokenSecret` 則被忽略。它的 key 是 run 加步驟，所以重試不會送兩次。文字會縮成一行已過濾的內容，位址換成 `[address]`。沒有任何管道時，步驟成功並回報 `sent: false`。
+
+若 run 中有 notify 步驟已送出訊息，該 run 不會再被當成失敗 run 重複通知。在自己的 policy 中，失敗路徑若要送給收資安通知的人，又不想再存一份目的地，就使用 `system`。
 
 ## Policy-as-code
 
@@ -162,22 +171,3 @@ konata 通知 relay 可以取代 Discord：設定 `notifyTarget: konata`，把 `
 - `trigger.git` 節點的儲存庫 URL 不得內嵌憑證：`https://token@host/...` 與 `user:password@` 一樣會被拒絕。帶 scheme 的 URL 只能使用 ssh 使用者 `git`（`ssh://git@host/...`）。scp 形式的 `git@host:path` 可以使用。
 - 請使用無密碼短語的 SSH key 或 credential helper。Git 以 `BatchMode` 執行，子程序只拿到一份簡短的環境變數允許清單，因此無法使用 `SSH_AUTH_SOCK`。
 - Git 只透過有界的 executor 以固定的環境執行。
-
-## 轉換 lcm/v1 文件
-
-`lcm convert -f <file|dir>` 離線將 `lcm/v1` 的 `Service`、`Machine`、`Policy` 與 `Module` 文件改寫為 `lcm/v2` 並印出。`lcm/v2` 的輸入原樣通過。LCM 在其他任何地方都會拒絕 `lcm/v1` 文件，並提示這個指令。
-
-資源的對應：
-
-- Runtime 的 `type` 變成 `adapter`；runtime、`backup` 與 `jobs`（或機器的 `monitoring`）移入 `config`。
-- `dependsOn` 變成 relations。`local` 以外的 `host` 會被拒絕。
-- 帶有 `repo` 或 `remote` 的 v1 `source` 會被拒絕：它的替代品 `source.url` 在 checkout 的 Git 設定中，離線轉換讀不到。請從 v1 檔案移除 `source`，轉換後再把 `source.url`（`git -C <repo> remote get-url <remote>`）與其他 source 欄位加到結果中。
-
-Policy 與 module 的對應：
-
-- 被改名的有：`lifecycle.*` 的 prop `service`、`trigger.signal` 的 prop `services`、運算式變數 `service`、signal 欄位 `trigger.service`（也包含 `trigger?.service` 與 `trigger["service"]`），以及 lifecycle 節點的 `nodes.<id>.service`。`params.service` 與字串字面值保持不變。
-- 因為 v1 沒有影響防護，凡是沒設定 `acknowledgeImpact: true` 的 `lifecycle.stop`、`restart`、`deploy`、`rollback` 與 `run-job` 節點，都會被加上它。每份文件只警告一次。若希望影響能擋下該節點，請移除這個 prop。
-- 帶有字面前綴 `service:` 的 `lock` 或 `unlock` 名稱會變成 `resource:`，也就是 lock lifecycle 動作現在持有的鎖。
-- convert 無法改寫的引用（用字串組合出來的名稱、帶 `service:` 的運算出來的鎖名稱、任何其他的 `service` 成員）會以警告印出，需要人工檢查。結束狀態 3 表示有些文件沒有轉換。
-
-請在同一個 commit 中轉換整個來源，例如逐檔：`lcm convert -f lcm/web.yaml > web.yaml.new && mv web.yaml.new lcm/web.yaml`。

@@ -65,11 +65,13 @@ describe("automation card", () => {
     expect(watching.textContent).toContain(s.resource.related.watches);
     const paused = screen.getByRole("link", { name: "pick-at-run" }).closest(".rd-li") as HTMLElement;
     expect(paused.textContent).toContain(s.policies.paused);
+    expect(screen.getByRole("link", { name: s.rd.automation.runs }).getAttribute("href")).toBe("/automation/runs?resource=web&range=30d");
   });
 
   it("says so when no policy concerns the resource", async () => {
     mount(resourceFixture({ name: "web" }), []);
     expect(await screen.findByText(s.resourcePolicies.empty)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: s.rd.automation.runs })).toBeNull();
   });
 
   it("offers a template only for a managed service", async () => {

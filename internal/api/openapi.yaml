@@ -27,7 +27,7 @@ info:
       deploying a machine) answers 409 `unsupported`.
     - Lists take `limit` (default 50, maximum 500) and an opaque `cursor`, and
       answer `{items, nextCursor}`; `nextCursor` is null on the last page. Short
-      enumerations (`/resource-types`, `/node-types`, `/check-types`) answer `{items}` only.
+      enumerations (`/resource-types`, `/node-types`) answer `{items}` only.
       `/audit` predates this convention and pages with `before` and `nextBefore`.
     - Actions on services run in the background: they answer 202 with an
       `actionId` that `GET /actions/{id}` reports on. Their outcome also appears on
@@ -137,6 +137,84 @@ paths:
                 properties:
                   actor: { $ref: "#/components/schemas/Actor" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+  /auth/password:
+    post:
+      tags: [Auth]
+      operationId: changePassword
+      summary: Change the password
+      description: |
+        Session only. Checks the current password, applies the same length rule as
+        `lcm admin set-password`, ends every other session of the user and continues the
+        calling session under a new `lcm_session` cookie (same expiry). A wrong current
+        password is audited as denied and counted per client address and per account; too
+        many are 429, like failed logins. The password is never audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordChangeRequest" }
+      responses:
+        "204": { description: Changed; the response sets the new session cookie. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /auth/sessions:
+    get:
+      tags: [Auth]
+      operationId: listSessions
+      summary: List the account's sessions
+      description: Session only. The unexpired sessions of the user, newest first, with the calling one marked. Only what login stores is listed.
+      responses:
+        "200":
+          description: Sessions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Session" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /auth/revoke-other-sessions:
+    post:
+      tags: [Auth]
+      operationId: revokeOtherSessions
+      summary: End every other session
+      description: Session only. Ends all sessions of the user except the calling one.
+      responses:
+        "200":
+          description: How many sessions ended.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revoked]
+                properties:
+                  revoked: { type: integer, format: int64 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /auth/sessions/{id}:
+    delete:
+      tags: [Auth]
+      operationId: revokeSession
+      summary: End another session
+      description: Session only. The calling session cannot be ended here (409); sign out instead.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        "204": { description: Ended. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /tokens:
     get:
       tags: [Auth]
@@ -193,6 +271,99 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /secrets:
+    get:
+      tags: [Auth]
+      operationId: listSecrets
+      summary: List secrets by name
+      description: |
+        Session only. Secrets are write-only: names, state, modification time and
+        what names each secret are listed, never a value. `protected` secrets are
+        named by the server's own settings (the security notification channels, the
+        outbound heartbeat, the GitHub webhook key) and can only be changed on the
+        host. Names that documents mention but nothing provides are listed with
+        state `missing`.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Secrets ordered by name.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Secret" }
+                  nextCursor: { type: [string, "null"] }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /secrets/{name}:
+    put:
+      tags: [Auth]
+      operationId: putSecret
+      summary: Create or replace a secret
+      description: |
+        Session only, and the account password confirms every change (wrong
+        passwords are counted like failed logins and answered 429 when too many).
+        The value is stored as a file of the secrets directory (mode 0600, written
+        atomically) and is never returned, logged or put in the audit log, which
+        records `secret.create` or `secret.replace` with the name only. A
+        protected secret is refused with 403 `secret_protected`; a secret that only
+        the server environment provides with 409 `secret_environment`.
+      parameters:
+        - $ref: "#/components/parameters/SecretName"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SecretPutRequest" }
+      responses:
+        "200":
+          description: Replaced.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Secret" }
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Secret" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/SecretForbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+    delete:
+      tags: [Auth]
+      operationId: deleteSecret
+      summary: Delete a secret
+      description: |
+        Session only, confirmed by the account password like a write. While
+        policies, modules, connections or resources still name the secret the
+        request is refused with 409 `secret_in_use` (details carry `usedBy`)
+        unless `force` is true. Audited as `secret.delete` with the name only.
+      parameters:
+        - $ref: "#/components/parameters/SecretName"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SecretDeleteRequest" }
+      responses:
+        "204": { description: Deleted. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/SecretForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
   /audit:
     get:
       tags: [Auth]
@@ -275,25 +446,6 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-  /check-types:
-    get:
-      tags: [Monitoring]
-      operationId: listCheckTypes
-      summary: Registered check types
-      responses:
-        "200":
-          description: Check types.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [items]
-                properties:
-                  items:
-                    type: array
-                    items: { $ref: "#/components/schemas/CheckType" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
   /alerts:
     get:
       tags: [Monitoring]
@@ -758,6 +910,77 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /resources/{resource}/output:
+    get:
+      tags: [Actions]
+      operationId: readServiceOutput
+      summary: Recent output of a service
+      description: |
+        Reads, on demand, the last lines a local service printed itself: its journal for
+        systemd units and managed services, its container logs for Docker and Compose.
+        Nothing is stored, followed or searched, and a time range cannot be asked for.
+        `lines` are oldest first and carry the timestamp the source prints. Each line is
+        cut at 2000 bytes and all lines together at 96 KiB; `truncated` says that anything
+        was cut or left out. Escape sequences and control characters are removed.
+
+        The text is the service's own and unfiltered, so it may hold secrets. The response
+        is not cached and the text is neither logged nor audited; the audit entry
+        `service.output` records who read how many lines of which resource.
+
+        The runtime must have output: services run by commands and external services are
+        refused (`precondition_failed`), as are resources that are not services. Reading
+        needs a host grant for system units, which `precondition_failed` explains with the
+        root command that opens it: a managed service needs the deploy helper, a plain
+        system unit needs `lcm host journal UNIT`, a user unit and Docker nothing more than
+        the access LCM already has. The grants of the resource (`getResourceGrants`) list it
+        as the item `output`.
+      parameters:
+        - $ref: "#/components/parameters/Resource"
+        - name: lines
+          in: query
+          required: false
+          description: How many of the last lines to read.
+          schema: { type: integer, minimum: 1, maximum: 500, default: 200 }
+        - name: instance
+          in: query
+          required: false
+          description: One instance of a managed service with instances; without it, every instance together.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The last lines, oldest first; empty when the source has none.
+          headers:
+            Cache-Control:
+              schema: { type: string, enum: [no-store] }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceOutput" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "502": { $ref: "#/components/responses/BadGateway" }
+  /self-backups:
+    get:
+      tags: [Actions]
+      operationId: listSelfBackups
+      summary: Backups of LCM's own database
+      description: |
+        The records of LCM's own backups (kind `self`), newest first, including failed ones,
+        with whether the backups are on and where the second copy goes. `copyState` of a record
+        says whether its copy was made (`copied`), failed (`failed`, with `copyError`) or was
+        not configured (empty). Restoring is the offline command `lcm admin restore`, not an
+        API operation.
+      responses:
+        "200":
+          description: Self backups.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SelfBackups" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /resources/{resource}/timeline:
     get:
       tags: [Resources]
@@ -850,22 +1073,6 @@ paths:
               schema: { $ref: "#/components/schemas/Attention" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
-  /resources/{resource}/checks:
-    get:
-      tags: [Monitoring]
-      operationId: listChecks
-      summary: Current health and checks of a resource
-      parameters:
-        - $ref: "#/components/parameters/Resource"
-      responses:
-        "200":
-          description: Checks; empty for a resource without checks.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Checks" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
   /resources/{resource}/checks/{check}/series:
     get:
       tags: [Monitoring]
@@ -2384,61 +2591,6 @@ paths:
         '422': { $ref: '#/components/responses/Unprocessable' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
-  /security/traffic:
-    get:
-      tags: [Monitoring]
-      operationId: listSecurityTraffic
-      summary: Read bounded typed traffic history for Machine/Service correlation
-      parameters:
-        - { $ref: '#/components/parameters/Limit' }
-        - { $ref: '#/components/parameters/Cursor' }
-        - name: machineId
-          in: query
-          schema:
-            type: string
-        - name: service
-          in: query
-          schema:
-            type: string
-        - name: category
-          in: query
-          schema:
-            type: string
-        - name: from
-          in: query
-          schema:
-            type: string
-            format: date-time
-        - name: to
-          in: query
-          schema:
-            type: string
-            format: date-time
-      responses:
-        '200':
-          description: Newest receipt first, with original observation window times
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [items, nextCursor]
-                properties:
-                  items:
-                    type: array
-                    items:
-                      allOf:
-                        - { $ref: '#/components/schemas/SecurityTraffic' }
-                        - type: object
-                          required: [id]
-                          properties:
-                            id: { type: integer }
-                  nextCursor: { type: [string, 'null'] }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '422': { $ref: '#/components/responses/Unprocessable' }
-        '500': { $ref: '#/components/responses/Internal' }
-        '503': { $ref: '#/components/responses/Unavailable' }
   /hooks/security:
     post:
       tags: [Monitoring]
@@ -2568,13 +2720,13 @@ paths:
       operationId: ingestAlert
       summary: Receive alerts from a monitoring system
       description: |
-        Accepts Alertmanager, Uptime Kuma, Gatus and generic payloads. Allowed for
+        Accepts Alertmanager and generic payloads. Allowed for
         `admin` and `ingest` tokens. Bodies are limited to 1 MiB.
       parameters:
         - name: source
           in: path
           required: true
-          schema: { type: string, enum: [alertmanager, uptime-kuma, gatus, generic] }
+          schema: { type: string, enum: [alertmanager, generic] }
       requestBody:
         required: true
         content:
@@ -2952,6 +3104,88 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/SecuritySettingsUpdate'
+      parameters:
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^"[0-9]+"$
+        description: Strong quoted version; first version is "0".
+  /system-notifications:
+    get:
+      tags:
+      - Monitoring
+      operationId: getSystemNotifications
+      summary: getSystemNotifications
+      description: >-
+        Admin-only. The switches of the four system notification kinds, the channels they use,
+        the bounded queue and the state of the outbound heartbeat. The ETag is the settings
+        version. It never carries a destination, address or credential.
+      responses:
+        '200':
+          description: The current state.
+          headers:
+            ETag:
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SystemNotifications'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/Internal'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      tags:
+      - Monitoring
+      operationId: updateSystemNotifications
+      summary: updateSystemNotifications
+      description: >-
+        Admin-only. Switches kinds on or off; kinds left out keep their value. A reason is
+        required and recorded in the audit log, and turning a kind off is announced to the
+        channels.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SystemNotificationsUpdate'
+      responses:
+        '200':
+          description: The state after the change.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SystemNotifications'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/Internal'
+        '503':
+          $ref: '#/components/responses/Unavailable'
       parameters:
       - name: If-Match
         in: header
@@ -3460,6 +3694,12 @@ components:
       in: query
       description: The `nextCursor` of the previous page.
       schema: { type: string }
+    SecretName:
+      name: name
+      in: path
+      required: true
+      description: "A secret name: 1 to 64 letters, digits, `.`, `_` or `-`, starting with a letter or digit."
+      schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' }
     IfMatch:
       name: If-Match
       in: header
@@ -3590,6 +3830,14 @@ components:
         `currentVersion`), `already_exists`, `lock_held`, `invalid_state`,
         `precondition_failed`, `impact_unacknowledged` (details carry `resource`,
         `action` and `impact`, a `ResourceImpact`) or `conflict`.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    SecretForbidden:
+      description: |
+        Not a session, the password is wrong (`error.code` `reauthentication_failed`),
+        or the secret is protected (`secret_protected`; details carry the `settings`
+        that name it).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -3791,6 +4039,77 @@ components:
             enum: [konata, webhook]
         maxSilenceSeconds:
           type: integer
+    SystemNotificationKind:
+      type: string
+      enum: [run, health, backup, deploy]
+      description: >-
+        `run`: a policy run failed or was interrupted and no notify step reported it. `health`:
+        a service or machine went down or recovered, unless a deployed policy triggers on that
+        health. `backup`: a service or self backup failed outside a policy run. `deploy`: the
+        self-deploy failed or was reverted and the policy did not report it.
+    SystemNotifications:
+      type: object
+      additionalProperties: false
+      required: [version, configured, channels, kinds, policyLastSentAt, pending, expired, dropped, lastError, heartbeat]
+      properties:
+        version: { type: integer }
+        configured:
+          type: boolean
+          description: Whether any notification channel is configured; without one nothing is queued.
+        channels:
+          type: array
+          description: Kinds of the configured channels; destinations and credentials stay in host configuration.
+          items: { type: string, enum: [konata, webhook] }
+        kinds:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [kind, enabled, lastSentAt]
+            properties:
+              kind: { $ref: '#/components/schemas/SystemNotificationKind' }
+              enabled: { type: boolean }
+              lastSentAt: { type: [string, 'null'], format: date-time }
+        policyLastSentAt:
+          type: [string, 'null']
+          format: date-time
+          description: The last message a policy sent through the notify step's `system` target.
+        pending: { type: integer, description: Notices waiting for delivery. }
+        expired: { type: integer, description: Notices that could not be delivered within their lifetime. }
+        dropped: { type: integer, description: Notices discarded because the queue was full. }
+        lastError:
+          type: string
+          description: The last delivery failure, one sanitized line; empty when none.
+        heartbeat:
+          type: object
+          additionalProperties: false
+          required: [configured, intervalSeconds, lastSuccessAt, lastFailureAt, lastFailure]
+          description: >-
+            The outbound heartbeat, which pings an external monitor while LCM is healthy. State is
+            kept in memory and starts empty after a restart.
+          properties:
+            configured: { type: boolean }
+            intervalSeconds: { type: integer }
+            lastSuccessAt: { type: [string, 'null'], format: date-time }
+            lastFailureAt: { type: [string, 'null'], format: date-time }
+            lastFailure:
+              type: string
+              description: One line without the address.
+    SystemNotificationsUpdate:
+      type: object
+      additionalProperties: false
+      required: [kinds, reason]
+      properties:
+        kinds:
+          type: object
+          description: The switches to change, by kind.
+          additionalProperties: { type: boolean }
+          propertyNames: { $ref: '#/components/schemas/SystemNotificationKind' }
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Why the setting changes; recorded in the audit log.
     SecuritySettingsUpdate:
       type: object
       additionalProperties: false
@@ -5002,6 +5321,21 @@ components:
         scope:
           $ref: "#/components/schemas/TokenScope"
           default: admin
+    PasswordChangeRequest:
+      type: object
+      required: [currentPassword, newPassword]
+      additionalProperties: false
+      properties:
+        currentPassword: { type: string, minLength: 1 }
+        newPassword: { type: string, minLength: 8, description: At least 8 bytes, like `lcm admin set-password`. }
+    Session:
+      type: object
+      required: [id, createdAt, expiresAt, current]
+      properties:
+        id: { type: integer, format: int64 }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        current: { type: boolean, description: This is the session of the request. }
     Token:
       type: object
       required: [id, name, scope, createdAt, lastUsedAt, revokedAt]
@@ -5021,6 +5355,75 @@ components:
             token:
               type: string
               description: The secret. It is shown only here.
+    SecretPutRequest:
+      type: object
+      additionalProperties: false
+      required: [value, password]
+      properties:
+        value:
+          type: string
+          writeOnly: true
+          minLength: 1
+          maxLength: 16384
+          description: The secret. Surrounding white space is dropped. It is never returned.
+        password:
+          type: string
+          writeOnly: true
+          description: The password of the signed-in account.
+    SecretDeleteRequest:
+      type: object
+      additionalProperties: false
+      required: [password]
+      properties:
+        password:
+          type: string
+          writeOnly: true
+          description: The password of the signed-in account.
+        force:
+          type: boolean
+          default: false
+          description: Delete although documents still name the secret.
+        reason:
+          type: string
+          maxLength: 1000
+          description: Why a forced deletion is needed, kept in the audit entry; never put a secret value here.
+    SecretReference:
+      type: object
+      additionalProperties: false
+      required: [kind, name]
+      properties:
+        kind: { type: string, enum: [policy, module, connection, resource] }
+        name: { type: string }
+    Secret:
+      type: object
+      additionalProperties: false
+      required: [name, state, source, problem, modified, usedBy, protected, protectedBy]
+      properties:
+        name: { type: string }
+        state:
+          type: string
+          enum: [set, missing, unusable]
+          description: "`missing`: documents name it but nothing provides it. `unusable`: a file exists that LCM refuses to read (see `problem`)."
+        source:
+          type: string
+          enum: [file, environment, none]
+          description: "`environment` secrets come from the server's environment and are read-only here."
+        problem:
+          type: [string, "null"]
+          enum: [notRegular, mode, empty, tooLarge, null]
+        modified:
+          type: [string, "null"]
+          format: date-time
+        usedBy:
+          type: array
+          items: { $ref: "#/components/schemas/SecretReference" }
+        protected:
+          type: boolean
+          description: Named by the server's settings, so only the host can change it.
+        protectedBy:
+          type: array
+          description: The settings that name the secret, such as `LCM_SECURITY_TOKEN_SECRET`.
+          items: { type: string }
     AuditEntry:
       type: object
       required: [id, time, actor, action, target, details, outcome]
@@ -5071,7 +5474,7 @@ components:
       required: [name, type]
       properties:
         name: { type: string }
-        type: { type: string, description: See `GET /check-types`. }
+        type: { type: string, description: "A registered check type: http, tcp, tls, systemd, docker, command, heartbeat or prometheus." }
         interval: { $ref: "#/components/schemas/Duration" }
         timeout: { $ref: "#/components/schemas/Duration" }
         critical: { type: boolean, description: "Default true." }
@@ -5410,7 +5813,7 @@ components:
         argv: { type: array, items: { type: string }, description: "command: a program of the current release and its arguments." }
     Backup:
       type: object
-      required: [id, resource, kind, backupId, startedAt, finishedAt, outcome, size, sources, manifestSha256, skipped, actor, runId, error, prunedAt, restorable]
+      required: [id, resource, kind, backupId, startedAt, finishedAt, outcome, size, sources, manifestSha256, skipped, actor, runId, error, prunedAt, restorable, copyState, copyError]
       properties:
         id: { type: integer, format: int64 }
         resource: { type: string }
@@ -5433,6 +5836,20 @@ components:
         error: { type: string }
         prunedAt: { type: [string, "null"], format: date-time }
         restorable: { type: boolean }
+        copyState:
+          type: string
+          enum: ["", copied, failed]
+          description: The second copy of a self backup (`LCM_SELF_BACKUP_COPY_DIR`). Empty when none was configured at the time, and for other kinds of backup.
+        copyError: { type: string, description: Why the second copy failed; empty otherwise. }
+    SelfBackups:
+      type: object
+      required: [enabled, copyDir, items]
+      properties:
+        enabled: { type: boolean, description: "False when `LCM_SELF_BACKUP_KEEP=0` turned the backups off." }
+        copyDir: { type: string, description: The configured second location; empty when none is set. }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Backup" }
     BackupList:
       type: object
       required: [items, nextCursor]
@@ -5441,6 +5858,15 @@ components:
           type: array
           items: { $ref: "#/components/schemas/Backup" }
         nextCursor: { type: [string, "null"] }
+    ServiceOutput:
+      type: object
+      required: [source, lines, truncated]
+      properties:
+        source: { type: string, enum: [journal, docker, compose], description: Where the lines were read. }
+        lines:
+          type: array
+          items: { type: string }
+        truncated: { type: boolean, description: Lines or text were cut or left out to stay within the bounds. }
     TimelineEntry:
       type: object
       required: [id, resource, time, kind, summary, summaryMessage, data, ref]
@@ -5495,16 +5921,6 @@ components:
         paused:
           type: boolean
           description: The check's instance was stopped by an operator; the check does not run, does not count towards health and reads unknown, and `message` says why.
-    Checks:
-      type: object
-      required: [resource, health, since, checks]
-      properties:
-        resource: { type: string }
-        health: { $ref: "#/components/schemas/Health" }
-        since: { type: [string, "null"], format: date-time }
-        checks:
-          type: array
-          items: { $ref: "#/components/schemas/CheckStatus" }
     SeriesPoint:
       type: object
       required: [time, count, failures, avgLatencyMs, minLatencyMs, maxLatencyMs]
@@ -5554,12 +5970,6 @@ components:
             checks:
               type: object
               additionalProperties: { $ref: "#/components/schemas/SummaryStats" }
-    CheckType:
-      type: object
-      required: [type, description]
-      properties:
-        type: { type: string }
-        description: { type: string }
     Alert:
       type: object
       required: [source, fingerprint, name, severity, startedAt, updatedAt]
@@ -5608,7 +6018,7 @@ components:
         kind:
           type: string
           description: >-
-            The notify target (`discord`, `konata`, `webhook`, `ntfy`); empty when the policy
+            The notify target (`discord`, `konata`, `webhook`, `ntfy`, `system`); empty when the policy
             decides it while running.
         destination:
           type: string
@@ -6317,15 +6727,15 @@ components:
           description: Unique and stable while the same condition lasts, so a client can remember a dismissal; a new failure gets a new id.
         kind:
           type: string
-          enum: [security, run, alert]
+          enum: [security, run, alert, backup]
         ref:
           type: string
           description: |
             What the item is about: the incident id (security), the run id
-            (run) or the alert fingerprint (alert).
+            (run), the alert fingerprint (alert) or the self backup id (backup).
         subject:
           type: string
-          description: The service (security, may be empty), policy (run) or resource (alert, may be empty).
+          description: The service (security, may be empty), policy (run), resource (alert, may be empty) or `lcm` (backup).
         severity: { type: string, enum: [critical, warning] }
         title: { $ref: "#/components/schemas/Message" }
         detail: { $ref: "#/components/schemas/Message" }
@@ -6967,7 +7377,7 @@ components:
       additionalProperties: false
       required: [key, state, via]
       properties:
-        key: { type: string, enum: [monitor, run, deploy, backup, route, control, security, maintenance, power, reboot] }
+        key: { type: string, enum: [monitor, run, deploy, backup, route, control, output, security, maintenance, power, reboot] }
         state:
           type: string
           enum: [notRequired, granted, waiting, off, unused, manual, unknown]

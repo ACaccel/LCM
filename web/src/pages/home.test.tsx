@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Attention, AttentionItem, Overview, TimelineEntry } from "../api/types";
-import { s } from "../strings";
+import { s, sec } from "../strings";
 import { HomePage, attentionHref } from "./home";
 import { jsonResponse } from "./resource/test-fixtures";
 
@@ -82,11 +82,12 @@ const deployEntry = (time: string, version: string): TimelineEntry => ({
   data: { action: "deploy", outcome: "succeeded", version },
 });
 
-function setup(data: Overview, attention: Attention, timeline: TimelineEntry[] = [], host: { components?: unknown[]; machines?: unknown[] } = {}) {
+function setup(data: Overview, attention: Attention, timeline: TimelineEntry[] = [], host: { components?: unknown[]; machines?: unknown[] } = {}, routes: Record<string, unknown> = {}) {
   const requests: { method: string; path: string; body?: unknown }[] = [];
   vi.stubGlobal("fetch", async (req: Request) => {
     const url = new URL(req.url);
     requests.push({ method: req.method, path: url.pathname, body: undefined });
+    if (routes[url.pathname]) return jsonResponse(routes[url.pathname]);
     if (url.pathname === "/api/v1/overview") return jsonResponse(data);
     if (url.pathname === "/api/v1/attention") return jsonResponse(attention);
     if (url.pathname === "/api/v1/timeline") return jsonResponse({ items: timeline, nextCursor: null });
@@ -125,6 +126,9 @@ describe("home page", () => {
     expect(rows[0]?.textContent).toContain("檢查 http 失敗");
     expect(within(rows[0] as HTMLElement).getByRole("link", { name: s.overview.attention.view }).getAttribute("href")).toBe("/resources/web");
     expect(rows[1]?.textContent).toContain("檔案完整性有變更（AIDE）");
+    // An incident reads as pending with its severity as colour, not with the resource status words.
+    expect(within(rows[1] as HTMLElement).getByText(sec.incidents.status.pending, { selector: ".status" }).className).toContain("warn");
+    expect(within(rows[0] as HTMLElement).getByText(s.ui.status.bad, { selector: ".status" })).toBeTruthy();
     expect(within(rows[1] as HTMLElement).getByRole("link", { name: s.overview.attention.handle }).getAttribute("href")).toBe(
       "/security/incidents?incident=i1",
     );
@@ -132,6 +136,17 @@ describe("home page", () => {
     expect(within(rows[2] as HTMLElement).getByRole("link", { name: s.overview.attention.viewRun }).getAttribute("href")).toBe(
       "/automation/runs?run=r1",
     );
+  });
+
+  it("splits the open runs the way the runs page does: executing is running, queued or suspended is waiting", async () => {
+    const run = (id: string, status: string) => ({ id, policy: "deploy-web", status, createdAt: "2026-11-01T11:00:00Z" });
+    setup(overview({ attention: [], resources: [card("api")], activeRuns: 3 }), { generatedAt: "2026-11-01T12:00:00Z", items: [], truncated: false }, [], {}, {
+      "/api/v1/policies": { items: [{ name: "deploy-web", lastRun: null, triggers: [] }], nextCursor: null },
+      "/api/v1/runs": { items: [run("r1", "running"), run("r2", "suspended"), run("r3", "queued")], nextCursor: null },
+    });
+    expect(await screen.findByText(s.overview.cards.automation.detail(1, 1, 2))).toBeTruthy();
+    expect(s.overview.cards.automation.detail(1, 1, 2)).toContain("進行中");
+    expect(s.overview.cards.automation.detail(1, 1, 2)).toContain("等待中");
   });
 
   it("lists host components that are behind this build as a row that leads to the local machine's config tab, and counts it among the resources", async () => {

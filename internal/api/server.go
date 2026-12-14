@@ -18,6 +18,7 @@ import (
 	"github.com/ACaccel/lcm/internal/engine"
 	"github.com/ACaccel/lcm/internal/enroll"
 	"github.com/ACaccel/lcm/internal/events"
+	"github.com/ACaccel/lcm/internal/heartbeat"
 	"github.com/ACaccel/lcm/internal/lock"
 	"github.com/ACaccel/lcm/internal/machine"
 	"github.com/ACaccel/lcm/internal/modules"
@@ -26,10 +27,12 @@ import (
 	"github.com/ACaccel/lcm/internal/onboard"
 	"github.com/ACaccel/lcm/internal/resource"
 	"github.com/ACaccel/lcm/internal/secret"
+	"github.com/ACaccel/lcm/internal/secretadmin"
 	"github.com/ACaccel/lcm/internal/security"
 	"github.com/ACaccel/lcm/internal/securityhost"
 	"github.com/ACaccel/lcm/internal/state"
 	"github.com/ACaccel/lcm/internal/store"
+	"github.com/ACaccel/lcm/internal/sysnotify"
 	"github.com/ACaccel/lcm/internal/trigger"
 )
 
@@ -44,6 +47,11 @@ const (
 type Deps struct {
 	Security     *security.Manager
 	SecurityHost *securityhost.Client
+	// SystemNotify holds the switches and the queue of the system
+	// notifications; nil turns their routes off.
+	SystemNotify *sysnotify.Manager
+	// Heartbeat is the outbound heartbeat; nil when it is not configured.
+	Heartbeat *heartbeat.Beat
 	// Machines serves the maintenance routes of the local machine.
 	Machines *machine.Manager
 	// Connections are the host-configured connections, listed without
@@ -109,7 +117,9 @@ type Deps struct {
 	Locks         *lock.Manager
 	Registry      *node.Registry
 	Secrets       secret.Source
-	Events        *events.Hub
+	// SecretAdmin serves the secret endpoints of the console.
+	SecretAdmin *secretadmin.Manager
+	Events      *events.Hub
 	// DocApply serves apply and export.
 	DocApply *docapply.Applier
 
@@ -127,12 +137,20 @@ type Deps struct {
 	// GitHubWebhookSecret names the secret that verifies GitHub push
 	// webhooks; empty requires an API token for them instead.
 	GitHubWebhookSecret string
+
+	// SelfBackupEnabled says LCM backs up its own database, and
+	// SelfBackupCopyDir is where each backup is copied again; empty means no
+	// second copy. Both only describe the setting to the console.
+	SelfBackupEnabled bool
+	SelfBackupCopyDir string
 }
 
 // Server is the HTTP API.
 type Server struct {
 	security      *security.Manager
 	securityHost  *securityhost.Client
+	sysNotify     *sysnotify.Manager
+	heartbeat     *heartbeat.Beat
 	machines      *machine.Manager
 	connections   *connection.Set
 	hostStatus    HostStatusFunc
@@ -156,6 +174,9 @@ type Server struct {
 	clock          clock.Clock
 	loginFailDelay time.Duration
 	limiter        *failureLimiter
+	// pwLimiter counts wrong current passwords of password changes, per
+	// client address and per account, like limiter does for logins.
+	pwLimiter      *failureLimiter
 	trustedProxies []netip.Prefix
 	cop            *http.CrossOriginProtection
 
@@ -171,13 +192,19 @@ type Server struct {
 	locks     *lock.Manager
 	registry  *node.Registry
 	secrets   secret.Source
-	hub       *events.Hub
-	applier   *docapply.Applier
-	ctx       context.Context
+	// secretAdmin lists, writes and deletes secrets; reauthLimiter counts
+	// wrong passwords given to confirm such a change.
+	secretAdmin   *secretadmin.Manager
+	reauthLimiter *failureLimiter
+	hub           *events.Hub
+	applier       *docapply.Applier
+	ctx           context.Context
 
 	eventHeartbeat time.Duration
 	eventBuffer    int
 	githubSecret   string
+	selfBackup     bool
+	selfBackupCopy string
 	actions        *actionTracker
 	groups         *groupTracker
 	// patterns lists the registered route patterns, for the OpenAPI
@@ -195,12 +222,15 @@ func New(d Deps) *Server {
 		agents:      d.Agents, agentBinary: d.AgentBinary, agentURL: d.AgentURL, agentNetworks: d.AgentNetworks, build: d.Build,
 		security:     d.Security,
 		securityHost: d.SecurityHost,
+		sysNotify:    d.SystemNotify,
+		heartbeat:    d.Heartbeat,
 		db:           d.DB, auth: d.Auth, audit: d.Audit, log: d.Logger, version: d.Version,
 		cookieSecure: d.CookieSecure, now: d.Now, loginFailDelay: d.LoginFailDelay, trustedProxies: d.TrustedProxies,
 		cop:     http.NewCrossOriginProtection(),
 		catalog: d.Catalog, manager: d.Manager, monitor: d.Monitor, engine: d.Engine, triggers: d.Triggers,
-		modules: d.Modules, state: d.State, locks: d.Locks, registry: d.Registry, secrets: d.Secrets,
+		modules: d.Modules, state: d.State, locks: d.Locks, registry: d.Registry, secrets: d.Secrets, secretAdmin: d.SecretAdmin,
 		hub: d.Events, applier: d.DocApply, ctx: d.Context, githubSecret: d.GitHubWebhookSecret,
+		selfBackup: d.SelfBackupEnabled, selfBackupCopy: d.SelfBackupCopyDir,
 		actions:   newActionTracker(maxTrackedActions),
 		groups:    newGroupTracker(),
 		resources: d.Resources, types: map[string]ResourceType{},
@@ -242,6 +272,8 @@ func New(d Deps) *Server {
 		window = defaultLoginWindow
 	}
 	s.limiter = newFailureLimiter(s.now, maxFailures, window)
+	s.reauthLimiter = newFailureLimiter(s.now, maxFailures, window)
+	s.pwLimiter = newFailureLimiter(s.now, maxFailures, window)
 	s.joinLimiter = newFailureLimiter(s.now, joinMaxFailures, joinWindow)
 	s.intakeLimiter = newBucketLimiter(s.now, intakeBurst, intakeRefill)
 	return s

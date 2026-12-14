@@ -59,7 +59,7 @@ describe("API and integrations", () => {
     show(<ApiPanel />);
     const table = await screen.findByRole("table", { name: s.settings.endpoints.title });
     const base = `${window.location.origin}/api/v1`;
-    for (const url of [`${base}/hooks/alerts/alertmanager`, `${base}/hooks/alerts/uptime-kuma`, `${base}/hooks/alerts/gatus`, `${base}/hooks/alerts/generic`, `${base}/heartbeats/{resource}/{check}`, `${base}/hooks/github`]) {
+    for (const url of [`${base}/hooks/alerts/alertmanager`, `${base}/hooks/alerts/generic`, `${base}/heartbeats/{resource}/{check}`, `${base}/hooks/github`]) {
       expect(within(table).getByText(url)).toBeTruthy();
     }
     // Webhooks come from deployed policies only; a signed one needs no token.
@@ -67,9 +67,9 @@ describe("API and integrations", () => {
     expect(within(table).getByText(`${base}/hooks/signed-hook`)).toBeTruthy();
     expect(within(table).queryByText(`${base}/hooks/never`)).toBeNull();
     expect(within(table).getByText(s.settings.endpoints.signed, { exact: false })).toBeTruthy();
-    const row = within(table).getByText(`${base}/hooks/alerts/gatus`).closest("tr")!;
+    const row = within(table).getByText(`${base}/hooks/alerts/generic`).closest("tr")!;
     await user.click(within(row).getByRole("button", { name: s.common.copy }));
-    await waitFor(() => expect(write).toHaveBeenCalledWith(`${base}/hooks/alerts/gatus`));
+    await waitFor(() => expect(write).toHaveBeenCalledWith(`${base}/hooks/alerts/generic`));
     // The remote-reachable address may differ from the console's.
     expect(screen.getByText(s.settings.endpoints.about(window.location.origin))).toBeTruthy();
   });

@@ -1,7 +1,8 @@
 import type { Deployment } from "../../api/types";
 import { BarSeries, CategoryAxis, ChartFrame, ChartKey, TipRow, fmtMs } from "../../components/chart";
 import { Card } from "../../components/card";
-import { formatDateTime, formatTime, shortVersion, spanMs } from "../../lib/format";
+import { shortVersion } from "../../lib/format";
+import { formatAbsolute, spanMs } from "../../lib/time";
 import { s } from "../../strings";
 
 const OUTCOME_COLOR: Record<Deployment["outcome"], string> = { succeeded: "var(--ok)", failed: "var(--bad)", interrupted: "var(--bad)", running: "var(--info)" };
@@ -34,13 +35,13 @@ export function DeploymentChart({ items }: { items: readonly Deployment[] }) {
           if (!d) return null;
           return (
             <>
-              <div><strong>{shortVersion(d.version)}</strong> {formatDateTime(d.startedAt)}</div>
+              <div><strong>{shortVersion(d.version)}</strong> {formatAbsolute(d.startedAt)}</div>
               <TipRow color={OUTCOME_COLOR[d.outcome]} name={s.deployments.outcomes[d.outcome]} value={fmtMs(durations[i] ?? 0)} />
             </>
           );
         }}
       >
-        <CategoryAxis labels={shown.map((d) => formatTime(d.startedAt))} />
+        <CategoryAxis labels={shown.map((d) => formatAbsolute(d.startedAt))} />
         <BarSeries times={shown.map((_, i) => i)} barMs={1} series={[{ name: s.common.duration, color: (i) => OUTCOME_COLOR[shown[i]?.outcome ?? "running"], values: durations }]} />
       </ChartFrame>
       <ChartKey items={(["succeeded", "failed", "running"] as const).map((o) => ({ name: s.deployments.outcomes[o], color: OUTCOME_COLOR[o], swatch: true }))} />

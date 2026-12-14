@@ -506,3 +506,73 @@ func TestRevokeCommandsParseBackAsGrants(t *testing.T) {
 		t.Errorf("got %q\nwant %q", got, want)
 	}
 }
+
+func TestServiceOutputItem(t *testing.T) {
+	sysDraft := onboard.Draft{Kind: onboard.KindExisting, Name: "site", Adapter: "systemd", Unit: "site.service", Port: 8080}
+
+	// A plain system unit waits for the host to list it, with the one command
+	// that does.
+	p := mustPlan(t, &fakeHost{cfg: baseConfig()}, sysDraft)
+	out := item(t, p, "output")
+	if out.State != onboard.StateWaiting || out.Via != onboard.ViaComponent || out.Command != onboard.CommandJournal || out.Revoke != nil {
+		t.Fatalf("waiting: %+v", out)
+	}
+	var journal *onboard.Command
+	for i := range p.Commands {
+		if p.Commands[i].ID == onboard.CommandJournal {
+			journal = &p.Commands[i]
+		}
+	}
+	if journal == nil || journal.Line != "sudo bin/lcm host journal site.service" || len(journal.Items) != 1 || journal.Items[0] != "output" {
+		t.Fatalf("commands: %+v", p.Commands)
+	}
+
+	// Once listed it is granted and can be taken back.
+	cfg := baseConfig()
+	cfg.Components.Journal = []string{"site.service"}
+	out = item(t, mustPlan(t, &fakeHost{cfg: cfg}, sysDraft), "output")
+	if out.State != onboard.StateGranted || out.Revoke == nil || out.Revoke.Command != "sudo bin/lcm host journal --remove site.service" {
+		t.Fatalf("granted: %+v", out)
+	}
+
+	// The helper does the reading, so without the deploy component nothing
+	// opens it and no command is offered.
+	cfg = baseConfig()
+	cfg.Components.Deploy = false
+	p = mustPlan(t, &fakeHost{cfg: cfg}, sysDraft)
+	if out = item(t, p, "output"); out.State != onboard.StateWaiting || out.Command != "" || out.Detail == nil || out.Detail.Code != "onboard.component.disabled" {
+		t.Fatalf("no deploy: %+v", out)
+	}
+
+	// An unreadable host configuration leaves it unknown.
+	if out = item(t, mustPlan(t, &fakeHost{err: errors.New("denied")}, sysDraft), "output"); out.State != onboard.StateUnknown {
+		t.Fatalf("unreadable: %+v", out)
+	}
+
+	// User units and containers are read with the access LCM has.
+	for _, d := range []onboard.Draft{
+		{Kind: onboard.KindExisting, Name: "mine", Adapter: "systemd", Unit: "mine.service", Scope: "user"},
+		{Kind: onboard.KindExisting, Name: "db", Adapter: "docker", Container: "db"},
+	} {
+		if out = item(t, mustPlan(t, &fakeHost{cfg: baseConfig()}, d), "output"); out.State != onboard.StateNotRequired || out.Detail == nil {
+			t.Fatalf("%s: %+v", d.Name, out)
+		}
+	}
+
+	// A managed service follows its grant to run; others have no item.
+	managed := mustPlan(t, &fakeHost{cfg: baseConfig()}, managedDraft())
+	if out = item(t, managed, "output"); out.State != onboard.StateWaiting || out.Command != "" {
+		t.Fatalf("managed waiting: %+v", out)
+	}
+	cfg = baseConfig()
+	cfg.Services["web"] = hostsetup.ServiceGrant{Port: 3200, Runtimes: []string{"node24"}}
+	if out = item(t, mustPlan(t, &fakeHost{cfg: cfg}, managedDraft()), "output"); out.State != onboard.StateGranted {
+		t.Fatalf("managed granted: %+v", out)
+	}
+	ext := mustPlan(t, &fakeHost{cfg: baseConfig()}, onboard.Draft{Kind: onboard.KindExternal, Name: "api", CheckAddress: "127.0.0.1:9000"})
+	for _, it := range ext.Items {
+		if it.Key == "output" {
+			t.Fatalf("an external service has no output: %+v", it)
+		}
+	}
+}

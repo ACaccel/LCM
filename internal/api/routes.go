@@ -43,10 +43,19 @@ func (s *Server) routes() http.Handler {
 	// Identity and administration.
 	handle("POST", v1+"/auth/logout", session("", s.handleLogout))
 	handle("GET", v1+"/auth/me", ingest(s.handleMe))
+	handle("POST", v1+"/auth/password", session("account.change_password", s.handleChangePassword))
+	handle("GET", v1+"/auth/sessions", session("", s.handleListSessions))
+	handle("POST", v1+"/auth/revoke-other-sessions", session("session.revoke_others", s.handleRevokeOtherSessions))
+	handle("DELETE", v1+"/auth/sessions/{id}", session("session.revoke", s.handleRevokeSession))
 	handle("GET", v1+"/tokens", session("", s.handleListTokens))
 	handle("POST", v1+"/tokens", session("token.create", s.handleCreateToken))
 	handle("DELETE", v1+"/tokens/{id}", session("token.revoke", s.handleRevokeToken))
 	handle("GET", v1+"/audit", admin(s.handleListAudit))
+
+	// Secrets are write-only and, like tokens, managed by a session only.
+	handle("GET", v1+"/secrets", session("", s.handleListSecrets))
+	handle("PUT", v1+"/secrets/{name}", session("secret.put", s.handlePutSecret))
+	handle("DELETE", v1+"/secrets/{name}", session("secret.delete", s.handleDeleteSecret))
 
 	// Resources of every type.
 	handle("GET", v1+"/resource-types", admin(s.handleResourceTypes))
@@ -66,10 +75,12 @@ func (s *Server) routes() http.Handler {
 	handle("GET", v1+"/resource-groups/actions/{id}", admin(s.handleGetGroupAction))
 	handle("GET", v1+"/resources/{resource}/deployments", admin(s.handleListDeployments))
 	handle("GET", v1+"/resources/{resource}/backups", admin(s.handleListBackups))
+	handle("GET", v1+"/resources/{resource}/output", admin(s.handleResourceOutput))
 	handle("GET", v1+"/resources/{resource}/timeline", admin(s.handleResourceTimeline))
 	handle("GET", v1+"/timeline", admin(s.handleTimeline))
 	handle("GET", v1+"/overview", admin(s.handleOverview))
 	handle("GET", v1+"/attention", admin(s.handleAttention))
+	handle("GET", v1+"/self-backups", admin(s.handleSelfBackups))
 
 	// Native observation, maintenance and durable operations (machines,
 	// routers). Writes are direct administrator requests: the components
@@ -106,7 +117,6 @@ func (s *Server) routes() http.Handler {
 	// Security incident state is admin-only; collectors can only submit.
 	handle("POST", v1+"/hooks/security", ingest(s.handleSecurityHook))
 	handle("POST", v1+"/hooks/security/traffic", ingest(s.handleSecurityTrafficHook))
-	handle("GET", v1+"/security/traffic", admin(s.handleSecurityTraffic))
 	handle("GET", v1+"/security/status", admin(s.handleSecurityStatus))
 	handle("GET", v1+"/security/incidents", admin(s.handleSecurityIncidents))
 	handle("GET", v1+"/security/incident-groups", admin(s.handleSecurityGroups))
@@ -120,16 +130,18 @@ func (s *Server) routes() http.Handler {
 	handle("POST", v1+"/security/test-notification", admin(s.handleSecurityTest))
 	handle("GET", v1+"/security/tests/{id}", admin(s.handleSecurityGetTest))
 
+	// System notifications: failures no policy reported, and the heartbeat.
+	handle("GET", v1+"/system-notifications", admin(s.handleSystemNotifications))
+	handle("PUT", v1+"/system-notifications", admin(s.handleSystemNotificationsPut))
+
 	handle("GET", v1+"/security/host", admin(s.handleSecurityHost))
 	handle("POST", v1+"/security/host/preview", admin(s.handleSecurityHostPreview))
 	handle("POST", v1+"/security/host/apply", admin(s.handleSecurityHostApply))
 	handle("GET", v1+"/security/host/operations", admin(s.handleSecurityHostOperations))
 	handle("GET", v1+"/security/host/operations/{id}", admin(s.handleSecurityHostOperation))
 	// Monitoring.
-	handle("GET", v1+"/resources/{resource}/checks", admin(s.handleResourceChecks))
 	handle("GET", v1+"/resources/{resource}/checks/{check}/series", admin(s.handleCheckSeries))
 	handle("GET", v1+"/resources/{resource}/summary", admin(s.handleResourceSummary))
-	handle("GET", v1+"/check-types", admin(s.handleCheckTypes))
 	handle("GET", v1+"/alerts", admin(s.handleListAlerts))
 
 	// Policies and modules.

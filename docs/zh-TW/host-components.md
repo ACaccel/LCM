@@ -142,6 +142,22 @@ sudo bin/lcm host allow worker --runtime node24 --instance alpha:4100 --instance
 - 從 `services` 移除的服務，當 `apply` 為它建立的帳號（或建置帳號）仍然存在（comment 為 `LCM service <name>` 或 `LCM build <name>`）時，會由 `apply` 回報。其他部署工具擁有、屬於 root 的 `/opt/<name>/releases` 不會被回報。
 - 它的帳號、目錄、release 與 unit 都會保留。它儲存的路由選項（`/var/lib/lcm-ingress/routes/<name>.json`）會被移除，讓再次被授權的服務從沒有選項的狀態開始。LCM 在服務仍被授權時，也會透過 helper 移除它取消管理的服務的選項。
 
+### Journal grants
+
+Deploy helper 的 `output` operation 為控制台的[服務輸出](services.md#服務輸出)讀取 journal。它只讀取，不改變任何東西，也不記錄在 ledger。
+
+- 對 managed 服務，它讀取 helper 為該服務寫入的單元（沒有指定實例時，所有實例一起讀）。服務的 `services.<name>` 項目就是授權。
+- 對 LCM 沒有部署的一般 systemd 單元，`host.json` 的 `components.journal` 列出可以讀取的 system 單元，最多 32 個，每個是 `app.service`、`app.socket`、`app.timer` 或 `app.target` 這類單元名稱。`lcm.service` 與以 `lcm-` 開頭的單元會被拒絕。這份清單需要 `components.deploy`。
+- 新增或移除單元請用 `lcm host journal`，不要手動編輯：
+
+```sh
+sudo bin/lcm host journal app.service [--check]
+sudo bin/lcm host journal --remove app.service [--check]
+```
+
+  它會驗證整份設定，以原子方式重寫 `host.json` 並保留其他內容；已安裝的 helper 比此 build 舊時會拒絕執行（先執行 `sudo bin/lcm host apply`）。`--check` 不改變任何東西，仍有待處理的變更時以 3 結束。
+- Helper 從 `/` 以固定環境與 30 秒執行 `journalctl -u <unit> -n N -o short-iso --no-pager`，請求中只有單元與行數會進入指令。它會移除控制字元、截斷過長的行與總量，也不會把文字寫入自己的日誌。`lcm` 沒有一般性的 journal 規則。
+
 ### Build
 
 `build` 複製 checkout 時不含 `.git` 目錄。建置會以 `LCM_COMMIT` 取得 commit，且不可依賴 git metadata。checkout 的 `HEAD` 必須是所要求的 commit，這是在不以 root 執行 git 的情況下，從 `.git` 讀取的。
@@ -369,7 +385,7 @@ root 把 `out` 視為不可信：
 | `/var/www/lcm-ingress/well-known/` | root 0755 | nginx 提供的網域層級檔案的副本 |
 | `<acmeWebroot>`（`/var/www/lcm-acme`） | root 0755 | certbot 的 webroot 驗證，在 80 埠提供 |
 | `/etc/letsencrypt/renewal-hooks/deploy/lcm-ingress-reload` | root 0755 | `deploy/lcm-ingress-reload`：certbot 儲存更新後的憑證後，執行 `nginx -t`，再 reload |
-| `/run/lcm-ingress.lock` | root 0600 | 讓站台的每一次變更依序進行 |
+| `/run/lcm-ingress.lock` | root 0600 | 讓站台的每一次變更依序執行 |
 
 ### Routes
 
@@ -412,7 +428,7 @@ sudo bin/lcm host allow site --external --route / --static /var/www/site/current
 1. 渲染整個站台。當某個值、靜態目錄、well-known 檔案，或 `/etc/nginx/lcm/hooks` 中的 hook 檔（它必須與它的目錄一樣屬於 root）未通過檢查時會被拒絕。站台最大為 1 MiB。
 2. 複製 well-known 檔案，以原子方式寫入站台檔（先前的內容存到 `previous.conf`），啟用它並停用被採用的連結。
 3. 以 `nginx -t` 測試完整設定，這正是 reload 會載入的內容。
-4. reload nginx 並探測 `/.well-known/lcm-probe`，兩個 server 中的 nginx 都會自己以 `204` 回應它，探測對每個監聽位址（或 `127.0.0.1`）進行，透過 HTTP，有憑證時也透過 HTTPS，並以網域作為 `Host` 與 TLS server name。沒有任何服務的回應會決定站台是否保留。`lcm-probe` 不是 `wellKnown` 接受的名稱。
+4. reload nginx 並探測 `/.well-known/lcm-probe`，兩個 server 中的 nginx 都會自己以 `204` 回應它，探測對每個監聽位址（或 `127.0.0.1`）發出，透過 HTTP，有憑證時也透過 HTTPS，並以網域作為 `Host` 與 TLS server name。沒有任何服務的回應會決定站台是否保留。`lcm-probe` 不是 `wellKnown` 接受的名稱。
 5. 任何一步失敗時，放回先前的檔案與連結，nginx 已載入變更時再 reload 一次。結果會記錄在 `last-apply.json`。
 
 - 不再相符的服務已儲存路由選項（它的授權已變更，或檔案無法解碼）會被略過，讓該路由使用預設值。`apply` 會把它們回報為需要手動處理，`ingress.status` 與 `ingress.apply` 則回報為 `dropped`。
@@ -471,7 +487,7 @@ Revert 不會等待 `legacyLock`，因此鎖被持有時仍可以退回。下一
 
 ## Machine power helper
 
-註冊 [Machine](machines.md) 會啟用觀測，但不授予電源權限。`LCM_MACHINE_POWER` / `--machine-power` 預設為 false（[operations.md](operations.md#設定)）。標準安裝（`components.machinePower` 預設為 false）與註冊都不能確立 helper 已就緒，已安裝的檔案也不能證明主機已通過驗證。每次安裝都需要自行進行這些檢查：協定與假指令測試無法確立下列主機部署特性。
+註冊 [Machine](machines.md) 會啟用觀測，但不授予電源權限。`LCM_MACHINE_POWER` / `--machine-power` 預設為 false（[operations.md](operations.md#設定)）。標準安裝（`components.machinePower` 預設為 false）與註冊都不能確立 helper 已就緒，已安裝的檔案也不能證明主機已通過驗證。每次安裝都需要自行做這些檢查：協定與假指令測試無法確立下列主機部署特性。
 
 [helper 原始碼契約](../../internal/machine/power/README.md#deployment-contract-for-parent-integration)是固定路徑、檔案擁有者與權限、協定、ledger 初始化與作業系統檢查的依據。
 
@@ -498,7 +514,7 @@ Revert 不會等待 `legacyLock`，因此鎖被持有時仍可以退回。下一
 - 請讓 `recoveryReady` 維持 false，直到驗證過啟動復原會在每個寫入路徑與自動化之前，先還原未完成的操作與維護閘門。
 - 變更註冊或 helper 版本需要重新驗證；複製已啟用的範例不算就緒檢查。
 - 獨立、由 root 擁有的 `/var/lib/lcm-machine-power` 收據 ledger 與鎖，依契約規定持久佈建。請讓它們在重新開機、controller 備份與還原，以及執行檔回復之後都保留下來。
-- 絕不要刪除或重設 ledger、重複使用操作 ID，或取代使用中的鎖。收據遺失或還原後已過期時，需要停用控制並進行外部對帳。
+- 絕不要刪除或重設 ledger、重複使用操作 ID，或取代使用中的鎖。收據遺失或還原後已過期時，需要停用控制並做外部對帳。
 - ledger 永久保留 ID，達到 10,000 筆時拒絕新的收據，單次寫入超過 16 MiB 時以 fail closed 處理。它沒有自動清理，因此請在達到這些上限之前，安排經過審查的容量或遷移程序。
 
 ### Before enabling control

@@ -172,3 +172,32 @@
   flex-wrap: wrap;
   gap: 6px;
 }
+
+/* The count of a folded row opens the entries behind it. */
+.hist-count {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.hist-count::before {
+  content: "▸ ";
+}
+
+.hist-count[aria-expanded="true"]::before {
+  content: "▾ ";
+}
+
+.hist-count:hover,
+.hist-count:focus-visible {
+  color: var(--accent);
+}
+
+.hist-table tr.hist-member td {
+  background: var(--sunken);
+  border-top: 0;
+}

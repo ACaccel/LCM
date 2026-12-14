@@ -3,6 +3,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import { isApiError } from "../api/client";
 import type { StatusView } from "../lib/status";
 import { s } from "../strings";
+import { Banner } from "./banner";
 import { StatusBadge } from "./status-badge";
 
 /** A status view as a pill; new code uses `StatusBadge` with a state or outcome directly. */
@@ -34,7 +35,7 @@ export function ErrorBox({ error, onRetry }: { error: unknown; onRetry?: () => v
   const message = e ? e.message : error instanceof Error ? error.message : s.common.unknownError;
   const issues = e?.issues ?? [];
   return (
-    <div className="banner error" role="alert">
+    <Banner tone="bad">
       <div>
         {message}
         {e && e.code && e.code !== "error" ? <span className="meta"> ({e.code})</span> : null}
@@ -57,7 +58,7 @@ export function ErrorBox({ error, onRetry }: { error: unknown; onRetry?: () => v
           </button>
         </div>
       )}
-    </div>
+    </Banner>
   );
 }
 

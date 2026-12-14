@@ -29,9 +29,9 @@ const machineStatus: MachineStatus = {
     coverage: {
       cpu: { state: "available" },
       memory: { state: "available" },
-      filesystems: { state: "available" },
-      units: { state: "available" },
-      psi: { state: "unknown", reason: "optional probe unsupported" },
+      "filesystem:/": { state: "available" },
+      "unit:app.service": { state: "available" },
+      "psi:cpu": { state: "unknown", reason: "optional probe unsupported" },
     },
   },
 };

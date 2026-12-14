@@ -15,13 +15,15 @@ const (
 	codeUnauthenticated    = "unauthenticated"
 	codeInvalidCredentials = "invalid_credentials" //nolint:gosec // error code, not a credential
 	codeForbidden          = "forbidden"
-	codeCrossOrigin        = "cross_origin"
-	codeNotFound           = "not_found"
-	codeMethodNotAllowed   = "method_not_allowed"
-	codeRateLimited        = "rate_limited"
-	codeUnavailable        = "unavailable"
-	codeBadGateway         = "bad_gateway"
-	codeInternal           = "internal"
+	// codeReauthFailed: the password confirming a sensitive change was wrong.
+	codeReauthFailed     = "reauthentication_failed"
+	codeCrossOrigin      = "cross_origin"
+	codeNotFound         = "not_found"
+	codeMethodNotAllowed = "method_not_allowed"
+	codeRateLimited      = "rate_limited"
+	codeUnavailable      = "unavailable"
+	codeBadGateway       = "bad_gateway"
+	codeInternal         = "internal"
 
 	codeAlreadyExists   = "already_exists"
 	codeVersionConflict = "version_conflict"
@@ -29,6 +31,11 @@ const (
 	codeInvalidState    = "invalid_state"
 	codePrecondition    = "precondition_failed"
 	codeConflict        = "conflict"
+	// Secret management: a secret that server settings name, a secret that
+	// documents still name, a secret only the server environment provides.
+	codeSecretProtected   = "secret_protected"
+	codeSecretInUse       = "secret_in_use"
+	codeSecretEnvironment = "secret_environment"
 	// codeUnsupported: the route exists, but the resource's type does not
 	// offer it (observing a service, deploying a machine).
 	codeUnsupported = "unsupported"

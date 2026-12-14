@@ -39,6 +39,17 @@ type fakeAdapter struct {
 	statusErr, startErr, stopErr, restartErr error
 	// onRestart, when set, runs inside Restart before it returns.
 	onRestart func()
+	// output and outputErr answer Output; outputReqs records its requests.
+	output     rt.Output
+	outputErr  error
+	outputReqs []rt.OutputRequest
+}
+
+func (a *fakeAdapter) Output(_ context.Context, req rt.OutputRequest) (rt.Output, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.outputReqs = append(a.outputReqs, req)
+	return a.output, a.outputErr
 }
 
 func (a *fakeAdapter) Status(context.Context, model.Runtime) (rt.Status, error) {

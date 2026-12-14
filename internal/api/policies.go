@@ -11,6 +11,7 @@ import (
 	"github.com/ACaccel/lcm/internal/audit"
 	"github.com/ACaccel/lcm/internal/engine"
 	"github.com/ACaccel/lcm/internal/model"
+	"github.com/ACaccel/lcm/internal/nodes/notify"
 	"github.com/ACaccel/lcm/internal/resource"
 	"github.com/ACaccel/lcm/internal/trigger"
 )
@@ -60,8 +61,9 @@ func targetsOf(plan *engine.Plan) []targetDTO {
 type notificationDTO struct {
 	// Node is the scoped node id of the notify step.
 	Node string `json:"node"`
-	// Kind is the notify target (discord, konata, webhook, ntfy); empty when
-	// the policy decides it while running.
+	// Kind is the notify target (discord, konata, webhook, ntfy, system);
+	// empty when the policy decides it while running. system is the
+	// notification channels of the LCM server configuration.
 	Kind string `json:"kind"`
 	// Destination is the name of the secret that holds the destination:
 	// urlSecret, or for konata the relay's tokenSecret. Empty when the
@@ -71,7 +73,8 @@ type notificationDTO struct {
 
 // notificationsOf lists the notify steps of a plan that can send. A step
 // marked optional whose address is known to be empty (a template parameter
-// left blank) sends nothing and is left out.
+// left blank) sends nothing and is left out, unless its target is system,
+// which needs no address.
 func notificationsOf(plan *engine.Plan) []notificationDTO {
 	out := []notificationDTO{}
 	if plan == nil {
@@ -85,10 +88,10 @@ func notificationsOf(plan *engine.Plan) []notificationDTO {
 		}
 		url, urlKnown := str("url")
 		urlSecret, secretKnown := str("urlSecret")
-		if optional, _ := n.Props["optional"].(bool); optional && urlKnown && secretKnown && url == "" && urlSecret == "" {
+		kind, _ := str("target")
+		if optional, _ := n.Props["optional"].(bool); optional && urlKnown && secretKnown && url == "" && urlSecret == "" && kind != notify.TargetSystem {
 			continue
 		}
-		kind, _ := str("target")
 		d := notificationDTO{Node: n.Node, Kind: kind, Destination: urlSecret}
 		if d.Destination == "" && kind == "konata" {
 			d.Destination, _ = str("tokenSecret")

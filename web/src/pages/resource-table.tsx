@@ -12,7 +12,7 @@ import { Time } from "../components/time";
 import { EmptyState } from "../components/empty-state";
 import { Async, Tag } from "../components/ui";
 import { actionLabel } from "../lib/actions";
-import { formatDateTime } from "../lib/format";
+import { formatAbsolute } from "../lib/time";
 import { nameMatches } from "../lib/list";
 import { isRemote } from "../lib/machine";
 import { groupByType, monitorOnly } from "../lib/resource-list";
@@ -215,7 +215,7 @@ export function ArchiveList({ type, search }: { type: ResourceTypeName | undefin
                     </td>
                     <td>{s.resourceType[r.type]}</td>
                     <td>{s.config.version(r.version)}</td>
-                    <td>{formatDateTime(r.updatedAt)}</td>
+                    <td>{formatAbsolute(r.updatedAt)}</td>
                   </tr>
                 ))}
               </tbody>

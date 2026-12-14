@@ -1,21 +1,22 @@
 import type { Bucket } from "../lib/series";
 import { bucketUptime } from "../lib/series";
 import type { SeriesPoint } from "../api/types";
-import { formatDuration, formatTime, formatUptime } from "../lib/format";
+import { formatUptime } from "../lib/format";
+import { formatAbsolute, formatSpan } from "../lib/time";
 import { s } from "../strings";
-import { ChartFrame, ChartKey, LineSeries, TimeMarks, fmtMs } from "./chart";
+import { ChartFrame, ChartKey, LineSeries, MIN_LATENCY_RANGE_MS, TimeMarks, fmtMs } from "./chart";
 
 function PointTip({ point, stepMs }: { point: SeriesPoint; stepMs: number }) {
   const ok = point.count - point.failures;
-  const start = formatTime(point.time);
-  const range = stepMs > 0 ? `${start} – ${formatTime(new Date(Date.parse(point.time) + stepMs).toISOString())}` : start;
+  const start = formatAbsolute(point.time);
+  const range = stepMs > 0 ? `${start} – ${formatAbsolute(new Date(Date.parse(point.time) + stepMs).toISOString())}` : start;
   return (
     <>
       {ok > 0 ? (
         <div>
-          <strong>{formatDuration(point.avgLatencyMs)}</strong> {s.checks.avg}
+          <strong>{formatSpan(point.avgLatencyMs)}</strong> {s.checks.avg}
           <span className="sep">·</span>
-          {s.checks.max} {formatDuration(point.maxLatencyMs)}
+          {s.checks.max} {formatSpan(point.maxLatencyMs)}
         </div>
       ) : (
         <div>
@@ -39,14 +40,15 @@ export const STRIP_CELLS = 48;
 export function LatencyChart({ points, from, to, stepMs, name }: { points: readonly SeriesPoint[]; from: number; to: number; stepMs: number; name?: string }) {
   if (points.length === 0) return <div className="empty">{s.checks.noData}</div>;
   const ok = points.filter((p) => p.count - p.failures > 0);
-  const maxV = Math.max(1, ...ok.map((p) => p.avgLatencyMs));
+  // A few milliseconds of range at least, so the axis never repeats the same rounded value ("1ms 1ms").
+  const maxV = Math.max(MIN_LATENCY_RANGE_MS, ...ok.map((p) => p.avgLatencyMs));
   const times = points.map((p) => Date.parse(p.time));
   const failed = points.filter((p) => p.failures > 0).map((p) => Date.parse(p.time));
   const latest = ok.at(-1);
   const label = s.chart.label(
     name ? s.checks.latencyChart(name) : s.checks.latency,
-    latest ? s.chart.latest(formatDuration(latest.avgLatencyMs)) : s.chart.noValue,
-    `${formatTime(new Date(from).toISOString())} – ${formatTime(new Date(to).toISOString())}`,
+    latest ? s.chart.latest(formatSpan(latest.avgLatencyMs)) : s.chart.noValue,
+    `${formatAbsolute(new Date(from).toISOString())} – ${formatAbsolute(new Date(to).toISOString())}`,
   );
   return (
     <ChartFrame
@@ -80,7 +82,7 @@ export function ChartLegend({ bucketMs }: { bucketMs: number }) {
         ]}
       />
       <div className="chart-legend">
-        <span>{s.checks.legend.uptime(formatDuration(bucketMs))}</span>
+        <span>{s.checks.legend.uptime(formatSpan(bucketMs))}</span>
         {(["ok", "warn", "bad", "none"] as const).map((k) => (
           <span key={k}>
             <i className={`key bar strip-${k}`} aria-hidden="true" />
@@ -109,7 +111,7 @@ export function UptimeStrip({ buckets, from, to }: { buckets: readonly Bucket[];
     const value = b.ratio === null ? s.checks.noData : `${s.checks.uptime} ${formatUptime(b.ratio, 1)}`;
     if (from === undefined || to === undefined) return value;
     const w = (to - from) / Math.max(1, n);
-    return `${formatTime(new Date(from + i * w).toISOString())} – ${formatTime(new Date(from + (i + 1) * w).toISOString())}  ${value}`;
+    return `${formatAbsolute(new Date(from + i * w).toISOString())} – ${formatAbsolute(new Date(from + (i + 1) * w).toISOString())}  ${value}`;
   };
   return (
     <div className="uptime-strip" role="img" aria-label={s.chart.uptimeStrip}>

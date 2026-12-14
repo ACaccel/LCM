@@ -37,7 +37,7 @@ describe("machine overview", () => {
     render(wrap(<MachineOverview resource={machine} selector="workstation" base="/resources/workstation" />));
     expect(screen.getByText(/過期或無法連線不代表已關機/)).toBeTruthy();
     const card = screen.getByRole("heading", { name: /觀測來源/ }).closest("section")!;
-    const psi = within(card).getByText("PSI").closest(".rd-li")!;
+    const psi = within(card).getByText("PSI cpu").closest(".rd-li")!;
     expect(within(psi as HTMLElement).getByText("(選填)")).toBeTruthy();
     expect(within(card).getAllByText("journal permission denied").length).toBeGreaterThan(0);
   });
@@ -67,12 +67,12 @@ describe("machine overview", () => {
   it("lists only the sources that are not available, with their reason, and folds the rest into a count", () => {
     stubHistory();
     render(wrap(<MachineOverview resource={freshMachine()} selector="workstation" base="/resources/workstation" />));
-    // The fixture answers cpu, memory, filesystems and units out of nine sources.
+    // The fixture answers cpu, memory, one filesystem and one unit; identity, the pressure source and the journal did not.
     const card = screen.getByRole("heading", { name: /觀測來源/ }).closest("section")!;
-    expect(within(card).getByText(/4 \/ 9 可用/)).toBeTruthy();
+    expect(within(card).getByText(/4 \/ 7 可用/)).toBeTruthy();
     const problems = Array.from(card.querySelectorAll(".rd-li .what")).map((el) => el.firstChild?.textContent);
-    expect(problems).toHaveLength(5);
-    expect(problems).toContain("PSI");
+    expect(problems).toHaveLength(3);
+    expect(problems).toContain("PSI cpu");
     expect(problems).not.toContain("CPU");
     // A source with no reason shows no placeholder such as "none".
     expect(within(card).queryByText("無")).toBeNull();

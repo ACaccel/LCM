@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Fragment, useEffect, useMemo, useState } from "react";
-import type { FormEvent, KeyboardEvent, MouseEvent } from "react";
+import type { FormEvent, MouseEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 import { client, unwrap } from "../api/client";
 import { auditQuery } from "../api/queries";
@@ -14,7 +14,7 @@ import { Fold } from "../components/fold";
 import type { TimeRange } from "../components/range-switch";
 import { StatusBadge } from "../components/status-badge";
 import { ErrorBox, Field, Spinner, Tag } from "../components/ui";
-import { formatDateTime, formatTime } from "../lib/format";
+import { formatAbsolute, formatFull } from "../lib/time";
 import { dayLabel, localDay } from "../lib/timeline";
 import { s } from "../strings";
 
@@ -60,13 +60,16 @@ export interface AuditRow {
   count: number;
   /** Time of the oldest entry folded into the row. */
   since: string;
+  /** Every entry of the row, newest first; the row can be opened to list them. */
+  members: AuditEntry[];
 }
 
 /**
  * Folds consecutive entries of the same system actor, action and outcome
- * into one row, so an hourly cleanup is one line with a count. A routine
- * action ignores its target (each ingested event has its own); other
- * system actions, such as runs started by a policy, fold only on the same target.
+ * into one row with a count, so eight notifications sent in a row are one
+ * line that opens to the eight. Each of them has its own target (an event,
+ * an incident), so the target does not matter, except for the runs a policy
+ * starts: those fold only on the same target.
  */
 export function foldAudit(entries: readonly AuditEntry[]): AuditRow[] {
   const rows: AuditRow[] = [];
@@ -79,13 +82,14 @@ export function foldAudit(entries: readonly AuditEntry[]): AuditRow[] {
       entry.actor.id === last.actor.id &&
       entry.action === last.action &&
       entry.outcome === last.outcome &&
-      (SYSTEM_SET.has(entry.action) || entry.target === last.target);
+      (actorClass(entry.actor) !== "flow" || entry.target === last.target);
     const row = rows.at(-1);
     if (same && row) {
       row.count += 1;
       row.since = entry.time;
+      row.members.push(entry);
     } else {
-      rows.push({ entry, count: 1, since: entry.time });
+      rows.push({ entry, count: 1, since: entry.time, members: [entry] });
     }
     last = entry;
   }
@@ -93,7 +97,13 @@ export function foldAudit(entries: readonly AuditEntry[]): AuditRow[] {
 }
 
 /** Actions on resources record the resource's name as their target. */
-const RESOURCE_ACTION = /^(service|machine|router)\./;
+const RESOURCE_ACTION = /^(service|machine|router|resource|maintenance|operation)\./;
+
+/** Incident ids are `sec-` and hex; the actions of handling and notifying name an incident as their target. */
+const INCIDENT_ID = /^sec-[0-9a-f]+$/;
+const INCIDENT_ACTION = /^security\.(notify|handling\.|incident\.)/;
+
+const isIncident = (entry: Pick<AuditEntry, "action" | "target">) => INCIDENT_ID.test(entry.target) || (INCIDENT_ACTION.test(entry.action) && entry.target !== "");
 
 /** Targets of other objects read `kind:name`; the kind is written out and the ones with a page link to it. */
 const KIND_TARGET = /^([a-z]+):(.+)$/;
@@ -101,6 +111,7 @@ const KIND_TARGET = /^([a-z]+):(.+)$/;
 /** Where the target of an entry has its page, when it has one. */
 function targetPath(entry: AuditEntry): string | null {
   if (!entry.target) return null;
+  if (isIncident(entry)) return `/security/incidents?incident=${encodeURIComponent(entry.target)}`;
   if (RESOURCE_ACTION.test(entry.action) && !entry.target.includes(":")) return `/resources/${encodeURIComponent(entry.target)}`;
   const m = KIND_TARGET.exec(entry.target);
   if (!m) return null;
@@ -110,9 +121,22 @@ function targetPath(entry: AuditEntry): string | null {
   return null;
 }
 
+/** How much of a long incident id the table shows; the full id is the link's title. */
+const INCIDENT_SHORT = 12;
+
 function Target({ entry }: { entry: AuditEntry }) {
   if (!entry.target) return <span className="muted">—</span>;
   const path = targetPath(entry);
+  if (isIncident(entry) && path) {
+    return (
+      <>
+        <span className="muted">{s.audit.targetKinds["incident"]}</span>{" "}
+        <Link to={path} title={entry.target}>
+          {entry.target.slice(0, INCIDENT_SHORT)}
+        </Link>
+      </>
+    );
+  }
   const m = KIND_TARGET.exec(entry.target);
   const kind = m ? s.audit.targetKinds[m[1]!] : undefined;
   if (!m || !kind) return path ? <Link to={path}>{entry.target}</Link> : <code>{entry.target}</code>;
@@ -129,6 +153,81 @@ function Outcome({ outcome }: { outcome: AuditEntry["outcome"] }) {
   return <StatusBadge tone="warn" label={s.audit.outcomes[outcome]} />;
 }
 
+/** The target cell of a row that stands for several entries: their one target, or how many different ones there are. */
+function RowTarget({ row }: { row: AuditRow }) {
+  const targets = new Set(row.members.map((m) => m.target));
+  if (row.count > 1 && targets.size > 1) return <span className="muted">{s.audit.targets(targets.size)}</span>;
+  return <Target entry={row.entry} />;
+}
+
+/**
+ * One row of the log. A row that stands for several entries has a count
+ * that opens the entries behind it, each with its own target and a click
+ * that opens it in the drawer.
+ */
+function AuditRowView({ row, selected, onOpen }: { row: AuditRow; selected: string | null; onOpen: (entry: AuditEntry) => void }) {
+  const [expanded, setExpanded] = useState(false);
+  const { entry: e, count, since } = row;
+  // A link or button inside the row does its own thing.
+  const click = (entry: AuditEntry) => (ev: MouseEvent) => {
+    if ((ev.target as HTMLElement).closest("a, button, summary")) return;
+    onOpen(entry);
+  };
+  return (
+    <>
+      <tr className={String(e.id) === selected ? "sel hist-row" : "hist-row"} onClick={click(e)}>
+        <td className="small">
+          <time dateTime={e.time} title={formatFull(e.time)}>
+            {formatAbsolute(e.time)}
+          </time>
+        </td>
+        <td>
+          {e.actor.kind === "system" && actorClass(e.actor) === "flow" ? <Link to={`/automation/policies/${encodeURIComponent(actorName(e.actor))}`}>{actorName(e.actor)}</Link> : actorName(e.actor)}{" "}
+          <Tag>{actorTag(e.actor)}</Tag>
+        </td>
+        <td>
+          <button type="button" className="hist-open" title={e.action} onClick={() => onOpen(e)}>
+            {actionLabel(e.action)}
+          </button>
+          {count > 1 && (
+            <>
+              {" "}
+              <button type="button" className="hist-count" aria-expanded={expanded} aria-label={`${s.audit.expand}: ${actionLabel(e.action)}`} onClick={() => setExpanded(!expanded)}>
+                {s.audit.repeated(count)}
+              </button>
+              <span className="muted small">{formatAbsolute(since) !== formatAbsolute(e.time) && ` · ${formatAbsolute(since)}${s.punct.range}${formatAbsolute(e.time)}`}</span>
+            </>
+          )}
+        </td>
+        <td>
+          <RowTarget row={row} />
+        </td>
+        <td className="right">
+          <Outcome outcome={e.outcome} />
+        </td>
+      </tr>
+      {expanded &&
+        row.members.map((m) => (
+          <tr key={m.id} className={String(m.id) === selected ? "sel hist-row hist-member" : "hist-row hist-member"} onClick={click(m)}>
+            <td className="small">
+              <time dateTime={m.time} title={formatFull(m.time)}>
+                {formatAbsolute(m.time)}
+              </time>
+            </td>
+            <td />
+            <td />
+            <td>
+              <Target entry={m} />
+            </td>
+            <td className="right">
+              <Outcome outcome={m.outcome} />
+            </td>
+          </tr>
+        ))}
+    </>
+  );
+}
+
 /** A detail value in words: booleans are translated, nested data stays as compact JSON. */
 function detailValue(v: unknown): string {
   if (typeof v === "boolean") return v ? s.common.yes : s.common.no;
@@ -140,12 +239,12 @@ function detailValue(v: unknown): string {
 function AuditDrawer({ entry, count, since, onClose, onPrevious, onNext }: { entry: AuditEntry; count: number; since: string; onClose: () => void; onPrevious?: () => void; onNext?: () => void }) {
   const details = Object.entries(entry.details).filter(([, v]) => v !== null && v !== undefined && v !== "");
   const path = targetPath(entry);
-  const folded = count > 1 ? `${s.audit.repeated(count)}${s.punct.colon}${formatTime(since)}${s.punct.range}${formatTime(entry.time)}` : "";
+  const folded = count > 1 ? `${s.audit.repeated(count)}${s.punct.colon}${formatAbsolute(since)}${s.punct.range}${formatAbsolute(entry.time)}` : "";
   return (
     <Drawer
       title={actionLabel(entry.action)}
       status={<Outcome outcome={entry.outcome} />}
-      subtitle={[formatDateTime(entry.time), `${actorName(entry.actor)} (${actorTag(entry.actor)})`, folded].filter(Boolean).join(" · ")}
+      subtitle={[formatAbsolute(entry.time), `${actorName(entry.actor)} (${actorTag(entry.actor)})`, folded].filter(Boolean).join(" · ")}
       onClose={onClose}
       onPrevious={onPrevious}
       onNext={onNext}
@@ -279,7 +378,9 @@ export function AuditTab({ range }: { range: TimeRange }) {
   const openId = drawer.value !== null && /^\d+$/.test(drawer.value) ? Number(drawer.value) : null;
   const openIndex = rows.findIndex((r) => String(r.entry.id) === drawer.value);
   const shown = openIndex >= 0 ? rows[openIndex] : undefined;
-  const lone = useLoneEntry(openId, drawer.open && shown === undefined);
+  // An entry folded into a counted row opens from the row's list.
+  const member = shown === undefined ? rows.flatMap((r) => r.members).find((m) => String(m.id) === drawer.value) : undefined;
+  const lone = useLoneEntry(openId, drawer.open && shown === undefined && member === undefined);
 
   function update(change: (next: URLSearchParams) => void) {
     const next = new URLSearchParams(params);
@@ -315,11 +416,6 @@ export function AuditTab({ range }: { range: TimeRange }) {
   }
   const field = (key: "actor" | "action" | "target") => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [key]: e.target.value });
 
-  function open(entry: AuditEntry, e: MouseEvent | KeyboardEvent) {
-    // A link or button inside the row does its own thing.
-    if ((e.target as HTMLElement).closest("a, button, summary")) return;
-    drawer.show(String(entry.id));
-  }
   const step = (delta: number) => {
     const next = rows[openIndex + delta];
     return openIndex >= 0 && next ? () => drawer.show(String(next.entry.id)) : undefined;
@@ -390,40 +486,8 @@ export function AuditTab({ range }: { range: TimeRange }) {
                 <tr className="group">
                   <td colSpan={5}>{dayLabel(d.day, d.rows[0]!.entry.time, new Date())}</td>
                 </tr>
-                {d.rows.map(({ entry: e, count, since }) => (
-                  <tr key={e.id} className={String(e.id) === drawer.value ? "sel hist-row" : "hist-row"} onClick={(ev) => open(e, ev)}>
-                    <td className="small">
-                      <time dateTime={e.time} title={formatDateTime(e.time)}>
-                        {formatTime(e.time)}
-                      </time>
-                    </td>
-                    <td>
-                      {e.actor.kind === "system" && actorClass(e.actor) === "flow" ? (
-                        <Link to={`/automation/policies/${encodeURIComponent(actorName(e.actor))}`}>{actorName(e.actor)}</Link>
-                      ) : (
-                        actorName(e.actor)
-                      )}{" "}
-                      <Tag>{actorTag(e.actor)}</Tag>
-                    </td>
-                    <td>
-                      <button type="button" className="hist-open" title={e.action} onClick={() => drawer.show(String(e.id))}>
-                        {actionLabel(e.action)}
-                      </button>
-                      {count > 1 && (
-                        <span className="muted small">
-                          {" "}
-                          {s.audit.repeated(count)}
-                          {formatTime(since) !== formatTime(e.time) && ` · ${formatTime(since)}${s.punct.range}${formatTime(e.time)}`}
-                        </span>
-                      )}
-                    </td>
-                    <td>
-                      <Target entry={e} />
-                    </td>
-                    <td className="right">
-                      <Outcome outcome={e.outcome} />
-                    </td>
-                  </tr>
+                {d.rows.map((r) => (
+                  <AuditRowView key={r.entry.id} row={r} selected={drawer.value} onOpen={(entry) => drawer.show(String(entry.id))} />
                 ))}
               </tbody>
             ))}
@@ -443,8 +507,9 @@ export function AuditTab({ range }: { range: TimeRange }) {
         </p>
       )}
       {drawer.open && shown && <AuditDrawer entry={shown.entry} count={shown.count} since={shown.since} onClose={drawer.close} onPrevious={step(-1)} onNext={step(1)} />}
-      {drawer.open && !shown && lone.data && <AuditDrawer entry={lone.data} count={1} since={lone.data.time} onClose={drawer.close} />}
-      {drawer.open && !shown && !lone.data && !lone.isPending && (
+      {drawer.open && !shown && member && <AuditDrawer entry={member} count={1} since={member.time} onClose={drawer.close} />}
+      {drawer.open && !shown && !member && lone.data && <AuditDrawer entry={lone.data} count={1} since={lone.data.time} onClose={drawer.close} />}
+      {drawer.open && !shown && !member && !lone.data && !lone.isPending && (
         <Drawer title={s.audit.drawer.notFoundTitle} onClose={drawer.close}>
           <p className="muted">{s.audit.drawer.notFound}</p>
         </Drawer>

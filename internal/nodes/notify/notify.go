@@ -1,12 +1,14 @@
 // Package notify provides the notify node: messages to a generic webhook,
 // a Discord webhook, ntfy or a BotFleet konata notification relay,
-// optionally editing an earlier message in place.
+// optionally editing an earlier message in place, or to LCM's own system
+// notification channels (target system).
 package notify
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -27,6 +29,9 @@ const (
 	TargetDiscord = "discord"
 	TargetNtfy    = "ntfy"
 	TargetKonata  = "konata"
+	// TargetSystem sends through the notification channels of the LCM
+	// server configuration, which no policy names.
+	TargetSystem = "system"
 )
 
 // Konata body limits, from the relay's API.
@@ -59,11 +64,36 @@ type Deps struct {
 	// State holds the message ids behind stateKey; without it stateKey is
 	// rejected at run time.
 	State *state.Store
+	// System delivers target system; without it that target sends nothing.
+	System SystemSender
+}
+
+// SystemNotice is one message for the system notification channels.
+type SystemNotice struct {
+	// Key identifies the notice: the same key is never queued twice, so a
+	// retried or recovered node does not send again.
+	Key     string
+	Policy  string
+	RunID   string
+	Title   string
+	Message string
+	// Status is the optional run state the message reports: running,
+	// succeeded, failed or cancelled.
+	Status string
+}
+
+// SystemSender queues messages for the system notification channels.
+type SystemSender interface {
+	// Configured reports whether at least one channel can receive a notice.
+	Configured() bool
+	// Notify queues the notice durably. Delivery, with retries, happens
+	// afterwards and is not part of the node's outcome.
+	Notify(ctx context.Context, n SystemNotice) error
 }
 
 // Props configures notify.
 type Props struct {
-	Target      string   `json:"target" lcm:"required" enum:"webhook,discord,ntfy,konata" desc:"where to send"`
+	Target      string   `json:"target" lcm:"required" enum:"webhook,discord,ntfy,konata,system" desc:"where to send; system uses the notification channels of the LCM server configuration, so url, urlSecret and tokenSecret do not apply and only title, message and status are used"`
 	URL         string   `json:"url" desc:"destination URL (konata: the route, such as http://127.0.0.1:4100/notifications/deploys); Discord webhook URLs contain a token, so prefer urlSecret"`
 	URLSecret   string   `json:"urlSecret" desc:"secret name holding the destination URL"`
 	Message     string   `json:"message" lcm:"required" desc:"message text"`
@@ -87,6 +117,9 @@ type Stage struct {
 }
 
 func validate(p Props) error {
+	if p.Target == TargetSystem {
+		return validateSystem(p)
+	}
 	switch {
 	case p.URL != "" && p.URLSecret != "":
 		return errors.New("set exactly one of url and urlSecret, not both")
@@ -132,11 +165,27 @@ func validate(p Props) error {
 	return nil
 }
 
+// validateSystem checks the props of target system. The destination is not
+// the policy's to choose, so one given here is a mistake, not an override.
+func validateSystem(p Props) error {
+	switch {
+	case p.URL != "" || p.URLSecret != "":
+		return errors.New("target system uses the notification channels of the LCM server configuration; url and urlSecret do not apply")
+	case p.Payload != nil:
+		return errors.New("payload: only used by the webhook target")
+	case p.Status != "" && !slices.Contains(statuses, p.Status):
+		return fmt.Errorf("status: must be one of %s", strings.Join(statuses, ", "))
+	case strings.TrimSpace(p.Message) == "":
+		return errors.New("message: must not be empty")
+	}
+	return nil
+}
+
 // Register adds the notify node type to r.
 func Register(r *node.Registry, d Deps) {
 	node.Register(r, node.Spec[Props]{
 		Type: "notify", Category: "notify", Effect: node.EffectWrite,
-		Description: "Sends a notification to a webhook, Discord, ntfy or a konata relay. With stateKey, Discord messages are edited in place on later runs and konata messages within a run. Output: sent, target, messageId, edited.",
+		Description: "Sends a notification to a webhook, Discord, ntfy or a konata relay, or with target system to the notification channels of the LCM server configuration. With stateKey, Discord messages are edited in place on later runs and konata messages within a run. Output: sent, target, messageId, edited.",
 		Validate:    validate,
 		Run: func(ctx context.Context, rc *node.RunContext, p Props) (node.Result, error) {
 			return send(ctx, rc, d, p)
@@ -147,6 +196,9 @@ func Register(r *node.Registry, d Deps) {
 func send(ctx context.Context, rc *node.RunContext, d Deps, p Props) (node.Result, error) {
 	if p.Optional && p.URL == "" && p.URLSecret == "" {
 		return node.Result{Output: map[string]any{"sent": false, "target": p.Target, "skipped": "no destination configured"}}, nil
+	}
+	if p.Target == TargetSystem {
+		return sendSystem(ctx, rc, d, p)
 	}
 	target, err := resolveURL(d, p)
 	if err != nil {
@@ -168,6 +220,22 @@ func send(ctx context.Context, rc *node.RunContext, d Deps, p Props) (node.Resul
 	}
 	out["sent"], out["target"] = true, p.Target
 	return node.Result{Output: out}, nil
+}
+
+// sendSystem queues the message for the system channels. Without a channel
+// nothing can be sent, and the output says so: sent is false, which also
+// lets the system's own notice about a failed run go out.
+func sendSystem(ctx context.Context, rc *node.RunContext, d Deps, p Props) (node.Result, error) {
+	if d.System == nil || !d.System.Configured() {
+		return node.Result{Output: map[string]any{"sent": false, "target": p.Target, "skipped": "no system notification channel configured"}}, nil
+	}
+	err := d.System.Notify(ctx, SystemNotice{
+		Key: rc.IdempotencyKey, Policy: rc.Policy, RunID: rc.RunID, Title: p.Title, Message: p.Message, Status: p.Status,
+	})
+	if err != nil {
+		return node.Result{}, err
+	}
+	return node.Result{Output: map[string]any{"sent": true, "target": p.Target, "edited": false}}, nil
 }
 
 func resolveURL(d Deps, p Props) (string, error) {
@@ -509,4 +577,26 @@ func jsonString(body any, key string) string {
 		}
 	}
 	return ""
+}
+
+// ValidDestinationURL accepts https, or http to loopback so a local forwarder
+// needs no certificate. The security channels and the heartbeat use it for
+// destinations that carry a credential in the address.
+func ValidDestinationURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.Hostname() == "" || u.Fragment != "" {
+		return false
+	}
+	switch u.Scheme {
+	case "https":
+		return true
+	case "http":
+		host := u.Hostname()
+		if host == "localhost" {
+			return true
+		}
+		ip := net.ParseIP(host)
+		return ip != nil && ip.IsLoopback()
+	}
+	return false
 }

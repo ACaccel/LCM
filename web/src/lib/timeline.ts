@@ -1,6 +1,6 @@
 import type { ResourceEvent, ResourceOperation, TimelineEntry, TimelineList } from "../api/types";
 import { actionLabel } from "./actions";
-import { formatDay } from "./format";
+import { formatDay } from "./time";
 import { s } from "../strings";
 import { translate } from "./messages";
 

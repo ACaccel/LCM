@@ -113,6 +113,23 @@ describe("run list filters", () => {
     expect((screen.getByLabelText(s.runs.filterPolicy) as HTMLSelectElement).value).toBe("retired-policy");
   });
 
+  it("answers a resource through the policies that concern it, and clears it again", async () => {
+    const { router, reads } = mount(
+      (url) => {
+        if (url.pathname === "/api/v1/policies") return jsonResponse({ items: [{ ...policy, relation: { kind: "acts", types: ["lifecycle.deploy"] } }, { ...policy, name: "other", relation: null }], nextCursor: null });
+        return page([failed, ok("run-0002-bbbb", { policy: "other" })]);
+      },
+      "/runs?resource=web",
+    );
+    expect(await screen.findByRole("button", { name: s.runs.rowLabel("deploy-web") })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: s.runs.rowLabel("other") })).toBeNull();
+    expect(reads.some((r) => r.get("resource") === "web")).toBe(true);
+    expect(screen.getByText(s.runs.forResource("web"))).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: s.runs.clearResource }));
+    await waitFor(() => expect(router.state.location.search).toBe(""));
+    expect(await screen.findByRole("button", { name: s.runs.rowLabel("other") })).toBeTruthy();
+  });
+
   it("limits the list to a time range, loading older pages until the range is covered", async () => {
     const cursors: (string | null)[] = [];
     const { router } = mount(

@@ -1,4 +1,5 @@
 import { s } from "../strings";
+import { Banner } from "./banner";
 import { Dialog } from "./dialog";
 import { DiffView } from "./diff-view";
 import { ErrorBox } from "./ui";
@@ -51,9 +52,7 @@ export function ConflictDialog({
       }
     >
       <div className="stack">
-        <div className="banner warn" role="alert">
-          {currentVersion !== undefined ? s.config.conflictBody(currentVersion, baseVersion) : s.config.conflictTitle}
-        </div>
+        <Banner tone="warn">{currentVersion !== undefined ? s.config.conflictBody(currentVersion, baseVersion) : s.config.conflictTitle}</Banner>
         <div className="meta">{s.config.conflictDiff}</div>
         <DiffView before={stored} after={mine} />
         <ErrorBox error={error} />

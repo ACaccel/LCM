@@ -26,6 +26,16 @@ type recorder struct {
 	rows   []catalog.BackupRecord
 	pruned []string
 	last   time.Time
+	// copies holds the copy outcome by row id (the row's index plus one).
+	copies map[int64][2]string
+}
+
+func (r *recorder) SetBackupCopy(_ context.Context, id int64, state, copyErr string) error {
+	if r.copies == nil {
+		r.copies = map[int64][2]string{}
+	}
+	r.copies[id] = [2]string{state, copyErr}
+	return nil
 }
 
 func (r *recorder) AddBackup(_ context.Context, rec catalog.BackupRecord) (int64, error) {

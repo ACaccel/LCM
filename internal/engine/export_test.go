@@ -24,3 +24,13 @@ func SetPruneBatch(n int) (restore func()) {
 	pruneBatch = n
 	return func() { pruneBatch = old }
 }
+
+// NodeIDs returns the scoped ids of all nodes in topological order, for
+// tests of module expansion.
+func (p *Plan) NodeIDs() []string {
+	out := make([]string, len(p.topo))
+	for i, idx := range p.topo {
+		out[i] = p.nodes[idx].id
+	}
+	return out
+}

@@ -253,20 +253,3 @@ func (s *Store) Delete(ctx context.Context, policy, key string) (bool, error) {
 	}
 	return n > 0, nil
 }
-
-// DeletePolicy removes every key of a policy and returns how many.
-func (s *Store) DeletePolicy(ctx context.Context, policy string) (int64, error) {
-	var n int64
-	err := s.db.Write(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `DELETE FROM policy_state WHERE policy = ?`, policy)
-		if err != nil {
-			return err
-		}
-		n, err = res.RowsAffected()
-		return err
-	})
-	if err != nil {
-		return 0, fmt.Errorf("state: delete policy %q: %w", policy, err)
-	}
-	return n, nil
-}

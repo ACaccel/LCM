@@ -7,9 +7,6 @@ import (
 	"github.com/ACaccel/lcm/internal/model"
 )
 
-// CheckTypes lists the registered check types, sorted by name.
-func (m *Monitor) CheckTypes() []TypeInfo { return m.registry.Types() }
-
 // ValidateChecks builds every check against the check registry without
 // scheduling anything and returns the problems Sync would report for them.
 // path is the location of the list in the document, such as "spec.checks";

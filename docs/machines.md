@@ -396,4 +396,4 @@ Installing an external tool (lm-sensors, smartmontools, Netdata, node_exporter) 
 
 - Registering a machine performs no dependency check, journal-permission check, helper installation or real power operation.
 - LCM cannot monitor or notify while its own host is off. Independent external monitoring and reliable alert delivery need separate infrastructure.
-- Control of remote machines (maintenance, power), cloud VMs, remote service execution, independent power-on and power-off evidence, hardware collectors and full monitoring integrations are roadmap items ([Roadmap](roadmap.md)).
+- Control of remote machines (maintenance, power), remote service execution, independent power-on and power-off evidence, hardware collectors and full monitoring integrations are roadmap items ([Roadmap](roadmap.md)).

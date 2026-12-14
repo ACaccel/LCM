@@ -38,6 +38,24 @@ Secrets are never configured here: the admin password is set through the CLI onl
 | `LCM_JOURNALCTL` / `--journalctl` | `journalctl` | Program used for bounded local Machine journal reads; unavailable access is shown as source coverage |
 | `LCM_SYSTEMCTL_PRIVILEGE` / `--systemctl-privilege` | `sudo -n` | Prefix for system-scope `systemctl` start, stop and restart. `none` (or an empty flag value) runs it directly |
 
+### Managing secrets
+
+A secret is one file in the secrets directory. Three ways create, replace or delete it, and all end in the same file:
+
+- The console: *Settings > API and integrations > Secrets* ([console.md](console.md#api-and-integrations)). The account password is asked for each change.
+- `PUT /secrets/{name}` and `DELETE /secrets/{name}` ([api.md](api.md#secrets)), for a console session only.
+- The shell, as the `lcm` account: `sudo -u lcm sh -c 'umask 077 && cat > <secrets dir>/<name>'`, then paste the value and press Ctrl-D. It works while LCM is stopped, and it is the only way to change a host-managed secret.
+
+Values are write-only. The console and API never return a value, and logs, audit entries and error messages never contain one. A change writes a new file and renames it over the old one (mode 0600, owned by the server account), so a node that reads the secret sees the old value or the new one, never a partial one. No restart is needed.
+
+Names are 1 to 64 letters, digits, `.`, `_` and `-`, starting with a letter or digit. A value is at most 16 KiB; surrounding white space is dropped. The audit log records `secret.create`, `secret.replace` and `secret.delete` with the name only. A forced delete also records that it was forced and the reason typed.
+
+The console and API refuse these changes:
+
+- Host-managed secrets: every secret that a server setting names, such as `LCM_SECURITY_TOKEN_SECRET`, `LCM_SECURITY_WEBHOOK_URL_SECRET`, `LCM_SECURITY_WEBHOOK_TOKEN_SECRET`, `LCM_GITHUB_WEBHOOK_SECRET` or any other `LCM_*_SECRET` setting. LCM reads the list from its running configuration, so a new setting is covered without a code change. They stay on the host so that nobody who reaches the console can redirect security alerts ([architecture.md](architecture.md#key-decisions)).
+- Secrets that only the server environment provides (`LCM_SECRET_<NAME>` without a file). A file of the same name wins and can be changed.
+- Deleting a secret that policies, modules, connections or resources still name, unless forced. The console asks to type the name.
+
 ### Timeouts and limits
 
 | Variable / flag | Default | Meaning |
@@ -67,6 +85,7 @@ The retention jobs run every `LCM_PRUNE_INTERVAL` (see [Resource use](#resource-
 | `LCM_OPERATION_RETENTION` / `--operation-retention` | `2160h` | How long finished machine/router operations, security host operations and notification test episodes are kept after their last update, and the routine security entries in the audit log (collection, intake and pruning, from this host and from remote machines). Unresolved, running and indeterminate ones are kept until they finish |
 | `LCM_FAILED_LOGIN_RETENTION_KEEP` / `--failed-login-retention-keep` | `10000` | Failed-login audit entries kept, oldest removed first. Every other audit entry is kept forever, except the routine security entries (see `LCM_OPERATION_RETENTION`) |
 | `LCM_SELF_BACKUP_KEEP` / `--self-backup-keep` | `7` | Days of backups of LCM's own database and secrets kept in `<data dir>/backups`, one per day (0 to 366); `0` turns them off ([Backup and restore](#backup-and-restore)) |
+| `LCM_SELF_BACKUP_COPY_DIR` / `--self-backup-copy-dir` | empty | Absolute directory, typically a mounted external or network disk, that receives a second copy of every self backup; empty means none. It may be missing at startup (a mount may come later) but not be `<data dir>/backups` or inside it, and a copy into a missing or unwritable directory fails and is reported ([Second copy](#second-copy)). Used only while `LCM_SELF_BACKUP_KEEP` is above 0 |
 
 ### Components
 
@@ -75,7 +94,8 @@ The retention jobs run every `LCM_PRUNE_INTERVAL` (see [Resource use](#resource-
 | `LCM_MACHINE_POWER` / `--machine-power` | `false` | Permits new Machine power submissions only after the separately installed helper and recovery prerequisites pass. Receipt queries remain available when disabled ([host-components.md](host-components.md#machine-power-helper)) |
 | `LCM_AGENT_URL` / `--agent-url` | empty | LCM's address in the join commands of [remote machines](machines.md#remote-machines), `https://host[:port]` as the machines reach it (usually the `tailscale serve` address). Empty uses the address of the request that creates the code, never a loopback one (an administrator reaching LCM through an SSH tunnel must pass the address with `--server-url`); `http` is accepted only for a loopback IP. When LCM listens on a loopback address and this is a non-loopback address, startup fails unless `LCM_TRUSTED_PROXIES` names the proxy: otherwise every machine shares the proxy's client address, so 20 wrong join codes block all joins for ten minutes |
 | `LCM_AGENT_NETWORKS` / `--agent-networks` | `100.64.0.0/10,fd7a:115c:a1e0::/48` | Client networks allowed to download the agent binary, by default the Tailscale address ranges. The client address follows `LCM_TRUSTED_PROXIES`: behind `tailscale serve` set it to `127.0.0.1/32,::1/128`, or every download is refused. Invalid entries stop startup |
-| `LCM_SECURITY_ENABLED`, `LCM_SECURITY_MACHINE_ID`, `LCM_SECURITY_KONATA_URL`, `LCM_SECURITY_TOKEN_SECRET`, `LCM_SECURITY_WEBHOOK_URL_SECRET`, `LCM_SECURITY_WEBHOOK_TOKEN_SECRET` | `false`, empty, empty, empty, empty, empty | Optional security module. Environment only (no flags); described in [security.md](security.md#configuration) |
+| `LCM_SECURITY_ENABLED`, `LCM_SECURITY_MACHINE_ID`, `LCM_SECURITY_KONATA_URL`, `LCM_SECURITY_TOKEN_SECRET`, `LCM_SECURITY_WEBHOOK_URL_SECRET`, `LCM_SECURITY_WEBHOOK_TOKEN_SECRET` | `false`, empty, empty, empty, empty, empty | Optional security module. Environment only (no flags); described in [security.md](security.md#configuration). The Konata and webhook variables also set the channels of the [system notifications](#system-notifications), with or without `LCM_SECURITY_ENABLED` |
+| `LCM_HEARTBEAT_URL_SECRET`, `LCM_HEARTBEAT_INTERVAL` | empty, `5m` | Outbound heartbeat to an external monitor. Environment only (no flags); described in [Heartbeat](#heartbeat) |
 
 ## Component status
 
@@ -94,6 +114,48 @@ The pinned machine and deploy helpers have no embedded version. Status checks on
 LCM never changes root files itself. When a self-deployed commit changes a host file, `lcm host status` shows `outdated`. Review the change, then run `make build && sudo bin/lcm host apply` in the updated reviewed checkout ([install.md](install.md#rerun-and-check)). The security component upgrades the same way ([host-components.md](host-components.md#security-component)). The console shows the same comparison on the *Config* tab of the local machine, with a notice on its other tabs ([Console](console.md#config-tab)).
 
 The upgrade command installs only the binary. When the build also changes embedded host files (for example the `self-install` script), `core` shows `outdated` until `sudo bin/lcm host apply` installs them.
+
+## System notifications
+
+LCM reports its own failures without any policy. Four kinds exist, each on by default and switchable ([Console](console.md#notifications), `GET`/`PUT /system-notifications` in [api.md](api.md#system-notifications)):
+
+| Kind | Reported when | Not reported when |
+|---|---|---|
+| Failed runs (`run`) | A policy run ended `failed` or `interrupted` | A notify step of the run sent a message, through any target. Dry runs are ignored |
+| Health changes (`health`) | A service or machine turns `down`, and when it is no longer down | A deployed, unpaused policy has a `trigger.signal` that matches the resource's `down` change ([policies.md](policies.md#resources-in-policies)). Recovery is reported only after a reported outage. Routers are not covered |
+| Failed backups (`backup`) | A service backup or LCM's own backup failed, once per run of failures | A policy run started the backup: that run's notify steps or the failed-run notice report it |
+| Self-deploy failures (`deploy`) | LCM's deployment of itself failed or was rolled back | The `lcm-auto-deploy` run reported it. LCM waits up to an hour for that run to end |
+
+The channels are the ones of the [security notifications](security.md#notification-channels); there is no separate destination. Without a channel nothing is queued, and the console says so.
+
+- Each notice has a stable key (the run, the outage, the failure streak or the deployment), so a repeat sweep or a restart never sends it twice.
+- The summary is one sanitized line with the policy, resource and failed step. Addresses become `[address]`; errors, output and secrets are never included.
+- LCM looks for new events every 30 seconds and waits five seconds after an event, so a policy's own notify step reports first. The first start after an upgrade does not announce history.
+- Delivery follows the security queue rules: every channel receives each notice, a failure retries after 1 minute doubling to at most 64 minutes, and a notice that is still undelivered after seven days is given up. At most 500 notices wait; further ones are counted as dropped. Delivered and given-up notices are removed after 30 days.
+- Changing a switch needs a reason and is audited (`system.settings`). Turning a kind off sends one message to the channels first (`system.settings.notice`). Each delivery attempt is audited as `system.notify`.
+- A policy reaches the same channels with the notify node's `system` target ([policies.md](policies.md#notifications-from-policies)).
+
+Webhook receivers get `type: "system.notice"` with the [webhook fields](security.md#webhook); `incident.source` is `lcm`, `incident.fingerprint` is `system:<code>` (`run.failed`, `run.interrupted`, `health.down`, `health.up`, `backup.failed`, `deploy.failed`, `deploy.reverted`, `policy`, `settings`) and `incident.service` names the policy or resource. Konata messages are titled `LCM: ...` and carry only the summary.
+
+### Heartbeat
+
+The notices above need LCM to be running. A heartbeat covers the opposite case: LCM pings an external monitor on a schedule, and the monitor alerts you when the pings stop (a dead-man switch).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `LCM_HEARTBEAT_URL_SECRET` | empty | Name of the LCM secret that holds the monitor's ping URL. Empty turns the heartbeat off. The value must be an absolute `https` URL (plain `http` only to a loopback address) |
+| `LCM_HEARTBEAT_INTERVAL` | `5m` | Time between pings, at least `1m` |
+
+LCM sends a `GET` with a ten-second timeout, follows no redirects, and counts a 2xx answer as success. It pings only while it is healthy: the database accepts a write and the background loops ran within the last five reconcile intervals. A blocked scheduler therefore stops the pings. The secret and the interval are checked at startup; an unknown secret, an invalid URL or an interval below the minimum stops the start. The URL is read again before each ping, so rotating the secret needs no restart. The console shows the interval, the last success and the last failure without the address; this state is kept in memory and starts empty after a restart.
+
+Set it up:
+
+1. In the monitor, create a push check and copy its ping URL. [Healthchecks.io](https://healthchecks.io): add a check with a period a little longer than the interval (for 5 minutes, a 10-minute period and 5-minute grace) and copy `https://hc-ping.com/<uuid>`. [Uptime Kuma](https://github.com/louislam/uptime-kuma): add a *Push* monitor whose heartbeat interval is a little longer than the interval and copy its push URL.
+2. Save the URL as an LCM secret ([Files, secrets and programs](#files-secrets-and-programs)).
+3. Set `LCM_HEARTBEAT_URL_SECRET` to the secret's name in `/etc/lcm/lcm.env`, then restart LCM.
+4. Check *Settings > Notifications*: the heartbeat should show *Sending* within one interval.
+
+To remove it, delete the variable and restart LCM, then delete the secret and the check.
 
 ## Data directory
 
@@ -119,9 +181,20 @@ The server backs itself up once a day: the retention loop makes a backup when th
 - It uses `VACUUM INTO` to write a consistent copy of `lcm.db` while LCM runs. The readable secret files of the secrets directory are copied next to it, and `manifest.json` records the schema and every file's SHA-256.
 - It runs as the `lcm` account without privileges, so it also works without the deploy component.
 - Backups are in `<data dir>/backups/<id>/` (0700). The newest one of each of the last `LCM_SELF_BACKUP_KEEP` days is kept (default 7; `0` turns it off).
-- Each backup is a record of the resource `lcm` (`GET /api/v1/resources/lcm/backups`, kind `self`), so the console shows when the last one was made.
-- They sit on the same disk as the database. They protect against a damaged or wrongly changed database, not against losing the disk; copy the directory elsewhere for that.
+- Each backup is a record of the resource `lcm` (`GET /api/v1/resources/lcm/backups`, kind `self`; `GET /api/v1/self-backups` lists them with the second copy). The console lists them under *Settings > Account and preferences* ([console.md](console.md#account-and-preferences)).
+- They sit on the same disk as the database, so they protect against a damaged or wrongly changed database, not against losing the disk. Set a [second copy](#second-copy) for that.
 - A secret that was rotated stays readable in copies made before the rotation, for up to `LCM_SELF_BACKUP_KEEP` days. After rotating one, delete the older backups (or wait) if the old value must not survive.
+- `lcm admin backups` lists the backups on the host with their size and whether every file still matches its manifest ([cli.md](cli.md#server-and-admin-commands)).
+
+### Second copy
+
+`LCM_SELF_BACKUP_COPY_DIR` names an absolute directory, typically a mounted external or network disk, that receives a copy of every self backup.
+
+- After each successful backup LCM copies the backup to `<copy dir>/<id>/`. The copy is written as `<id>.tmp`, compared with the manifest's SHA-256 values and only then renamed, so the directory never holds a half copy under a backup's name. The same number of days is kept there; leftovers of unfinished copies are removed and other entries are left alone.
+- The directory is not created. It must exist and be writable by the `lcm` account when the backup is made, so an unmounted mount point is never filled on the system disk. It does not have to exist when LCM starts, because a mount may come later; LCM only checks that the value is an absolute path outside `<data dir>/backups`.
+- A copy that cannot be made does not fail the backup. The record of the backup keeps `copyState` `failed` with `copyError`, the audit entry `lcm.backup` says so, the console shows *Copy failed* with the reason under *LCM's own backups*, and *Needs attention* lists it until a later backup is copied. A missed copy is not made up later: fix the directory and the next daily backup is copied, or copy the backup directory by hand, since a backup is a plain directory.
+- Backups made while the setting was empty stay without a copy (`copyState` empty, *Not set* in the console).
+- The copy holds the secrets too. LCM creates it with modes 0700 and 0600, which a disk that ignores modes (FAT, exFAT, some network shares) does not keep, so protect that disk like the data directory.
 
 ### Manual backup
 
@@ -138,19 +211,55 @@ Back up `secrets/` separately and store it more carefully than the database. Pre
 
 ### Restore
 
-LCM never restores itself. For a normal same-version restore:
+A running server cannot replace its own database, so a restore is a command on the host with LCM stopped, never an API operation. Stop LCM, then run as root or as the `lcm` account:
 
-1. Stop LCM: `sudo systemctl stop lcm.service`.
-2. Replace `lcm.db` with the backup's copy and remove `lcm.db-wal` and `lcm.db-shm`.
-3. Restore `secrets/` if needed.
-4. Start the matching binary.
+```sh
+sudo systemctl stop lcm.service
+sudo -u lcm /usr/local/bin/lcm admin restore --data-dir /var/lib/lcm <backup-id|path>
+sudo systemctl start lcm.service
+```
 
-Afterwards:
+`<backup-id|path>` is an ID from `lcm admin backups`, or the path of a backup directory, such as one in the second copy. The command:
+
+1. Refuses to run while a server holds the data directory (the lock file `controller.lock`).
+2. Checks every file of the backup against the size and SHA-256 in its manifest and refuses a backup of a newer storage schema than the binary supports.
+3. Copies the files next to the live ones, checks the copies again and runs SQLite's integrity check on the database.
+4. Moves the current `lcm.db`, its `-wal` and `-shm` files and `secrets/` to `<data dir>/pre-restore-<UTC time>/`, then renames the copies into place. A failure part way renames everything back.
+5. Prints the manifest checksum, what was put in place, where the replaced data went and the `mv` commands that undo the restore.
+
+Notes:
+
+- Run as root, the restored files belong to the owner of the data directory.
+- A backup without a `secrets/` directory leaves the current secrets as they are.
+- A backup of an older schema is migrated when the server starts. When the binary can open the restored database it adds the audit entry `lcm.restore`; otherwise the printed report is the only record.
+- `--data-dir` and `--secrets-dir` choose the directories. With an explicit `--data-dir`, `LCM_SECRETS_DIR` from the environment is ignored, so a restore into another directory never reaches the live secrets.
+- To undo, stop LCM and run the printed `mv` commands. The `pre-restore-<time>` directory holds database and secrets, so delete it once the restore is accepted.
+
+### Restore drill
+
+Check that a backup restores without touching the live data. Do it after the first backup and after each upgrade; it works while LCM runs, because the lock belongs to the data directory.
+
+1. List the backups: `sudo -u lcm /usr/local/bin/lcm admin backups --data-dir /var/lib/lcm`. Every one should say `verified`; the second copy is listed too.
+2. Make an empty directory the `lcm` account owns: `sudo -u lcm mkdir /tmp/lcm-drill`.
+3. Restore the newest backup, or the one in the second copy, into it: `sudo -u lcm /usr/local/bin/lcm admin restore --data-dir /tmp/lcm-drill <backup-id|path>`.
+4. Check the result: `sudo -u lcm /usr/local/bin/lcm storage-schema --data-dir /tmp/lcm-drill` prints the schema, and `sudo -u lcm /usr/local/bin/lcm token list --data-dir /tmp/lcm-drill` shows the tokens of that moment.
+5. Delete the directory, which holds a copy of the secrets: `sudo rm -r /tmp/lcm-drill`.
+
+### After a restore
 
 - Reconcile Machine operations and maintenance before restoring automation. A database backup can predate an accepted OS request.
 - Definitions exported with `lcm export` and kept in Git can be applied again with `lcm apply`, but Git cannot reconstruct runtime state or power receipts.
 - The root helper ledger is independent: preserve its current state and never roll it back with a controller backup.
 - For a schema rollback follow [Upgrade](#upgrade).
+
+### Manual restore
+
+When the command cannot be used, for example because the backup was made by a newer binary, restore by hand:
+
+1. Stop LCM: `sudo systemctl stop lcm.service`.
+2. Replace `lcm.db` with the backup's copy and remove `lcm.db-wal` and `lcm.db-shm`.
+3. Restore `secrets/` if needed.
+4. Start the matching binary.
 
 ## Upgrade
 
@@ -306,6 +415,8 @@ A manual binary-only rollback is appropriate only for a verified equal-schema up
 | Symptom | Cause | Fix |
 |---|---|---|
 | A deploy fails with `fatal: repository ... does not exist` for a local repository | `lcm` cannot reach it: a parent directory is not searchable by `lcm`, or the files are not readable (for example a repository below a home directory with mode `0750`) | Put the repository in a shared location such as `/srv` ([services.md](services.md#source)) |
+| A service's output cannot be read: the console block names a missing grant | The service is a system-scope unit LCM does not deploy, and its unit is not in `components.journal` | Run the command the block shows, `sudo bin/lcm host journal <unit>` ([services.md](services.md#service-output)) |
+| The read answers that the helper is unavailable | The deploy helper is not installed, or older than this build | `make build && sudo bin/lcm host apply` |
 
 ### Remote machines
 

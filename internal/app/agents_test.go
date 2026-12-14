@@ -211,7 +211,7 @@ func TestRemoteMachineAgents(t *testing.T) {
 		if !strings.Contains(string(call("GET", "/security/incidents?machineId="+r.id, admin, nil, 200)), r.id) {
 			t.Fatalf("%s incident missing", r.name)
 		}
-		if !strings.Contains(string(call("GET", "/security/traffic?machineId="+r.id, admin, nil, 200)), `"requests":3`) {
+		if !strings.Contains(string(call("GET", "/security/traffic/series?machineId="+r.id, admin, nil, 200)), `"requests":3`) {
 			t.Fatalf("%s traffic missing", r.name)
 		}
 	}

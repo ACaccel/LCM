@@ -12,13 +12,13 @@ import { StatusBadge } from "../../components/status-badge";
 import type { StatusBadgeProps } from "../../components/status-badge";
 import { ErrorBox, Spinner } from "../../components/ui";
 import { useDrawerParam } from "../../components/drawer";
-import { formatDay } from "../../lib/format";
+import { formatClock, formatDay, formatSpan } from "../../lib/time";
 import { translate } from "../../lib/messages";
 import { operationView } from "../../lib/operation";
 import { OBSERVATION_KIND, OPERATION_KIND, groupByDay, localDay, timelineField } from "../../lib/timeline";
-import { formatSpan } from "../../lib/time";
 import { s } from "../../strings";
 import { DeploymentSummary } from "./deployments";
+import { ServiceOutputCard, hasOutput } from "./output";
 import { RecordDrawer } from "./record-drawer";
 
 type Chip = "all" | "deployment" | "backup" | "health" | "operation" | "config" | "alert";
@@ -97,8 +97,6 @@ function rowSub(e: TimelineEntry): string {
   return parts.join(s.punct.list);
 }
 
-const hhmm = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
-
 /**
  * The records of a resource on one timeline: deployments, backups, health
  * episodes, operations, config changes and alerts, filtered by kind and a
@@ -154,6 +152,7 @@ export function RecordsTab({ detail, selector, onRollback, onRestore }: { detail
 
   return (
     <div className="rd-main">
+      {hasOutput(detail) && <ServiceOutputCard detail={detail} selector={selector} />}
       <div className="rd-toolbar">
         <FilterChips label={s.rd.records.kinds} chips={chips} value={chip} onChange={pickChip} />
         <RangeSwitch />
@@ -178,7 +177,7 @@ export function RecordsTab({ detail, selector, onRollback, onRestore }: { detail
                   const selected = drawer.value === recordId(e);
                   return (
                     <button key={`${recordId(e)}-${i}`} type="button" className={`rd-li rd-li-button${selected ? " sel" : ""}`} aria-pressed={selected} onClick={() => drawer.show(recordId(e))}>
-                      <span className="time">{hhmm(e.time)}</span>
+                      <span className="time">{formatClock(e.time)}</span>
                       <span className="kind">{s.rd.records.chips[(KIND_TAG[e.kind] ?? "all") as Chip] ?? s.timeline.kindNames[e.kind] ?? e.kind}</span>
                       <span className="what">
                         {e.kind === "deployment" ? <b>{translate(e.summaryMessage)}</b> : translate(e.summaryMessage)}

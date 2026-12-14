@@ -9,7 +9,11 @@
 # announced.
 # One message per deployment, on Discord (notifySecret) or a BotFleet konata
 # relay (notifyTarget: konata, notifyUrl, notifyTokenSecret), is created at
-# the start and edited as the stages finish.
+# the start and edited as the stages finish. A failure (CI, the deploy
+# window, the backup, the deploy, the rollback or any other step) is always
+# reported: to that destination, or through the system notification channels
+# (the destinations of the LCM server configuration) while the destination
+# is empty, in which case the progress messages are not sent.
 #
 # The trigger takes its values when the template is instantiated (trigger
 # props cannot be expressions); every other node reads params.* and can be
@@ -50,7 +54,7 @@ spec:
     - id: fresh
       type: state.set
       props: { key: deploy-message, value: {} }
-      next: { out: [announce] }
+      next: { out: [announce], error: [announce] }
     - id: announce
       type: notify
       props:
@@ -74,7 +78,7 @@ spec:
     - id: ci_gate
       type: flow.if
       props: { condition: params.requireCI }
-      next: { true: [ci], false: [window] }
+      next: { true: [ci], false: [window], error: [step_failed] }
     - id: ci
       type: ci.status
       props:
@@ -83,7 +87,7 @@ spec:
         workflows: "{{ params.ciWorkflows }}"
         tokenSecret: "{{ params.ciTokenSecret }}"
         waitFor: "{{ params.ciWait }}"
-      next: { success: [window], failure: [ci_failed], pending: [ci_failed] }
+      next: { success: [window], failure: [ci_failed], pending: [ci_failed], error: [ci_error] }
 
     - id: window
       type: guard.window
@@ -91,7 +95,7 @@ spec:
         windows: "{{ params.windows }}"
         timezone: "{{ params.timezone }}"
         wait: true
-      next: { out: [deploying], blocked: [blocked] }
+      next: { out: [deploying], blocked: [blocked], error: [step_failed] }
     - id: deploying
       type: notify
       props:
@@ -115,7 +119,7 @@ spec:
     - id: backup_gate
       type: flow.if
       props: { condition: params.backupBeforeDeploy }
-      next: { true: [backup], false: [deploy] }
+      next: { true: [backup], false: [deploy], error: [step_failed] }
     - id: backup
       type: lifecycle.backup
       props: { resource: "{{ params.resource }}" }
@@ -132,7 +136,7 @@ spec:
     - id: deploy_failed
       type: flow.if
       props: { condition: 'nodes.deploy.message contains "deploy.needsUpgrade"' }
-      next: { true: [needs_upgrade], false: [rolling_back] }
+      next: { true: [needs_upgrade], false: [rolling_back], error: [step_failed] }
     - id: verifying
       type: notify
       props:
@@ -162,7 +166,7 @@ spec:
         inputs:
           svc: "{{ resource[params.resource] }}"
           since: "{{ nodes.deploy.startedMs + nodes.deploy.durationMs }}"
-      next: { out: [done], timeout: [rolling_back] }
+      next: { out: [done], timeout: [rolling_back], error: [step_failed] }
 
     # Reached from a failed deploy or a health timeout; a failed deploy's
     # output is the error, which has a message.
@@ -213,10 +217,9 @@ spec:
     - id: rolled_back
       type: notify
       props:
-        target: "{{ params.notifyTarget }}"
-        optional: true
-        urlSecret: "{{ params.notifySecret }}"
-        url: "{{ params.notifyUrl }}"
+        target: "{{ (params.notifyTarget == 'konata' ? params.notifyUrl : params.notifySecret) == '' ? 'system' : params.notifyTarget }}"
+        urlSecret: "{{ params.notifyTarget == 'discord' ? params.notifySecret : '' }}"
+        url: "{{ params.notifyTarget == 'konata' ? params.notifyUrl : '' }}"
         tokenSecret: "{{ params.notifyTokenSecret }}"
         stateKey: deploy-message
         title: "{{ params.resource }} {{ trigger.commit[:7] }}"
@@ -232,10 +235,9 @@ spec:
     - id: rollback_failed
       type: notify
       props:
-        target: "{{ params.notifyTarget }}"
-        optional: true
-        urlSecret: "{{ params.notifySecret }}"
-        url: "{{ params.notifyUrl }}"
+        target: "{{ (params.notifyTarget == 'konata' ? params.notifyUrl : params.notifySecret) == '' ? 'system' : params.notifyTarget }}"
+        urlSecret: "{{ params.notifyTarget == 'discord' ? params.notifySecret : '' }}"
+        url: "{{ params.notifyTarget == 'konata' ? params.notifyUrl : '' }}"
         tokenSecret: "{{ params.notifyTokenSecret }}"
         stateKey: deploy-message
         title: "{{ params.resource }} {{ trigger.commit[:7] }}"
@@ -251,10 +253,9 @@ spec:
     - id: ci_failed
       type: notify
       props:
-        target: "{{ params.notifyTarget }}"
-        optional: true
-        urlSecret: "{{ params.notifySecret }}"
-        url: "{{ params.notifyUrl }}"
+        target: "{{ (params.notifyTarget == 'konata' ? params.notifyUrl : params.notifySecret) == '' ? 'system' : params.notifyTarget }}"
+        urlSecret: "{{ params.notifyTarget == 'discord' ? params.notifySecret : '' }}"
+        url: "{{ params.notifyTarget == 'konata' ? params.notifyUrl : '' }}"
         tokenSecret: "{{ params.notifyTokenSecret }}"
         stateKey: deploy-message
         title: "{{ params.resource }} {{ trigger.commit[:7] }}"
@@ -269,10 +270,9 @@ spec:
     - id: blocked
       type: notify
       props:
-        target: "{{ params.notifyTarget }}"
-        optional: true
-        urlSecret: "{{ params.notifySecret }}"
-        url: "{{ params.notifyUrl }}"
+        target: "{{ (params.notifyTarget == 'konata' ? params.notifyUrl : params.notifySecret) == '' ? 'system' : params.notifyTarget }}"
+        urlSecret: "{{ params.notifyTarget == 'discord' ? params.notifySecret : '' }}"
+        url: "{{ params.notifyTarget == 'konata' ? params.notifyUrl : '' }}"
         tokenSecret: "{{ params.notifyTokenSecret }}"
         stateKey: deploy-message
         title: "{{ params.resource }} {{ trigger.commit[:7] }}"
@@ -287,10 +287,9 @@ spec:
     - id: backup_failed
       type: notify
       props:
-        target: "{{ params.notifyTarget }}"
-        optional: true
-        urlSecret: "{{ params.notifySecret }}"
-        url: "{{ params.notifyUrl }}"
+        target: "{{ (params.notifyTarget == 'konata' ? params.notifyUrl : params.notifySecret) == '' ? 'system' : params.notifyTarget }}"
+        urlSecret: "{{ params.notifyTarget == 'discord' ? params.notifySecret : '' }}"
+        url: "{{ params.notifyTarget == 'konata' ? params.notifyUrl : '' }}"
         tokenSecret: "{{ params.notifyTokenSecret }}"
         stateKey: deploy-message
         title: "{{ params.resource }} {{ trigger.commit[:7] }}"
@@ -305,10 +304,9 @@ spec:
     - id: needs_upgrade
       type: notify
       props:
-        target: "{{ params.notifyTarget }}"
-        optional: true
-        urlSecret: "{{ params.notifySecret }}"
-        url: "{{ params.notifyUrl }}"
+        target: "{{ (params.notifyTarget == 'konata' ? params.notifyUrl : params.notifySecret) == '' ? 'system' : params.notifyTarget }}"
+        urlSecret: "{{ params.notifyTarget == 'discord' ? params.notifySecret : '' }}"
+        url: "{{ params.notifyTarget == 'konata' ? params.notifyUrl : '' }}"
         tokenSecret: "{{ params.notifyTokenSecret }}"
         stateKey: deploy-message
         title: "{{ params.resource }} {{ trigger.commit[:7] }}"
@@ -320,3 +318,34 @@ spec:
           - { label: Deploy window, state: done }
           - { label: Build and install, state: failed }
           - { label: Health check, state: skipped }
+    - id: ci_error
+      type: notify
+      props:
+        target: "{{ (params.notifyTarget == 'konata' ? params.notifyUrl : params.notifySecret) == '' ? 'system' : params.notifyTarget }}"
+        urlSecret: "{{ params.notifyTarget == 'discord' ? params.notifySecret : '' }}"
+        url: "{{ params.notifyTarget == 'konata' ? params.notifyUrl : '' }}"
+        tokenSecret: "{{ params.notifyTokenSecret }}"
+        stateKey: deploy-message
+        title: "{{ params.resource }} {{ trigger.commit[:7] }}"
+        message: "CI for {{ trigger.commit[:7] }} could not be checked, so it was not deployed; the running version is unchanged. {{ nodes.ci.message }}"
+        status: failed
+        link: "{{ params.ciRepo == '' ? '' : 'https://github.com/' + params.ciRepo + '/commit/' + trigger.commit }}"
+        stages:
+          - { label: CI, state: failed }
+          - { label: Deploy window, state: skipped }
+          - { label: Build and install, state: skipped }
+          - { label: Health check, state: skipped }
+    # Any other step failing (a condition that cannot be evaluated, the
+    # health wait) leaves the commit in an unknown state: say so.
+    - id: step_failed
+      type: notify
+      props:
+        target: "{{ (params.notifyTarget == 'konata' ? params.notifyUrl : params.notifySecret) == '' ? 'system' : params.notifyTarget }}"
+        urlSecret: "{{ params.notifyTarget == 'discord' ? params.notifySecret : '' }}"
+        url: "{{ params.notifyTarget == 'konata' ? params.notifyUrl : '' }}"
+        tokenSecret: "{{ params.notifyTokenSecret }}"
+        stateKey: deploy-message
+        title: "{{ params.resource }} {{ trigger.commit[:7] }}"
+        message: "A step of the deployment of {{ trigger.commit[:7] }} failed unexpectedly and the run stopped; the service may be in an unknown state. Open the run in the console."
+        status: failed
+        link: "{{ params.ciRepo == '' ? '' : 'https://github.com/' + params.ciRepo + '/commit/' + trigger.commit }}"

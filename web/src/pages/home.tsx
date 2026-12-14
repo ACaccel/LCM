@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
-import { attentionQuery, overviewQuery, policiesQuery, timelineQuery } from "../api/queries";
+import { attentionQuery, overviewQuery, policiesQuery, runsQuery, timelineQuery } from "../api/queries";
 import { securityStatusQuery } from "../api/security";
 import type { Overview } from "../api/types";
 import { Card } from "../components/card";
@@ -13,16 +13,18 @@ import { StatusBadge } from "../components/status-badge";
 import { Duration, Time } from "../components/time";
 import { Async, ErrorBox, Spinner, Tag } from "../components/ui";
 import { useTick } from "../hooks";
+import { activeRunCounts } from "../lib/automation";
 import { dismiss, dismissedIds } from "../lib/dismissed";
 import { foldTimeline } from "../lib/fold";
-import { formatTime, startOfDay } from "../lib/format";
-import { useHostDrift } from "../lib/host-components";
+import { formatAbsolute, formatClock, startOfDay } from "../lib/time";
+import { hostFlagOf, useHostDrift } from "../lib/host-components";
 import type { HomeArea, HomeItem } from "../lib/home";
 import { attentionHref, buildItems, factsOfOverview, resourceCounts } from "../lib/home";
-import { resourceState } from "../lib/resource-status";
+import { resourceState, withHostFlag } from "../lib/resource-status";
+import type { HostFlag } from "../lib/resource-status";
 import { flattenTimeline } from "../lib/timeline";
 import { navCounts } from "../layout/nav-counts";
-import { s } from "../strings";
+import { s, sec } from "../strings";
 
 const t = s.overview;
 
@@ -42,6 +44,7 @@ const AREA_TAG: Record<HomeArea, string> = {
   security: t.attention.kinds["security"] ?? "",
   automation: t.attention.kinds["run"] ?? "",
   alert: t.attention.kinds["alert"] ?? "",
+  backup: t.attention.kinds["backup"] ?? "",
 };
 
 const ACTION_LABEL = { view: t.attention.view, handle: t.attention.handle, viewRun: t.attention.viewRun } as const;
@@ -50,7 +53,8 @@ function ItemRow({ item, now, onDismiss }: { item: HomeItem; now: number; onDism
   const since = item.since ? Date.parse(item.since) : NaN;
   return (
     <li className={`home-item ${item.state}`}>
-      <StatusBadge state={item.state} />
+      {/* An incident is pending, with its severity as colour; the five status words belong to resources. */}
+      {item.area === "security" ? <StatusBadge tone={item.state} label={sec.incidents.status.pending} /> : <StatusBadge state={item.state} />}
       <div className="what">
         <b>{item.title}</b>
         {item.reason && <div className="sub">{item.reason}</div>}
@@ -97,10 +101,10 @@ function Attention({ items, truncated, onDismiss }: { items: readonly HomeItem[]
   );
 }
 
-function ResourceStatus({ data }: { data: Overview }) {
-  const rows = data.resources.map((r) => ({ r, st: resourceState(factsOfOverview(r)) }));
+function ResourceStatus({ data, host }: { data: Overview; host: HostFlag | undefined }) {
+  const rows = data.resources.map((r) => ({ r, st: withHostFlag(resourceState(factsOfOverview(r)), r.name, host) }));
   const problems = rows.filter((x) => x.st.problem);
-  const fine = rows.filter((x) => x.st.state === "ok");
+  const fine = rows.filter((x) => x.st.state === "ok" && !x.st.problem);
   const rest = rows.filter((x) => !x.st.problem && x.st.state !== "ok");
   const reasons = new Map(data.attention.map((a) => [a.name, a.reasons]));
   return (
@@ -108,7 +112,7 @@ function ResourceStatus({ data }: { data: Overview }) {
       {problems.length > 0 && (
         <div className="home-tiles">
           {problems.map(({ r, st }) => (
-            <Link key={r.name} to={`/resources/${encodeURIComponent(r.name)}`} className={`home-tile ${st.state}`}>
+            <Link key={r.name} to={`/resources/${encodeURIComponent(r.name)}`} className={`home-tile ${st.state === "ok" ? "warn" : st.state}`}>
               <div className="n">
                 <span className="name" title={r.name}>
                   {r.name}
@@ -118,7 +122,7 @@ function ResourceStatus({ data }: { data: Overview }) {
               <div className="m">
                 {s.resourceType[r.type]}
                 {s.resources.metric.sep}
-                {r.uptime !== null && !reasons.has(r.name) ? t.resources.uptime(`${(Math.round(r.uptime * 1000) / 10).toString()}%`) : st.reason}
+                {r.uptime !== null && !reasons.has(r.name) && st.state !== "ok" ? t.resources.uptime(`${(Math.round(r.uptime * 1000) / 10).toString()}%`) : st.reason}
               </div>
             </Link>
           ))}
@@ -179,7 +183,7 @@ function Today({ from }: { from: string }) {
         <ul className="home-today">
           {groups.map((g) => (
             <li key={g.key}>
-              <time dateTime={g.time}>{formatTime(g.time)}</time>
+              <time dateTime={g.time}>{formatClock(g.time)}</time>
               <span className={`hdot ${g.tone}`} aria-hidden="true" />
               <span className="what">{g.title}</span>
             </li>
@@ -195,13 +199,16 @@ function Summary({ overview }: { overview: Overview }) {
   const attention = useQuery(attentionQuery());
   const policies = useQuery(policiesQuery());
   const security = useQuery(securityStatusQuery());
+  const active = useInfiniteQuery({ ...runsQuery({ status: ["queued", "running", "suspended"] }), enabled: overview.activeRuns > 0 });
   const now = useTick(60_000);
-  const counts = resourceCounts(overview.resources);
-  const nav = navCounts({ policies: policies.data, attention: attention.data });
-  // Host files behind this build count once among the resources, as in the navigation.
+  // Host files behind this build make the local machine a problem, as in the navigation and the list.
   const drift = useHostDrift();
-  const problems = counts.problems + (drift && drift.behind.length > 0 ? 1 : 0);
+  const counts = resourceCounts(overview.resources, hostFlagOf(drift));
+  const nav = navCounts({ policies: policies.data, attention: attention.data });
+  const problems = counts.problems;
 
+  // The runs page's words: a run that is executing is running, one that is queued or suspended is waiting.
+  const { running, waiting } = activeRunCounts(overview.activeRuns, active.data?.pages[0]?.items ?? []);
   const byType = overview.types
     .filter((x) => x.total - x.retired > 0)
     .map((x) => t.cards.resources.type(s.resourceType[x.type], x.total - x.retired))
@@ -229,7 +236,7 @@ function Summary({ overview }: { overview: Overview }) {
         value={automation.value}
         unit={t.cards.automation.unit(nav.automation?.count ?? 0)}
         tone={automation.tone}
-        detail={policies.data ? (policies.data.length === 0 ? t.cards.automation.none : t.cards.automation.detail(policies.data.length, overview.activeRuns)) : undefined}
+        detail={policies.data ? (policies.data.length === 0 ? t.cards.automation.none : t.cards.automation.detail(policies.data.length, running, waiting)) : undefined}
         to="/automation"
       />
       <Stat label={t.cards.security.title} value={securityOpen.value} unit={t.cards.security.unit(nav.security?.count ?? 0)} tone={securityOpen.tone} detail={securityDetail} to="/security" />
@@ -239,6 +246,7 @@ function Summary({ overview }: { overview: Overview }) {
 
 function HomeBody({ overview, items, onDismiss }: { overview: Overview; items: readonly HomeItem[]; onDismiss: (item: HomeItem) => void }) {
   const attention = useQuery(attentionQuery());
+  const drift = useHostDrift();
   if (overview.resources.length === 0 && overview.types.every((x) => x.total === 0) && items.length === 0 && attention.isSuccess) {
     return (
       <EmptyState title={t.noResources}>
@@ -259,7 +267,7 @@ function HomeBody({ overview, items, onDismiss }: { overview: Overview; items: r
         <Attention items={items} truncated={attention.data.truncated} onDismiss={onDismiss} />
       )}
       <div className="grid g-main">
-        <ResourceStatus data={overview} />
+        <ResourceStatus data={overview} host={hostFlagOf(drift)} />
         <Today from={startOfDay().toISOString()} />
       </div>
     </>
@@ -281,7 +289,7 @@ export function HomePage() {
   const data = overview.data;
   const drift = useHostDrift();
   const items = useMemo(() => (data ? buildItems(data, attention.data?.items ?? [], hidden, drift) : []), [data, attention.data, hidden, drift]);
-  const counts = data ? resourceCounts(data.resources) : null;
+  const counts = data ? resourceCounts(data.resources, hostFlagOf(drift)) : null;
   const summary = counts && (
     <span role="status">
       {items.length > 0 ? <b className={`home-hot ${items.some((i) => i.state === "bad") ? "bad" : "warn"}`}>{t.head.open(items.length)}</b> : <b className="home-hot ok">{t.head.allClear}</b>}
@@ -291,7 +299,7 @@ export function HomePage() {
   );
   return (
     <div className="page home">
-      <PageHeader title={t.title} summary={summary} actions={data && <span className="muted small">{t.updated(formatTime(data.generatedAt))}</span>} />
+      <PageHeader title={t.title} summary={summary} actions={data && <span className="muted small">{t.updated(formatAbsolute(data.generatedAt))}</span>} />
       <Async q={overview}>{(o) => <HomeBody overview={o} items={items} onDismiss={onDismiss} />}</Async>
     </div>
   );

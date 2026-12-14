@@ -5,7 +5,7 @@ import { Dialog } from "../../components/dialog";
 import { DiffView } from "../../components/diff-view";
 import { StatusBadge } from "../../components/status-badge";
 import { Async, ErrorBox, Spinner } from "../../components/ui";
-import { formatTime } from "../../lib/format";
+import { formatAbsolute } from "../../lib/time";
 import { docToYaml } from "../../lib/yamldoc";
 import { s } from "../../strings";
 
@@ -49,7 +49,7 @@ export function HistoryDialog({ name, deployedVersion, current, onLoad, onClose 
                     <b>{s.config.version(v.version)}</b>{" "}
                     {v.version === deployedVersion && <StatusBadge tone="ok" label={s.editor.stateDeployed} pill />}{" "}
                     <span className="meta">
-                      {formatTime(v.createdAt)} · {v.createdBy.name}
+                      {formatAbsolute(v.createdAt)} · {v.createdBy.name}
                     </span>
                   </span>
                   <button type="button" className="btn small" aria-pressed={selected === v.version} onClick={() => setSelected(selected === v.version ? null : v.version)}>

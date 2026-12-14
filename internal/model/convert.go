@@ -1,13 +1,8 @@
 package model
 
 import (
-	"bytes"
-	"errors"
 	"fmt"
-	"io"
 	"strings"
-
-	"go.yaml.in/yaml/v3"
 )
 
 // Kinds that only exist in lcm/v1 documents.
@@ -39,35 +34,13 @@ type v1Machine struct {
 	} `yaml:"spec"`
 }
 
-// ConvertV1 converts lcm/v1 Service, Machine, Policy and Module documents to
-// lcm/v2. data holds one or more YAML documents or one JSON document;
-// documents already at lcm/v2 are decoded unchanged. The result is decoded
-// and validated like any v2 document. Warnings name expressions that still
-// refer to the removed service variable after the automatic rewrite and
-// need a manual change. An error lists the problems of every invalid
-// document, each prefixed with its position; the documents that did convert
-// are still returned.
-func ConvertV1(data []byte) ([]Document, []string, error) {
-	parts, err := splitDocuments(data)
-	if err != nil {
-		return nil, nil, err
-	}
-	var (
-		docs  []Document
-		warns []string
-		errs  []error
-	)
-	for i, part := range parts {
-		doc, w, err := convertOne(part, "")
-		if err != nil {
-			errs = append(errs, fmt.Errorf("document %d: %w", i+1, err))
-			continue
-		}
-		docs = append(docs, doc)
-		warns = append(warns, w...)
-	}
-	return docs, warns, errors.Join(errs...)
-}
+// The converters below rewrite stored lcm/v1 documents when an old database
+// is migrated to the resource model. They are not used for documents that
+// users submit: those must already be lcm/v2.
+//
+// A conversion returns warnings that name expressions that still refer to
+// the removed service variable after the automatic rewrite and need a
+// manual change.
 
 // ConvertServiceV1JSON converts one lcm/v1 Service document to the
 // canonical JSON (Encode output) of the equivalent Resource.
@@ -82,13 +55,13 @@ func ConvertMachineV1JSON(data []byte) ([]byte, []string, error) {
 }
 
 // ConvertPolicyV1JSON converts one lcm/v1 Policy document to canonical
-// lcm/v2 JSON; see ConvertV1 for the warnings.
+// lcm/v2 JSON.
 func ConvertPolicyV1JSON(data []byte) ([]byte, []string, error) {
 	return convertJSON(data, KindPolicy)
 }
 
 // ConvertModuleV1JSON converts one lcm/v1 Module document to canonical
-// lcm/v2 JSON; see ConvertV1 for the warnings.
+// lcm/v2 JSON.
 func ConvertModuleV1JSON(data []byte) ([]byte, []string, error) {
 	return convertJSON(data, KindModule)
 }
@@ -102,35 +75,7 @@ func convertJSON(data []byte, want Kind) ([]byte, []string, error) {
 	return b, warns, err
 }
 
-func splitDocuments(data []byte) ([][]byte, error) {
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	var out [][]byte
-	for {
-		var n yaml.Node
-		err := dec.Decode(&n)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, yamlIssues(err)
-		}
-		if len(n.Content) == 0 {
-			continue
-		}
-		b, err := yaml.Marshal(&n)
-		if err != nil {
-			return nil, fmt.Errorf("model: split documents: %w", err)
-		}
-		out = append(out, b)
-	}
-	if len(out) == 0 {
-		return nil, Issues{{Message: "empty document"}}
-	}
-	return out, nil
-}
-
-// convertOne converts a single document; want, when set, is the v1 kind the
-// caller requires.
+// convertOne converts a single lcm/v1 document of the kind want.
 func convertOne(data []byte, want Kind) (Document, []string, error) {
 	if len(data) > MaxDocumentSize {
 		return nil, nil, Issues{{Message: fmt.Sprintf("document exceeds %d bytes", MaxDocumentSize)}}
@@ -142,14 +87,10 @@ func convertOne(data []byte, want Kind) (Document, []string, error) {
 	if err := decodeOne(data, &head, false); err != nil {
 		return nil, nil, err
 	}
-	if head.APIVersion == APIVersion && want == "" {
-		doc, err := Decode(data)
-		return doc, nil, err
-	}
 	if head.APIVersion != APIVersionV1 {
-		return nil, nil, Issues{{Path: "apiVersion", Message: fmt.Sprintf("must be %q or %q", APIVersionV1, APIVersion)}}
+		return nil, nil, Issues{{Path: "apiVersion", Message: fmt.Sprintf("must be %q", APIVersionV1)}}
 	}
-	if want != "" && head.Kind != want {
+	if head.Kind != want {
 		return nil, nil, Issues{{Path: "kind", Message: fmt.Sprintf("must be %q", want)}}
 	}
 	var (

@@ -53,6 +53,14 @@ function setup() {
         return jsonResponse({ items: [summaryFixture("web"), summaryFixture("api")], nextCursor: null });
       case "/api/v1/policies":
         return jsonResponse({ items: [], nextCursor: null });
+      case "/api/v1/secrets":
+        return jsonResponse({
+          items: [
+            { name: "discord-ops", state: "set", source: "file", problem: null, modified: null, usedBy: [], protected: false, protectedBy: [] },
+            { name: "api-key", state: "missing", source: "none", problem: null, modified: null, usedBy: [], protected: false, protectedBy: [] },
+          ],
+          nextCursor: null,
+        });
       case "/api/v1/resources/web": {
         const doc = resourceFixture().document;
         return jsonResponse(resourceFixture({ document: { ...doc, spec: { ...doc.spec, config: { unit: "web.service", source: { url: "https://github.com/acme/web.git", branch: "release" } } } } }));
@@ -340,5 +348,18 @@ describe("TemplateDialog preview and deployment", () => {
     expect(closed).not.toHaveBeenCalled();
     await user.click(button(strings.common.cancel));
     expect(closed).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers the existing secrets to a secret parameter and links to creating one", async () => {
+    setup();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: strings.templates.next }));
+    const field = (await screen.findByLabelText(strings.templates.params["notifySecret"] ?? "notifySecret")) as HTMLInputElement;
+    await waitFor(() => {
+      const list = document.getElementById(field.getAttribute("list") ?? "")!;
+      // A name that nothing provides yet is not offered.
+      expect([...list.querySelectorAll("option")].map((o) => o.getAttribute("value"))).toEqual(["discord-ops"]);
+    });
+    expect(screen.getByRole("link", { name: strings.settings.secrets.createLink }).getAttribute("href")).toBe("/settings/api?secret=new");
   });
 });

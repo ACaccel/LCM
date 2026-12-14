@@ -66,8 +66,8 @@ describe("agentView", () => {
     expect(agentView({ state: "notEnrolled", credential: null }).label).toBe("尚未產生加入指令");
     expect(agentView({ state: "pending", credential: null }).label).toBe("等待第一次回報");
     expect(agentView({ state: "active", credential: { ...credential, lastSeenAt: null } }).label).toBe("等待第一次回報");
-    expect(agentView({ state: "active", credential })).toMatchObject({ label: "已連線", tone: "ok", reporting: true });
-    expect(agentView({ state: "active", credential }, false)).toMatchObject({ label: "已連線，但最近沒有回報", tone: "warn" });
+    expect(agentView({ state: "active", credential })).toMatchObject({ label: "線上", tone: "ok", reporting: true });
+    expect(agentView({ state: "active", credential }, false)).toMatchObject({ label: "線上，但最近沒有回報", tone: "warn" });
     expect(agentView({ state: "revoked", credential: { ...credential, revokedAt: "2026-11-02T00:00:00Z" } })).toMatchObject({ label: "已撤銷", tone: "bad" });
   });
 });
@@ -75,7 +75,7 @@ describe("agentView", () => {
 describe("AgentCard", () => {
   it("shows a reporting agent with its build and grants and offers revoking, not a new command", async () => {
     setup(state({ credential: { ...credential, agent: { ...info, dropped: 3 } } }));
-    expect(await screen.findByText("已連線")).toBeTruthy();
+    expect(await screen.findByText("線上")).toBeTruthy();
     expect(screen.getByText(/1\.4\.0.*linux-amd64/)).toBeTruthy();
     expect(screen.getByText(/安全防護/)).toBeTruthy();
     expect(screen.getByText("遺失的回報")).toBeTruthy();

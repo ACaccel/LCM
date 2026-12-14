@@ -43,6 +43,7 @@
 //	restore   service, backupId, manifestSha256 (optional), restoreUsers (optional)
 //	backups   service
 //	prune     service, keep
+//	output    lines, and service with instance (optional), or unit
 //	ingress.apply   service, route (optional)
 //	ingress.status  (no fields besides version, op, operationId)
 //
@@ -102,7 +103,8 @@
 //     skipped, started, leftStopped}, "backups" [{backupId, kind, createdAt,
 //     size, manifestSha256, mode, releaseId, sources, skipped, restoredFrom,
 //     problem}] (with "backupsTruncated" when the list is cut) or "prune"
-//     {removed, kept}, "ingressApply" {sha256, changes, dropped} or "ingress"
+//     {removed, kept}, "output" {source, lines, truncated} (see "Output"),
+//     "ingressApply" {sha256, changes, dropped} or "ingress"
 //     (ingress.status) {rendered, renderError, installed, enabled, tls,
 //     adopted, reverted, last {at, outcome, message, sha256}, dropped,
 //     routes [{service, prefix, options}]}.
@@ -336,6 +338,26 @@
 // oldest entries, and the reply sets "backupsTruncated", as it does when
 // more than 200 sets exist.
 //
+// # Output
+//
+// output reads the most recent lines the journal holds for a unit, for the
+// console's service output. It changes nothing and is not recorded. lines
+// is 1 to MaxOutputLines. It names either a service of host.json, which
+// must not be external, with the optional instance (without one it reads
+// the units of every granted instance together; the unit must be one the
+// helper wrote), or a unit, which must be listed in components.journal of
+// host.json: a plain systemd unit LCM does not deploy, that an
+// administrator chose with "lcm host journal". The helper runs
+// "journalctl -u UNIT [-u UNIT ...] -n LINES -o short-iso --no-pager" from
+// "/" with a fixed environment and 30 seconds, never with anything the
+// request names but the unit and the number, and answers with the lines in
+// "output" {source "journal", lines, truncated}. The text is the service's
+// own: control characters and escape sequences are removed, a line is cut at
+// MaxOutputLine bytes and all lines together at MaxOutputBytes, the oldest
+// first; "truncated" says that anything was cut or left out. A unit without
+// entries answers no lines. The lines are never written to the helper's own
+// logs.
+//
 // # Ingress
 //
 // ingress.apply and ingress.status need "components.ingress" in host.json;
@@ -379,6 +401,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/ACaccel/lcm/internal/execx"
 	"github.com/ACaccel/lcm/internal/hostsetup"
 	"github.com/ACaccel/lcm/internal/ingress"
 )
@@ -415,6 +438,8 @@ const (
 	OpStatus   Op = "status"
 	OpReleases Op = "releases"
 	OpQuery    Op = "query"
+	// OpOutput reads the recent journal lines of a unit.
+	OpOutput Op = "output"
 	// Typed backups.
 	OpBackup  Op = "backup"
 	OpRestore Op = "restore"
@@ -506,6 +531,10 @@ type Request struct {
 	Keep *Keep `json:"keep,omitempty"`
 	// ingress.apply
 	Route *ingress.Options `json:"route,omitempty"`
+	// output: Lines is how many of the last lines to read (with service and
+	// optionally instance, or) Unit, a unit of components.journal.
+	Unit  string `json:"unit,omitempty"`
+	Lines int    `json:"lines,omitempty"`
 }
 
 // Response is one helper reply.
@@ -536,6 +565,39 @@ type Response struct {
 	Prune            *PruneResult             `json:"prune,omitempty"`
 	IngressApply     *IngressApplyResult      `json:"ingressApply,omitempty"`
 	Ingress          *hostsetup.IngressStatus `json:"ingress,omitempty"`
+	Output           *OutputResult            `json:"output,omitempty"`
+}
+
+// Bounds of the output operation. They also bound the output of the
+// runtimes LCM reads itself, so that every source answers alike.
+const (
+	// MaxOutputLines is the most lines one request reads; DefaultOutputLines
+	// is what clients ask for when they do not say.
+	MaxOutputLines     = 500
+	DefaultOutputLines = 200
+	// MaxOutputLine bounds one line in bytes. A reply holds the text with at
+	// most twice that in JSON escapes, so MaxOutputBytes stays below half of
+	// MaxResponse.
+	MaxOutputLine  = 2000
+	MaxOutputBytes = 96 << 10
+)
+
+// OutputLimits are the bounds applied to every output the console reads.
+var OutputLimits = execx.LineLimits{Lines: MaxOutputLines, LineBytes: MaxOutputLine, TotalBytes: MaxOutputBytes}
+
+// Sources of an OutputResult.
+const (
+	SourceJournal = "journal"
+	SourceDocker  = "docker"
+	SourceCompose = "compose"
+)
+
+// OutputResult is the result of output: the last lines of a unit's journal,
+// oldest first, with the timestamp the source prints.
+type OutputResult struct {
+	Source    string   `json:"source"`
+	Lines     []string `json:"lines"`
+	Truncated bool     `json:"truncated,omitempty"`
 }
 
 // IngressApplyResult is the result of ingress.apply: the digest of the
@@ -828,6 +890,8 @@ func (r Request) fields() []string {
 	add(r.RestoreUsers, "restoreUsers")
 	add(r.Keep != nil, "keep")
 	add(r.Route != nil, "route")
+	add(r.Unit != "", "unit")
+	add(r.Lines != 0, "lines")
 	return out
 }
 
@@ -849,6 +913,7 @@ var opFields = map[Op][]string{
 	// ingress
 	OpIngressApply:  {"service", "route"},
 	OpIngressStatus: {},
+	OpOutput:        {"service", "instance", "unit", "lines"},
 }
 
 // Validate checks a request's form; host.json decides what it may name.
@@ -870,6 +935,9 @@ func (r Request) Validate() error {
 	}
 	if r.Op == OpQuery || r.Op == OpIngressStatus {
 		return nil
+	}
+	if r.Op == OpOutput {
+		return r.validateOutput()
 	}
 	if err := hostsetup.ValidServiceName(r.Service); err != nil {
 		return err
@@ -914,6 +982,33 @@ func (r Request) Validate() error {
 		case k.Daily+k.Weekly < 1:
 			return errors.New("keep must keep at least one day or week")
 		}
+	}
+	return nil
+}
+
+// validateOutput checks an output request: a number of lines and exactly
+// one of a service (with an optional instance) and a unit.
+func (r Request) validateOutput() error {
+	if r.Lines < 1 || r.Lines > MaxOutputLines {
+		return fmt.Errorf("lines must be between 1 and %d", MaxOutputLines)
+	}
+	if (r.Service == "") == (r.Unit == "") {
+		return errors.New("output names either a service or a unit")
+	}
+	if r.Unit != "" {
+		if r.Instance != "" {
+			return errors.New("a unit has no instance")
+		}
+		if !hostsetup.ValidJournalUnit(r.Unit) {
+			return errors.New("unit is not a systemd unit name such as app.service")
+		}
+		return nil
+	}
+	if err := hostsetup.ValidServiceName(r.Service); err != nil {
+		return err
+	}
+	if r.Instance != "" && !hostsetup.ValidInstanceName(r.Instance) {
+		return errors.New("instance is not an instance name")
 	}
 	return nil
 }
@@ -1223,7 +1318,7 @@ var requestKeys = map[string]bool{
 	"timeoutSec": true, "runtimes": true, "buildId": true, "artifact": true, "releaseId": true,
 	"start": true, "runtime": true, "migrate": true, "keepReleases": true, "publish": true, "limits": true,
 	"sources": true, "mode": true, "backupId": true, "manifestSha256": true, "restoreUsers": true, "keep": true,
-	"route": true, "instances": true, "instance": true,
+	"route": true, "instances": true, "instance": true, "unit": true, "lines": true,
 }
 
 // DecodeRequest decodes and validates one request.
@@ -1275,7 +1370,7 @@ func encodeResponse(r Response) []byte {
 	if raw, ok := fitBackups(r); ok {
 		return raw
 	}
-	r.Log, r.Releases, r.Backups = "", nil, nil
+	r.Log, r.Releases, r.Backups, r.Output = "", nil, nil, nil
 	r.Message = strings.TrimSpace(r.Message + " (the reply was too large; details were dropped)")
 	raw, _ = marshal(r)
 	return raw

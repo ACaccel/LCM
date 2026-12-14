@@ -43,7 +43,7 @@ LCM 以無特權的系統帳號 `lcm` 執行。標準安裝只授予該帳號一
 
 | 路徑 | 擁有者、權限 | 內容 |
 |---|---|---|
-| `/var/lib/lcm/` | `lcm` 0750 | 資料目錄（`lcm.db`、`secrets/`、`sources/`）、`work/`（建置用的 checkout；`work/lcm` 是 LCM 自己的，供 self-deploy 使用）、`cache/`（建置用的 Go 與 npm 快取） |
+| `/var/lib/lcm/` | `lcm` 0750 | 資料目錄（`lcm.db`、`secrets/`）、`work/`（建置用的 checkout；`work/lcm` 是 LCM 自己的，供 self-deploy 使用）、`cache/`（建置用的 Go 與 npm 快取） |
 | `/etc/lcm/host.json` | root 0644 | `lcm host apply` 的[主機設定](#主機設定) |
 | `/etc/lcm/lcm.env` | root:`lcm` 0640 | 伺服器設定（[`deploy/lcm.env`](../../deploy/lcm.env)，見 [operations.md](operations.md#設定)）；只在不存在時才寫入 |
 | `/opt/lcm/toolchain/{go,node}` | root | self-deploy 用來建置的 Go 與 Node.js 工具鏈副本 |
@@ -95,6 +95,7 @@ sudo bin/lcm host init --operator alice --deploy \
 | `components.machinePower` | `--machine-power`（`false`） | 安裝[機器電源 helper](host-components.md#machine-power-helper) |
 | `components.security` | `--security-machine-id`（`null`） | `{"machineId": "<immutable Machine ID>", "watch": {"deploy": ["/opt/extra"]}}` 會安裝[資安元件](host-components.md#security-component)。`watch` 為選填，每個類別最多加入 32 個絕對路徑：`accounts`、`ssh`、`sudoers`、`cron`、`systemd`、`deploy`、`nginx` |
 | `components.deploy` | `--deploy`（`false`） | 安裝 [deploy helper](host-components.md#deploy-helper) 與建置帳號 |
+| `components.journal` | 無；用 `lcm host journal` | 控制台可為[服務輸出](services.md#服務輸出)讀取 journal 的 system 單元；需要 `components.deploy`（[Journal grants](host-components.md#journal-grants)） |
 | `components.ingress` | `--ingress-domain` 與 `--ingress-email` 一起使用，另可加 `--ingress-webroot`（`null`） | [Ingress](host-components.md#ingress) 站台。這些旗標設定 `domain`、`tls.email` 與 `acmeWebroot`；監聽位址、HSTS、網域層級的檔案、要接管的站台與 certbot 金鑰類型，要直接編輯檔案來設定 |
 | `runtimes` | `--runtime NAME=DIR`（可重複；預設無） | 被管理的服務可以使用的具名 runtime，例如 `{"node24": "/home/alice/.local/node"}`。名稱須符合 `^[a-z][a-z0-9]{0,15}$`；目錄的檢查方式與 `toolchains` 相同，並複製到 `/opt/lcm/runtimes/<name>` |
 | `backup.dir` | `--backup-dir`（預設無；需要 `--deploy`） | 被管理服務的 typed backup 存放位置；見[備份目錄](#備份目錄) |
@@ -163,7 +164,7 @@ sudo bin/lcm host init --operator alice --deploy \
 
 8. 套用 Resource 與 Policy 文件。從 checkout 執行 `lcm apply -f <dir>`。
 9. 部署每個服務：`lcm resource action <svc> deploy --wait`。加上 `--version <commit>` 可以部署指定的 commit，而不是 branch 的最新版。第一次部署會寫入 unit、建置並啟動它。
-10. 若啟用了 ingress，用 `sudo bin/lcm host apply --check` 檢查產生的站台。網域解析到這台主機之後，用 `sudo bin/lcm host cert issue` 取得第一張憑證。要取代手工建立的 nginx 站台，請依 [host-components.md](host-components.md#ingress) 的切換流程進行。
+10. 若啟用了 ingress，用 `sudo bin/lcm host apply --check` 檢查產生的站台。網域解析到這台主機之後，用 `sudo bin/lcm host cert issue` 取得第一張憑證。要取代手工建立的 nginx 站台，請依 [host-components.md](host-components.md#ingress) 的切換流程處理。
 11. 若使用資安元件，把 `components.security.machineId` 設為步驟 6 的 ID，然後執行 `sudo bin/lcm host apply --check` 與 `sudo bin/lcm host apply`。之後檢視主機，並在本機接受 AIDE 基準；`apply` 絕不會代為接受（見 [host-components.md](host-components.md#security-component)）。若這台主機上的其他專案在 LCM 之外保有 root 部署工具，請把它們的路徑列在 `components.security.watch.deploy`。
 12. 驗證：
     - `sudo bin/lcm host status`：元件顯示 `up to date`（以一般使用者執行時，只有 root 能讀的檔案會顯示 `unknown`）。
@@ -204,7 +205,7 @@ sudo bin/lcm host init --operator alice --deploy \
 Console 監聽在 `https://<host>:9443`，其中 `<host>` 是節點的 tailnet 名稱（主機設定中的 `tailscale.port`）。
 
 1. 當 `host apply` 建立了資料庫並且在終端機中執行時，它會詢問 console 的管理員密碼（至少 8 個字元），輸入時不回顯，並透過 pipe 傳給 `lcm admin set-password`。其他帳號的行程無法取得這個終端機。
-2. 沒有終端機時，`apply` 會略過詢問。之後再設定密碼：`sudo -u lcm /usr/local/bin/lcm admin set-password --data-dir /var/lib/lcm`。同一個指令也可用來再次變更密碼。
+2. 沒有終端機時，`apply` 會略過詢問。之後再設定密碼：`sudo -u lcm /usr/local/bin/lcm admin set-password --data-dir /var/lib/lcm`。同一個指令也可用來再次變更密碼，在 console 用「變更密碼…」也可以（[console.md](console.md#帳號與偏好)）。
 3. 開啟 console，以 `admin` 登入。
 4. 使用 CLI 時，operator 的第一個管理員 API token 位於 `~/.config/lcm/token`（見 [cli.md](cli.md#連線與驗證)）。
 
@@ -232,7 +233,7 @@ Console 監聽在 `https://<host>:9443`，其中 `<host>` 是節點的 tailnet �
 | 2 | 使用方式錯誤 |
 | 3 | 使用 `--check` 且仍有待處理的變更或手動項目 |
 
-`--check` 不會變更任何東西；它會把二進位檔放到暫存目錄中進行驗證。`bootstrap.sh` 會把 `--replace-binary` 與 `--check` 傳給 `host apply`。它的首次執行旗標在 `host.json` 已存在後會失敗，而 `--ts-host NAME` 只在節點的 tailnet 名稱不同時才拒絕執行。
+`--check` 不會變更任何東西；它會把二進位檔放到暫存目錄中驗證。`bootstrap.sh` 會把 `--replace-binary` 與 `--check` 傳給 `host apply`。它的首次執行旗標在 `host.json` 已存在後會失敗，而 `--ts-host NAME` 只在節點的 tailnet 名稱不同時才拒絕執行。
 
 ### 它修正什麼、保留什麼
 
@@ -291,18 +292,18 @@ CI 閘門使用 GitHub API，所以需要位於 `https://github.com/OWNER/REPO` 
 
 ### Self-deploy 通知
 
-預設附帶的 policy 不傳送任何通知：`notifyUrl` 與 `notifyTokenSecret` 是空的，notify 節點會略過。若想讓每次部署收到一則訊息，請使用範本的通知（[policies.md](policies.md#範本)）。
+預設附帶的 policy 不傳送進度訊息：`notifyUrl` 與 `notifyTokenSecret` 是空的，公告與結果節點會略過。部署失敗、被擋下或被回復時，只要設定了任何管道，仍會經由[系統通知](operations.md#系統通知)的管道回報。若想讓每次部署收到一則訊息，請使用範本的通知（[policies.md](policies.md#範本)）。
 
 使用 Konata relay 時：
 
 1. 在 relay 的設定中為 LCM 定義一條路由。
-2. 把 relay 的 bearer 金鑰，從你自己的機密儲存處存成 LCM 機密：
+2. 把 relay 的 bearer 金鑰存成 LCM 機密（[operations.md](operations.md#管理-secret)）。在 shell 中：
 
    ```sh
    sudo -u lcm sh -c 'umask 077 && cat > /var/lib/lcm/secrets/<secret-name>'
    ```
 
-   貼上金鑰，然後按 Ctrl-D。
+   貼上金鑰，然後按 Ctrl-D。主控台的「設定 > API 與整合 > Secret」寫入的是同一個檔案。
 3. 帶著路由與機密名稱執行 seed：
 
    ```sh
@@ -312,7 +313,7 @@ CI 閘門使用 GitHub API，所以需要位於 `https://github.com/OWNER/REPO` 
 
    `seed.sh` 會套用 policy 渲染後的副本，不會變動追蹤中的檔案。每次重新執行都要設定這兩個變數：沒有它們的重新執行，會再次套用不含通知的 policy。
 
-使用 Discord 時，把 webhook URL 存成機密，並在 policy 的 `spec.params` 中設定 `notifyTarget: discord` 與 `notifySecret: <secret-name>`。
+使用 Discord 時，把 webhook URL 存成機密（同樣兩種方式），並在 policy 的 `spec.params` 中設定 `notifyTarget: discord` 與 `notifySecret: <secret-name>`。
 
 已設定的目的地若缺少機密，它的 notify 節點會失敗，整個 run 也會跟著失敗。
 
@@ -320,22 +321,22 @@ CI 閘門使用 GitHub API，所以需要位於 `https://github.com/OWNER/REPO` 
 
 另一台 Linux 機器的管理者執行 LCM 印出的一行 root 指令後，這台機器就會以[遠端機器](machines.md#遠端機器)的身分回報給 LCM。機器需要 systemd、`curl`、`sha256sum`，並且能連到 LCM 的 `tailscale serve` 位址；`--security` 另外需要 Python 3 與 Debian 或 Ubuntu 系列的系統，條件和[資安元件](host-components.md#security-component)相同。
 
-1. 在 LCM 建立 `adapter: agent` 的機器文件（[遠端機器文件](machines.md#遠端機器文件)），再建立加入代碼：`lcm resource enroll <name>`，加上 `--security` 會一併安裝資安元件。代碼只能用一次，效期一小時。
-2. 檢查印出的指令，格式是 `echo <code> | sudo sh -c '...'`：把 `lcm` 從 LCM 下載到暫存目錄，執行前先核對指令裡寫的 SHA-256，再執行 `lcm host join`，由它從標準輸入讀取代碼。`echo` 是 shell 內建指令，所以代碼不會出現在任何程序的參數裡（下載期間本機每個使用者都讀得到程序參數），也不會出現在 sudo 的紀錄。和任何指令一樣，它會留在 shell 歷史紀錄中；代碼用過或過期後就沒有作用。
+1. 在 LCM 建立 `adapter: agent` 的機器文件（[遠端機器文件](machines.md#遠端機器文件)），再建立加入代號：`lcm resource enroll <name>`，加上 `--security` 會一併安裝資安元件。代號只能用一次，效期一小時。
+2. 檢查印出的指令，格式是 `echo <code> | sudo sh -c '...'`：把 `lcm` 從 LCM 下載到暫存目錄，執行前先核對指令裡寫的 SHA-256，再執行 `lcm host join`，由它從標準輸入讀取代號。`echo` 是 shell 內建指令，所以代號不會出現在任何程序的參數裡（下載期間本機每個使用者都讀得到程序參數），也不會出現在 sudo 的紀錄。和任何指令一樣，它會留在 shell 歷史紀錄中；代號用過或過期後就沒有作用。
 3. 在那台機器上執行。LCM 接受 agent 的第一份報告後指令就會結束；60 秒內沒有成功則顯示 agent 最後的錯誤。
 
 LCM 只把執行檔提供給 `LCM_AGENT_NETWORKS` 內的用戶端，預設是 tailnet（[設定](operations.md#元件)）。不要讓任何公開的 proxy 轉發 `/api/v1/agent/`。
 
 ### host join 做了什麼
 
-`lcm host join` 會先檢查所有條件，再做任何變更；檢查通過後才用掉代碼。以下情況會拒絕執行：
+`lcm host join` 會先檢查所有條件，再做任何變更；檢查通過後才用掉代號。以下情況會拒絕執行：
 
 - 不是 root，或是在 LCM 自己的主機上（`/etc/lcm/host.json` 存在）。
 - 缺少 `systemctl` 與 `systemd-analyze`，或用了 `--security` 卻沒有 `python3`。
 - `/etc`、`/etc/systemd/system`、`/usr/local/lib` 或既有的 agent 檔案不是 root 擁有。
 - 這台機器已經加入另一個 LCM。
 
-代碼透過 HTTPS 交換，使用系統的憑證機構，不採用環境變數中的 proxy，也不跟隨重新導向。接著寫入以下檔案，擁有者都是 root：
+代號透過 HTTPS 交換，使用系統的憑證機構，不採用環境變數中的 proxy，也不跟隨重新導向。接著寫入以下檔案，擁有者都是 root：
 
 | 路徑 | 權限 | 內容 |
 |---|---|---|
@@ -379,7 +380,7 @@ LCM 提供純 HTTP 服務。標準安裝透過 `tailscale serve` 發布它。若
 
 ## 手動安裝
 
-在沒有 `deploy/` 的主機上，依相同的模式手動進行：
+在沒有 `deploy/` 的主機上，依相同的模式手動操作：
 
 - 一個擁有資料目錄的專用系統帳號、放在環境檔中的設定、一個類似 [`deploy/lcm.service`](../../deploy/lcm.service) 的 unit，以及一條針對 LCM 可啟動、停止與重新啟動的系統 unit 的 sudoers 規則（見 [architecture.md](architecture.md#安全模型)）。
 - 該帳號對它所部署的儲存庫要有讀取權限（沒有 passphrase 的 SSH 金鑰，或 credential helper）。LCM 會自己把每個服務的 `source.url` clone 到 `<data dir>/work/<name>`（[services.md](services.md#來源)）。

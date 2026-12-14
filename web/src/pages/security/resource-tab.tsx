@@ -147,7 +147,12 @@ function ServiceSecurity({ resource }: { resource: ResourceDetail }) {
   const hasRoute = Boolean(resource.service?.route?.configured);
   return (
     <Columns
-      main={<RecentIncidents machineId="" service={resource.name} title={t.related} />}
+      main={
+        <>
+          <PendingIncidents machineId="" service={resource.name} title={sec.incidents.pendingMachineTitle} />
+          <RecentIncidents machineId="" service={resource.name} title={t.related} />
+        </>
+      }
       side={
         hasRoute ? (
           <RouteCard resource={resource} host={host.data} />

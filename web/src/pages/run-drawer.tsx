@@ -16,9 +16,8 @@ import { useToast } from "../components/toast";
 import { ErrorBox, Spinner, Tag } from "../components/ui";
 import { useNow } from "../hooks";
 import { firstWaitingNode, runOutcome, splitSteps, stepState, triggeredBy } from "../lib/automation";
-import { formatDateTime } from "../lib/format";
+import { formatAbsolute, formatSpan } from "../lib/time";
 import { firstFailedNode } from "../lib/gantt";
-import { formatSpan } from "../lib/time";
 import { RUN_ACTIVE } from "../lib/status";
 import { autoLayout } from "../policy/issues";
 import { buildModel } from "../policy/model";
@@ -103,11 +102,11 @@ function StepFacts({ run, node, number, now }: { run: Run; node: RunNode; number
   const rows: [string, React.ReactNode][] = [
     [f.type, <code key="t">{node.type}</code>],
     [f.result, [s.run.stepResult[node.status] ?? node.status, node.port ? `${s.punct.comma}${f.port} ${node.port}` : ""].join("")],
-    ...(node.startedAt ? ([[f.started, formatDateTime(node.startedAt)]] as [string, React.ReactNode][]) : []),
+    ...(node.startedAt ? ([[f.started, formatAbsolute(node.startedAt)]] as [string, React.ReactNode][]) : []),
     ...(span !== null ? ([[f.took, node.finishedAt ? <Duration key="d" ms={span} /> : <Duration key="d" ms={span} ongoing />]] as [string, React.ReactNode][]) : []),
     ...(node.attempts !== undefined && node.attempts > 1 ? ([[f.attempts, node.attempts]] as [string, React.ReactNode][]) : []),
     ...(node.suspendKey ? ([[f.suspendKey, <code key="k">{node.suspendKey}</code>]] as [string, React.ReactNode][]) : []),
-    ...(node.resumeAt ? ([[f.resumeAt, formatDateTime(node.resumeAt)]] as [string, React.ReactNode][]) : []),
+    ...(node.resumeAt ? ([[f.resumeAt, formatAbsolute(node.resumeAt)]] as [string, React.ReactNode][]) : []),
   ];
   return (
     <section className="au-facts" aria-label={s.run.stepHead(number ?? 0)}>

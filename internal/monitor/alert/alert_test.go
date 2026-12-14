@@ -81,45 +81,6 @@ func TestAlertmanagerFingerprintFallback(t *testing.T) {
 	}
 }
 
-func TestUptimeKuma(t *testing.T) {
-	down := mustParse(t, SourceUptimeKuma, "uptimekuma_down.json", Options{})
-	if len(down) != 1 {
-		t.Fatalf("got %d signals", len(down))
-	}
-	d := down[0]
-	if d.Resource != "blog" || data(d, DataAlert) != "Blog" || data(d, DataStatus) != StatusFiring ||
-		d.Severity != signal.SeverityCritical || data(d, DataMessage) != "connect ECONNREFUSED 127.0.0.1:8080" {
-		t.Errorf("down = %+v", d)
-	}
-	up := mustParse(t, SourceUptimeKuma, "uptimekuma_up.json", Options{})
-	if len(up) != 1 || data(up[0], DataStatus) != StatusResolved || data(up[0], DataFingerprint) != data(d, DataFingerprint) {
-		t.Errorf("up = %+v", up)
-	}
-	if sigs := mustParse(t, SourceUptimeKuma, "uptimekuma_test.json", Options{}); len(sigs) != 0 {
-		t.Errorf("test notification produced %d signals", len(sigs))
-	}
-}
-
-func TestGatus(t *testing.T) {
-	sigs := mustParse(t, SourceGatus, "gatus_triggered.json", Options{})
-	s := sigs[0]
-	if s.Resource != "api" || data(s, DataAlert) != "api-health" || data(s, DataStatus) != StatusFiring ||
-		data(s, DataMessage) != "health endpoint down" || s.Labels["group"] != "core" {
-		t.Errorf("signal = %+v", s)
-	}
-	explicit, err := Parse(SourceGatus, []byte(`{"endpoint":"e","status":"TRIGGERED","resource":"router"}`), Options{})
-	if err != nil || explicit[0].Resource != "router" {
-		t.Errorf("explicit resource: %v %+v", err, explicit)
-	}
-	resolved, err := Parse(SourceGatus, []byte(`{"endpoint":"api-health","group":"core","status":"RESOLVED"}`), Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if data(resolved[0], DataStatus) != StatusResolved || data(resolved[0], DataFingerprint) != data(s, DataFingerprint) {
-		t.Errorf("resolved = %+v", resolved[0])
-	}
-}
-
 func TestGeneric(t *testing.T) {
 	sigs := mustParse(t, SourceGeneric, "generic_batch.json", Options{})
 	if len(sigs) != 2 {
@@ -150,9 +111,6 @@ func TestInvalidPayloads(t *testing.T) {
 		{SourceAlertmanager, `not json`},
 		{SourceAlertmanager, `{"status":"firing"}`},
 		{SourceAlertmanager, `{"alerts":[{"status":"weird"}]}`},
-		{SourceUptimeKuma, `[`},
-		{SourceGatus, `{"status":"TRIGGERED"}`},
-		{SourceGatus, `{"endpoint":"e","status":"maybe"}`},
 		{SourceGeneric, `{"status":"firing"}`},
 		{SourceGeneric, `{"alert":"a","status":"on fire"}`},
 		{SourceGeneric, `[{"alert":"a","status":"firing"},{"status":"firing"}]`},

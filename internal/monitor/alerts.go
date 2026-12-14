@@ -139,11 +139,6 @@ func (m *Monitor) FiringAlerts(ctx context.Context, resource string) ([]Alert, e
 	return m.queryAlerts(ctx, `resource = ? AND resolved_at IS NULL`, resource)
 }
 
-// AllFiringAlerts returns every alert currently firing, oldest first.
-func (m *Monitor) AllFiringAlerts(ctx context.Context) ([]Alert, error) {
-	return m.queryAlerts(ctx, `resolved_at IS NULL`)
-}
-
 // AlertState selects firing, resolved or all alerts.
 type AlertState string
 

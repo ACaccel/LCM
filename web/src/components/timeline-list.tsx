@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import type { TimelineEntry } from "../api/types";
 import { runIdOf } from "../lib/fold";
-import { formatDateTime, formatDuration, formatTime } from "../lib/format";
+import { formatClock, formatFull, formatSpan } from "../lib/time";
 import { timelineDot } from "../lib/status";
 import { translate } from "../lib/messages";
 import { OBSERVATION_KIND } from "../lib/timeline";
@@ -31,7 +31,7 @@ function detailFor(e: TimelineEntry): string {
   const ms = pick(d, "durationMs");
   if (typeof actor === "string") parts.push(actor);
   if (typeof outcome === "string") parts.push(outcome in s.deployments.outcomes ? s.deployments.outcomes[outcome as keyof typeof s.deployments.outcomes] : outcome);
-  if (typeof ms === "number") parts.push(formatDuration(ms));
+  if (typeof ms === "number") parts.push(formatSpan(ms));
   return parts.join(" · ");
 }
 
@@ -45,8 +45,8 @@ export function TimelineEvents({ entries, showResource }: { entries: readonly Ti
         const runId = runIdOf(e);
         return (
           <div className="ev" role="listitem" key={`${e.time}-${e.kind}-${e.ref}-${i}`}>
-            <time dateTime={e.time} title={formatDateTime(e.time)}>
-              {formatTime(e.time)}
+            <time dateTime={e.time} title={formatFull(e.time)}>
+              {formatClock(e.time)}
             </time>
             <div className={`dot d-${dot}`} aria-hidden="true" />
             <div>

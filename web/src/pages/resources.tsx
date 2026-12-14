@@ -9,10 +9,11 @@ import type { Chip } from "../components/filter-chips";
 import { MoreMenu } from "../components/more-menu";
 import { PageHeader } from "../components/page-header";
 import { Async, ErrorBox, Field } from "../components/ui";
+import { hostFlagOf, useHostDrift } from "../lib/host-components";
 import { translate } from "../lib/messages";
 import { matchesQuery, observationOf, serviceMetrics } from "../lib/resource-list";
-import { countProblems, factsOfSummary, resourceState } from "../lib/resource-status";
-import { startOfDay } from "../lib/format";
+import { countProblems, factsOfSummary, resourceState, withHostFlag } from "../lib/resource-status";
+import { startOfDay } from "../lib/time";
 import { s } from "../strings";
 import { AddResourceDialog } from "./add-resource";
 import { BulkBar } from "./bulk-bar";
@@ -74,6 +75,8 @@ export function ResourcesPage() {
   // Availability and the latest activity of every resource come in one request.
   const overview = useQuery({ ...overviewQuery(startOfDay()), enabled: listing });
   const attention = useQuery({ ...attentionQuery(), enabled: listing });
+  // Host files behind this build make the local machine a problem, as in the navigation and the overview.
+  const host = hostFlagOf(useHostDrift());
 
   const items = list.data;
   const managed = useMemo(() => (items ?? []).filter((r) => r.phase === "managed"), [items]);
@@ -93,7 +96,7 @@ export function ResourcesPage() {
     const detailOf = new Map(observed.map((r, i) => [r.name, details[i]?.data]));
     return scope.map((r): ListRow => {
       const found = reasons.get(r.name) ?? "";
-      const state = resourceState({ ...factsOfSummary(r), reasons: found ? [found] : undefined });
+      const state = withHostFlag(resourceState({ ...factsOfSummary(r), reasons: found ? [found] : undefined }), r.name, host);
       const card = cards.get(r.name);
       const observation = observationOf(detailOf.get(r.name));
       return {
@@ -144,7 +147,10 @@ export function ResourcesPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const problems = countProblems(managed.map(factsOfSummary));
+  const problems = countProblems(
+    managed.map((r) => ({ ...factsOfSummary(r), name: r.name })),
+    host,
+  );
   const summary = items && (
     <>
       {s.resources.summary.total(managed.length)}
@@ -225,7 +231,7 @@ export function ResourcesPage() {
     <div className="page rl">
       <PageHeader
         title={s.resources.title}
-        summary={summary}
+        summary={view === "graph" ? undefined : summary}
         actions={
           <>
             <MoreMenu items={[{ key: "yaml", label: s.resources.importYaml, onSelect: () => set("create", "yaml") }]} />

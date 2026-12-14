@@ -40,7 +40,7 @@ describe("policy notifications", () => {
         notifyUrl: "",
       }),
     ).steps;
-    expect(step?.destination).toEqual({ target: "discord", secret: "team-discord", configured: true });
+    expect(step?.destination).toEqual({ target: "discord", secret: "team-discord", configured: true, systemFallback: false });
   });
 
   it("reads an optional step without any destination as not configured", () => {
@@ -53,10 +53,22 @@ describe("policy notifications", () => {
     expect(step?.destination).toMatchObject({ configured: true, secret: "" });
   });
 
+  it("counts the system target as configured without an address", () => {
+    const [step] = policyNotifications(doc([{ id: "n", type: "notify", props: { target: "system", title: "failed" } }])).steps;
+    expect(step?.destination).toEqual({ target: "system", secret: "", configured: true, systemFallback: false });
+  });
+
+  it("recognizes a target that falls back to the system channels", () => {
+    const [step] = policyNotifications(
+      doc([{ id: "n", type: "notify", props: { target: "{{ params.notifySecret == '' ? 'system' : 'discord' }}", urlSecret: "{{ params.notifySecret }}" } }], { notifySecret: "" }),
+    ).steps;
+    expect(step?.destination).toMatchObject({ target: "", systemFallback: true });
+  });
+
   it("returns no steps for a policy without notify nodes and folds equal destinations", () => {
     expect(policyNotifications(doc([{ id: "a", type: "flow.if" }])).steps).toEqual([]);
     expect(isNotifyNode({ id: "x", type: "notify.other" })).toBe(true);
     expect(isNotifyNode({ id: "x", type: "notification" })).toBe(false);
-    expect(destinationKey({ target: "discord", secret: "a", configured: true })).toBe(destinationKey({ target: "discord", secret: "a", configured: true }));
+    expect(destinationKey({ target: "discord", secret: "a", configured: true, systemFallback: false })).toBe(destinationKey({ target: "discord", secret: "a", configured: true, systemFallback: false }));
   });
 });

@@ -25,25 +25,6 @@ func (s *Server) resourceChecks(w http.ResponseWriter, r *http.Request) (monitor
 	return st, true
 }
 
-type checksDTO struct {
-	Resource string           `json:"resource"`
-	Health   string           `json:"health"`
-	Since    *time.Time       `json:"since"`
-	Checks   []checkStatusDTO `json:"checks"`
-}
-
-func (s *Server) handleResourceChecks(w http.ResponseWriter, r *http.Request) {
-	st, ok := s.resourceChecks(w, r)
-	if !ok {
-		return
-	}
-	out := checksDTO{Resource: st.Resource, Health: string(st.Health), Since: optTime(st.Since), Checks: []checkStatusDTO{}}
-	for _, c := range st.Checks {
-		out.Checks = append(out.Checks, toCheckStatusDTO(c))
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
 type pointDTO struct {
 	Time         time.Time `json:"time"`
 	Count        int64     `json:"count"`
@@ -183,10 +164,6 @@ func (s *Server) handleResourceSummary(w http.ResponseWriter, r *http.Request) {
 		out.Checks[c.Name] = toSummaryDTO(sum)
 	}
 	writeJSON(w, http.StatusOK, out)
-}
-
-func (s *Server) handleCheckTypes(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"items": s.monitor.CheckTypes()})
 }
 
 func (s *Server) handleListAlerts(w http.ResponseWriter, r *http.Request) {

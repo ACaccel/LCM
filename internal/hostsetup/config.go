@@ -135,6 +135,11 @@ type Components struct {
 	// Ingress renders and applies LCM's nginx site for the services'
 	// routes; nil leaves nginx alone.
 	Ingress *Ingress `json:"ingress,omitempty"`
+	// Journal lists the system units whose journal the deploy helper may
+	// read for LCM's console ("lcm host journal"): services LCM does not
+	// deploy, so no grant names them. It needs the deploy component, whose
+	// helper does the reading.
+	Journal []string `json:"journal,omitempty"`
 }
 
 // Security configures the security component.
@@ -184,6 +189,7 @@ func (c Config) Validate() error {
 	}
 	errs = append(errs, c.validateDeploy()...)
 	errs = append(errs, c.validateIngress()...)
+	errs = append(errs, c.validateJournal()...)
 	return errors.Join(errs...)
 }
 
@@ -237,6 +243,7 @@ var configKeys = keys{
 			"domain": nil, "listen": nil, "acmeWebroot": nil, "tls": {"email": nil, "keyType": nil}, "hsts": nil,
 			"wellKnown": {anyKey: nil}, "adopt": nil, "legacyLock": nil,
 		},
+		"journal": nil,
 	},
 	"runtimes": {anyKey: nil},
 	"backup":   {"dir": nil, "tools": {anyKey: nil}},

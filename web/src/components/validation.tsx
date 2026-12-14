@@ -1,19 +1,20 @@
 import type { Issue } from "../api/types";
 import { s } from "../strings";
+import { Banner } from "./banner";
 
 /** Server verdict of a validation call: issues, warnings and the all-clear. */
 export function ValidationReport({ valid, issues, warnings }: { valid: boolean; issues: readonly Issue[]; warnings: readonly Issue[] }) {
   return (
     <div className="stack" aria-live="polite">
-      <div className={`banner ${valid ? "ok" : "error"}`}>
+      <Banner tone={valid ? "ok" : "bad"}>
         {valid ? s.common.valid : s.common.invalid}
         {issues.length > 0 && <IssueList issues={issues} />}
-      </div>
+      </Banner>
       {warnings.length > 0 && (
-        <div className="banner warn">
+        <Banner tone="warn">
           {s.common.warnings}
           <IssueList issues={warnings} />
-        </div>
+        </Banner>
       )}
     </div>
   );

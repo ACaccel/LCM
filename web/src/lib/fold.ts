@@ -1,6 +1,7 @@
 import type { Health, RunSummary, TimelineEntry } from "../api/types";
 import { s } from "../strings";
-import { formatDuration, shortVersion } from "./format";
+import { shortVersion } from "./format";
+import { formatSpan } from "./time";
 import { translate } from "./messages";
 import { timelineDot, type TimelineDot } from "./status";
 import { localDay, timelineField } from "./timeline";
@@ -69,7 +70,7 @@ function deployGroup(resource: string, entries: TimelineEntry[]): Pick<FoldedGro
     const ok = outcome(newest) === "succeeded";
     const parts = [
       ok ? s.deployments.outcomes.succeeded : s.deployments.outcomes.failed,
-      ...(typeof ms === "number" ? [formatDuration(ms)] : []),
+      ...(typeof ms === "number" ? [formatSpan(ms)] : []),
     ];
     return {
       title: s.timeline.fold.deployedOne(resource, typeof version === "string" && version ? shortVersion(version) : "", parts.join(" · ")),
@@ -100,7 +101,7 @@ function healthGroup(resource: string, entries: TimelineEntry[]): Pick<FoldedGro
   const worst = healthOf(oldest, "health");
   if (changes.length === 2 && now === "healthy" && healthOf(oldest, "previous") === "healthy" && worst && worst !== "healthy") {
     const ms = Date.parse(newest.time) - Date.parse(oldest.time);
-    return { title: s.timeline.fold.recovered(resource, s.health[worst], formatDuration(ms)), tone: "warn" };
+    return { title: s.timeline.fold.recovered(resource, s.health[worst], formatSpan(ms)), tone: "warn" };
   }
   return { title: s.timeline.fold.flapping(resource, changes.length, nowLabel), tone: now === "healthy" ? "warn" : tone };
 }

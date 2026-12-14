@@ -38,6 +38,24 @@
 | `LCM_JOURNALCTL` / `--journalctl` | `journalctl` | 用於有界的本機機器 journal 讀取的程式；無法存取時會顯示為來源涵蓋範圍 |
 | `LCM_SYSTEMCTL_PRIVILEGE` / `--systemctl-privilege` | `sudo -n` | 系統層級 `systemctl` start、stop 與 restart 的前綴。`none`（或空的旗標值）會直接執行 |
 
+### 管理 secret
+
+一個 secret 就是 secrets 目錄裡的一個檔案。建立、更換或刪除它有三種方式，結果都是同一個檔案：
+
+- 主控台：「設定 > API 與整合 > Secret」（[console.md](console.md#api-與整合)）。每次變更都會再問一次帳號密碼。
+- `PUT /secrets/{name}` 與 `DELETE /secrets/{name}`（[api.md](api.md#secret)），只限主控台工作階段。
+- 在 shell 以 `lcm` 帳號：`sudo -u lcm sh -c 'umask 077 && cat > <secrets dir>/<name>'`，貼上值再按 Ctrl-D。LCM 停止時也能用，而且是變更由主機管理的 secret 的唯一方式。
+
+值是只寫的。主控台與 API 都不會回傳值，日誌、稽核項目與錯誤訊息也不含值。變更是寫入新檔案再改名覆蓋舊檔（權限 0600，由伺服器帳號擁有），所以讀取 secret 的節點看到的是舊值或新值，不會是寫到一半的內容。不需要重新啟動。
+
+名稱是 1 到 64 個英文字母、數字、`.`、`_`、`-`，須以字母或數字開頭。值最多 16 KiB，前後的空白會被去掉。稽核日誌記錄 `secret.create`、`secret.replace` 與 `secret.delete`，只記名稱；強制刪除另外記錄「強制」與輸入的理由。
+
+主控台與 API 會拒絕下列變更：
+
+- 由主機管理的 secret：任何被伺服器設定指名的 secret，例如 `LCM_SECURITY_TOKEN_SECRET`、`LCM_SECURITY_WEBHOOK_URL_SECRET`、`LCM_SECURITY_WEBHOOK_TOKEN_SECRET`、`LCM_GITHUB_WEBHOOK_SECRET` 或其他任何 `LCM_*_SECRET` 設定。LCM 從執行中的設定讀出這份清單，所以新增的設定不必改程式碼就會涵蓋。它們留在主機上，讓連到主控台的人無法改寫資安告警的去向（[architecture.md](architecture.md#重要決策)）。
+- 只由伺服器環境提供的 secret（沒有檔案的 `LCM_SECRET_<NAME>`）。同名的檔案優先，而且可以變更。
+- 刪除仍被流程、模組、連線或資源指名的 secret，除非強制。主控台會要求輸入名稱。
+
 ### 逾時與限制
 
 | 變數 / 旗標 | 預設值 | 意義 |
@@ -67,15 +85,17 @@
 | `LCM_OPERATION_RETENTION` / `--operation-retention` | `2160h` | 已完成的機器/路由器操作、資安元件的主機操作與通知測試 episode 在最後一次更新之後的保留時間，也是稽核日誌中例行資安項目（收集、接收與清理，包括本機與遠端機器）的保留時間。未解決、執行中與無法判定的操作會保留到它們結束為止 |
 | `LCM_FAILED_LOGIN_RETENTION_KEEP` / `--failed-login-retention-keep` | `10000` | 保留的登入失敗稽核項目數量，最舊的先移除。其他每一筆稽核項目都永久保留，但例行資安項目除外（見 `LCM_OPERATION_RETENTION`） |
 | `LCM_SELF_BACKUP_KEEP` / `--self-backup-keep` | `7` | LCM 自己的資料庫與機密備份保留在 `<data dir>/backups` 的天數，每天一份（0 到 366）；`0` 會關閉備份（[備份與還原](#備份與還原)） |
+| `LCM_SELF_BACKUP_COPY_DIR` / `--self-backup-copy-dir` | 空 | 絕對路徑的目錄，通常是掛載的外接或網路磁碟，用來接收每份自身備份的第二份複製；空表示沒有。它在啟動時可以不存在（掛載可能稍後才完成），但不能是 `<data dir>/backups` 或在它裡面；複製到不存在或無法寫入的目錄會失敗並被回報（[第二份複製](#第二份複製)）。只在 `LCM_SELF_BACKUP_KEEP` 大於 0 時使用 |
 
 ### 元件
 
 | 變數 / 旗標 | 預設值 | 意義 |
 |---|---|---|
 | `LCM_MACHINE_POWER` / `--machine-power` | `false` | 只有在另外安裝的 helper 與復原前置條件都通過後，才允許新的機器電源請求。停用時仍可查詢收據（[host-components.md](host-components.md#machine-power-helper)） |
-| `LCM_AGENT_URL` / `--agent-url` | 空 | [遠端機器](machines.md#遠端機器)加入指令中的 LCM 位址，格式 `https://host[:port]`，填機器連到 LCM 用的位址（通常是 `tailscale serve` 的位址）。留空時使用建立代碼那個請求所連到的位址，但絕不使用 loopback 位址（透過 SSH 通道連到 LCM 的管理者必須用 `--server-url` 傳入位址）；只有 loopback IP 可以用 `http`。LCM 監聽 loopback 位址而此設定是非 loopback 位址時，除非 `LCM_TRUSTED_PROXIES` 列出該 proxy，否則啟動失敗：不然所有機器會共用 proxy 的用戶端位址，20 次錯誤的加入代碼就會讓所有加入被封鎖十分鐘 |
+| `LCM_AGENT_URL` / `--agent-url` | 空 | [遠端機器](machines.md#遠端機器)加入指令中的 LCM 位址，格式 `https://host[:port]`，填機器連到 LCM 用的位址（通常是 `tailscale serve` 的位址）。留空時使用建立代號那個請求所連到的位址，但絕不使用 loopback 位址（透過 SSH 通道連到 LCM 的管理者必須用 `--server-url` 傳入位址）；只有 loopback IP 可以用 `http`。LCM 監聽 loopback 位址而此設定是非 loopback 位址時，除非 `LCM_TRUSTED_PROXIES` 列出該 proxy，否則啟動失敗：不然所有機器會共用 proxy 的用戶端位址，20 次錯誤的加入代號就會讓所有加入被封鎖十分鐘 |
 | `LCM_AGENT_NETWORKS` / `--agent-networks` | `100.64.0.0/10,fd7a:115c:a1e0::/48` | 可以下載 agent 執行檔的用戶端網段，預設是 Tailscale 的位址範圍。用戶端位址依 `LCM_TRUSTED_PROXIES` 判斷：在 `tailscale serve` 後方要設成 `127.0.0.1/32,::1/128`，否則所有下載都會被拒。無效的項目會讓啟動失敗 |
-| `LCM_SECURITY_ENABLED`、`LCM_SECURITY_MACHINE_ID`、`LCM_SECURITY_KONATA_URL`、`LCM_SECURITY_TOKEN_SECRET`、`LCM_SECURITY_WEBHOOK_URL_SECRET`、`LCM_SECURITY_WEBHOOK_TOKEN_SECRET` | `false`、空、空、空、空、空 | 選用的安全模組。僅限環境變數（沒有旗標）；說明見 [security.md](security.md#設定) |
+| `LCM_SECURITY_ENABLED`、`LCM_SECURITY_MACHINE_ID`、`LCM_SECURITY_KONATA_URL`、`LCM_SECURITY_TOKEN_SECRET`、`LCM_SECURITY_WEBHOOK_URL_SECRET`、`LCM_SECURITY_WEBHOOK_TOKEN_SECRET` | `false`、空、空、空、空、空 | 選用的安全模組。僅限環境變數（沒有旗標）；說明見 [security.md](security.md#設定)。Konata 與 webhook 變數也決定[系統通知](#系統通知)的管道，不論 `LCM_SECURITY_ENABLED` 是否開啟 |
+| `LCM_HEARTBEAT_URL_SECRET`、`LCM_HEARTBEAT_INTERVAL` | 空、`5m` | 對外部監控的主動心跳。僅限環境變數（沒有旗標）；說明見[心跳](#心跳) |
 
 ## 元件狀態
 
@@ -94,6 +114,48 @@
 LCM 本身絕不會變更 root 檔案。當自行部署的 commit 變動了主機檔案時，`lcm host status` 會顯示 `outdated`。檢視變更後，在更新過的、經過審查的 checkout 中執行 `make build && sudo bin/lcm host apply`（[install.md](install.md#重新執行與檢查)）。資安元件的升級方式相同（[host-components.md](host-components.md#security-component)）。主控台在本機的「設定」分頁顯示同一份比對，其他分頁則顯示提示（[主控台](console.md#設定分頁)）。
 
 升級指令只安裝二進位檔。當建置同時變動了內嵌的主機檔案（例如 `self-install` 腳本）時，`core` 會顯示 `outdated`，直到 `sudo bin/lcm host apply` 安裝它們為止。
+
+## 系統通知
+
+LCM 不需要任何 policy，就會自己回報它的失敗。共有四類，預設全部開啟，可個別切換（[主控台](console.md#通知)；`GET`/`PUT /system-notifications` 見 [api.md](api.md#系統通知)）：
+
+| 類別 | 何時回報 | 何時不回報 |
+|---|---|---|
+| 流程執行失敗（`run`） | policy run 以 `failed` 或 `interrupted` 結束 | 該 run 有 notify 步驟送出訊息（任何目標皆算）。dry run 不算 |
+| 健康狀態變化（`health`） | 服務或機器變成 `down`，以及不再 `down` 時 | 已部署且未暫停的 policy 有 `trigger.signal` 符合該資源的 `down` 變化（[policies.md](policies.md#policy-中的資源)）。恢復只在回報過故障後才回報。不含路由器 |
+| 備份失敗（`backup`） | 服務備份或 LCM 自己的備份失敗，連續失敗只回報一次 | 備份由 policy run 啟動：由該 run 的 notify 步驟或失敗 run 通知回報 |
+| 自我部署失敗（`deploy`） | LCM 部署自己失敗或被回復 | `lcm-auto-deploy` 的 run 已回報。LCM 最多等該 run 結束一小時 |
+
+通知管道就是[資安通知](security.md#通知管道)使用的管道，沒有另外的目的地。沒有管道時不會排入任何通知，主控台會說明這點。
+
+- 每則通知有固定的 key（run、故障、連續失敗或部署），所以重複掃描或重新啟動都不會送兩次。
+- 摘要是一行已過濾的文字，含 policy、資源與失敗的步驟。位址會換成 `[address]`；絕不包含錯誤訊息、輸出或 secret。
+- LCM 每 30 秒找一次新事件，並在事件發生後等五秒，讓 policy 自己的 notify 步驟先回報。升級後第一次啟動不會公告過去的事件。
+- 投遞沿用資安佇列的規則：每則通知送到每個管道，失敗會在 1 分鐘後重試，間隔倍增到最多 64 分鐘，七天後仍未送達就放棄。最多 500 則等待送出，超過的只計入「丟棄」。已送達與已放棄的通知在 30 天後移除。
+- 變更開關需要理由並寫入稽核（`system.settings`）。關閉某一類時，會先向管道送出一則訊息（`system.settings.notice`）。每次投遞嘗試都記為 `system.notify`。
+- policy 可用 notify 節點的 `system` 目標送到同樣的管道（[policies.md](policies.md#流程發出的通知)）。
+
+Webhook 接收端會收到 `type: "system.notice"`，欄位同 [webhook 欄位](security.md#webhook)；`incident.source` 為 `lcm`，`incident.fingerprint` 為 `system:<code>`（`run.failed`、`run.interrupted`、`health.down`、`health.up`、`backup.failed`、`deploy.failed`、`deploy.reverted`、`policy`、`settings`），`incident.service` 是 policy 或資源名稱。Konata 訊息的標題為 `LCM: ...`，只帶摘要。
+
+### 心跳
+
+上述通知需要 LCM 正在執行。心跳處理相反的情況：LCM 定期通知外部監控，監控在通知停止時向你告警（dead-man switch）。
+
+| 變數 | 預設值 | 意義 |
+|---|---|---|
+| `LCM_HEARTBEAT_URL_SECRET` | 空 | 存放監控 ping URL 的 LCM secret 名稱。留空則關閉心跳。值必須是完整的 `https` URL（`http` 只能用於 loopback 位址） |
+| `LCM_HEARTBEAT_INTERVAL` | `5m` | 兩次 ping 的間隔，最短 `1m` |
+
+LCM 送出 `GET`，逾時十秒，不跟隨轉址，2xx 回應算成功。只有 LCM 健康時才 ping：資料庫可寫入，且背景迴圈在最近五個 reconcile 週期內執行過。排程被卡住時就會停止 ping。secret 與間隔在啟動時檢查；secret 不存在、URL 無效或間隔低於下限都會讓啟動失敗。每次 ping 前會重新讀取 URL，所以更換 secret 不必重新啟動。主控台顯示間隔、上次成功與上次失敗，不含位址；這些狀態只存在記憶體，重新啟動後清空。
+
+設定步驟：
+
+1. 在監控服務建立 push 類檢查，複製它的 ping URL。[Healthchecks.io](https://healthchecks.io)：新增檢查，週期略長於間隔（間隔 5 分鐘時，週期 10 分鐘、寬限 5 分鐘），複製 `https://hc-ping.com/<uuid>`。[Uptime Kuma](https://github.com/louislam/uptime-kuma)：新增 *Push* 監控，heartbeat interval 略長於間隔，複製它的 push URL。
+2. 把 URL 存成 LCM secret（[檔案、機密與程式](#檔案機密與程式)）。
+3. 在 `/etc/lcm/lcm.env` 把 `LCM_HEARTBEAT_URL_SECRET` 設為該 secret 的名稱，然後重新啟動 LCM。
+4. 開啟「設定 > 通知」：心跳應在一個間隔內顯示「傳送中」。
+
+要移除時，刪除該變數並重新啟動 LCM，再刪除 secret 與監控檢查。
 
 ## 資料目錄
 
@@ -119,9 +181,20 @@ LCM 本身絕不會變更 root 檔案。當自行部署的 commit 變動了主�
 - 它使用 `VACUUM INTO`，在 LCM 執行的同時寫出一份一致的 `lcm.db` 副本。機密目錄中可讀取的機密檔案會複製到它旁邊，而 `manifest.json` 記錄結構與每個檔案的 SHA-256。
 - 它以 `lcm` 帳號、無特權的方式執行，所以沒有 deploy 元件時也能運作。
 - 備份位於 `<data dir>/backups/<id>/`（0700）。最近 `LCM_SELF_BACKUP_KEEP` 天中，每天最新的一份會保留（預設 7；`0` 會關閉）。
-- 每份備份都是資源 `lcm` 的一筆紀錄（`GET /api/v1/resources/lcm/backups`，kind 為 `self`），所以 console 會顯示最近一次備份的時間。
-- 它們和資料庫放在同一顆磁碟上。它們能防範資料庫損毀或被誤改，但無法防範磁碟遺失；要防範後者，請把目錄複製到別處。
+- 每份備份都是資源 `lcm` 的一筆紀錄（`GET /api/v1/resources/lcm/backups`，kind 為 `self`；`GET /api/v1/self-backups` 連同第二份複製一起列出）。Console 在「設定 > 帳號與偏好」列出它們（[console.md](console.md#帳號與偏好)）。
+- 它們和資料庫放在同一顆磁碟上，所以能防範資料庫損毀或被誤改，但無法防範磁碟遺失；要防範後者，請設定[第二份複製](#第二份複製)。
 - 已輪替的機密，在輪替之前製作的副本中仍然可讀，最長持續 `LCM_SELF_BACKUP_KEEP` 天。如果舊的值不能留存，輪替之後請刪除較舊的備份（或等待它們過期）。
+- `lcm admin backups` 在主機上列出備份、大小，以及每個檔案是否仍與 manifest 相符（[cli.md](cli.md#伺服器與管理指令)）。
+
+### 第二份複製
+
+`LCM_SELF_BACKUP_COPY_DIR` 指定一個絕對路徑的目錄，通常是掛載的外接或網路磁碟，用來接收每份自身備份的副本。
+
+- 每次備份成功後，LCM 會把備份複製到 `<copy dir>/<id>/`。副本先寫成 `<id>.tmp`，與 manifest 的 SHA-256 比對相符後才改名，所以目錄裡不會有以備份名稱出現的半份副本。那裡保留相同的天數；未完成副本的殘留會被移除，其他項目不動。
+- 這個目錄不會被建立。備份當下它必須已存在，並且 `lcm` 帳號可以寫入，所以沒有掛載的掛載點不會在系統磁碟上被填滿。LCM 啟動時它不必存在，因為掛載可能稍後才完成；LCM 只檢查這個值是 `<data dir>/backups` 之外的絕對路徑。
+- 無法完成的複製不會讓備份失敗。備份的紀錄會留下 `copyState` 為 `failed` 與 `copyError`，稽核項目 `lcm.backup` 也會註明，Console 在「LCM 自身備份」顯示「複製失敗」與原因，「待處理事項」會列出它，直到之後的備份複製成功。漏掉的複製不會事後補做：修好目錄後，下一次每日備份就會被複製；也可以手動複製備份目錄，因為備份只是一個普通目錄。
+- 設定為空時製作的備份不會有副本（`copyState` 為空，Console 顯示「未設定」）。
+- 副本同樣包含機密。LCM 以 0700 與 0600 的權限建立它，但忽略權限的磁碟（FAT、exFAT、部分網路分享）不會保留這些權限，所以請像保護資料目錄一樣保護那顆磁碟。
 
 ### 手動備份
 
@@ -138,19 +211,55 @@ sudo tar -C /var/lib/lcm -czf /var/backups/lcm/secrets-$(date +%F).tgz secrets c
 
 ### 還原
 
-LCM 絕不會自行還原。一般的同版本還原：
+執行中的伺服器無法取代自己的資料庫，所以還原是在主機上、LCM 停止時執行的指令，絕不是 API 操作。先停止 LCM，再以 root 或 `lcm` 帳號執行：
+
+```sh
+sudo systemctl stop lcm.service
+sudo -u lcm /usr/local/bin/lcm admin restore --data-dir /var/lib/lcm <backup-id|path>
+sudo systemctl start lcm.service
+```
+
+`<backup-id|path>` 是 `lcm admin backups` 列出的 ID，或某個備份目錄的路徑，例如第二份複製中的一個。這個指令會：
+
+1. 在伺服器持有資料目錄（鎖定檔 `controller.lock`）時拒絕執行。
+2. 依 manifest 中的大小與 SHA-256 檢查備份的每個檔案，並拒絕儲存結構比這個執行檔所支援的更新的備份。
+3. 把檔案複製到現用檔案旁邊，再檢查一次副本，並對資料庫執行 SQLite 的完整性檢查。
+4. 把目前的 `lcm.db`、它的 `-wal` 與 `-shm` 檔案以及 `secrets/` 移到 `<data dir>/pre-restore-<UTC 時間>/`，再把副本改名到位。中途失敗會把所有東西改名回去。
+5. 印出 manifest 的檢查碼、放到位的內容、被取代的資料去了哪裡，以及能復原這次還原的 `mv` 指令。
+
+注意：
+
+- 以 root 執行時，還原的檔案屬於資料目錄的擁有者。
+- 沒有 `secrets/` 目錄的備份會讓目前的機密維持原樣。
+- 較舊結構的備份會在伺服器啟動時遷移。執行檔能開啟還原後的資料庫時，會加上稽核項目 `lcm.restore`；否則印出的報告就是唯一的紀錄。
+- `--data-dir` 與 `--secrets-dir` 選擇目錄。明確給了 `--data-dir` 時，環境中的 `LCM_SECRETS_DIR` 會被忽略，所以還原到另一個目錄絕不會碰到現用的機密。
+- 要復原時，停止 LCM 並執行印出的 `mv` 指令。`pre-restore-<時間>` 目錄含有資料庫與機密，確認這次還原沒問題後請刪除它。
+
+### 還原演練
+
+在不碰現用資料的情況下，檢查備份能不能還原。第一份備份之後與每次升級之後都做一次；它在 LCM 執行時也能做，因為鎖屬於資料目錄。
+
+1. 列出備份：`sudo -u lcm /usr/local/bin/lcm admin backups --data-dir /var/lib/lcm`。每一份都應該寫 `verified`；第二份複製也會列出。
+2. 建立一個 `lcm` 帳號擁有的空目錄：`sudo -u lcm mkdir /tmp/lcm-drill`。
+3. 把最新的備份，或第二份複製中的備份，還原到那裡：`sudo -u lcm /usr/local/bin/lcm admin restore --data-dir /tmp/lcm-drill <backup-id|path>`。
+4. 檢查結果：`sudo -u lcm /usr/local/bin/lcm storage-schema --data-dir /tmp/lcm-drill` 印出儲存結構，`sudo -u lcm /usr/local/bin/lcm token list --data-dir /tmp/lcm-drill` 顯示當時的 token。
+5. 刪除這個目錄，它含有機密的副本：`sudo rm -r /tmp/lcm-drill`。
+
+### 還原之後
+
+- 恢復自動化之前，先對帳機器操作與維護。資料庫備份可能早於一個已被接受的作業系統請求。
+- 用 `lcm export` 匯出並保存在 Git 的定義可以用 `lcm apply` 重新套用，但 Git 無法重建 runtime 狀態或電源收據。
+- Root helper 的 ledger 是獨立的：保留它目前的狀態，絕不要用 controller 的備份將它回復。
+- 若要回復結構，請依[升級](#升級)操作。
+
+### 手動還原
+
+無法使用指令時，例如備份是由較新的執行檔製作的，請手動還原：
 
 1. 停止 LCM：`sudo systemctl stop lcm.service`。
 2. 用備份的副本取代 `lcm.db`，並移除 `lcm.db-wal` 與 `lcm.db-shm`。
 3. 需要時還原 `secrets/`。
 4. 啟動對應版本的二進位檔。
-
-之後：
-
-- 恢復自動化之前，先對帳機器操作與維護。資料庫備份可能早於一個已被接受的作業系統請求。
-- 用 `lcm export` 匯出並保存在 Git 的定義可以用 `lcm apply` 重新套用，但 Git 無法重建 runtime 狀態或電源收據。
-- Root helper 的 ledger 是獨立的：保留它目前的狀態，絕不要用 controller 的備份將它回復。
-- 若要回復結構，請依[升級](#升級)進行。
 
 ## 升級
 
@@ -163,7 +272,7 @@ LCM 絕不會自行還原。一般的同版本還原：
 | 候選版本較低 | 拒絕（migration 只能向前） |
 | 未知，或 `lcm host upgrade` 無法執行 | [手動升級](#手動升級) |
 
-比二進位檔結構舊的資料庫，會在第一次啟動時 migrate，只能向前。請先備份，並依照本節進行。啟動時的 migration 只能向前，所以 migration 之後只回復二進位檔是不安全的。
+比二進位檔結構舊的資料庫，會在第一次啟動時 migrate，只能向前。請先備份，並依照本節操作。啟動時的 migration 只能向前，所以 migration 之後只回復二進位檔是不安全的。
 
 ### `lcm host upgrade`
 
@@ -191,7 +300,7 @@ sudo bin/lcm host upgrade
    - `lcm.env` 中沒有設定 `LCM_AUTOMATION`。
    - 已取得 self-install 的鎖 `/run/lcm-self-install.lock`（持有到指令結束；執行中的 self-install 會讓升級被拒絕），而且沒有仍在驗證中的更新（10 分鐘）。
    - `/var/backups/lcm` 由 root 擁有。
-   - 有足夠的空間容納備份集（資料庫加上它的 WAL 的兩倍，再加上二進位檔、`/etc/lcm` 與機密），以及在資料庫旁邊進行還原所需的空間。
+   - 有足夠的空間容納備份集（資料庫加上它的 WAL 的兩倍，再加上二進位檔、`/etc/lcm` 與機密），以及在資料庫旁邊還原所需的空間。
 
    它會拒絕較低的結構，以及 commit 比已安裝二進位檔更舊的建置，除非使用 `--allow-older`，並印出兩個版本。結構相同時以 0 結束，不做任何變更。
 2. **停止** `lcm.service`，並等到它變成 inactive（60 秒）。
@@ -244,7 +353,7 @@ sudo bin/lcm host upgrade
 
 ### 啟動復原
 
-啟動時，LCM 會在寫入與自動化之前復原機器與路由器的操作和維護狀態，然後對帳服務狀態（[services.md](services.md#生命週期狀態與動作)），並在閘門允許時恢復被中斷的 policy run。對帳每分鐘持續進行。被中斷的部署會被記錄下來，而不是假設它已完成。
+啟動時，LCM 會在寫入與自動化之前復原機器與路由器的操作和維護狀態，然後對帳服務狀態（[services.md](services.md#生命週期狀態與動作)），並在閘門允許時恢復被中斷的 policy run。對帳每分鐘持續執行。被中斷的部署會被記錄下來，而不是假設它已完成。
 
 ## 資源使用量
 
@@ -299,13 +408,15 @@ journalctl -u 'lcm-self-update-*' -n 50 --no-pager     # restarts and verificati
 systemctl list-units --failed 'lcm-self-update-*'      # rejected updates; clear with systemctl reset-failed
 ```
 
-只有在已驗證結構相同的更新時，手動只回復二進位檔才適當。對於結構變更或相容性不明的情況，請依[升級](#升級)進行，並還原對應的資料庫與二進位檔。在安全地回復到結構相同的版本之後，從 console 或用 `lcm resource action lcm deploy --version <sha>` 部署對應的 commit，讓 catalog 與實際狀態一致。
+只有在已驗證結構相同的更新時，手動只回復二進位檔才適當。對於結構變更或相容性不明的情況，請依[升級](#升級)操作，並還原對應的資料庫與二進位檔。在安全地回復到結構相同的版本之後，從 console 或用 `lcm resource action lcm deploy --version <sha>` 部署對應的 commit，讓 catalog 與實際狀態一致。
 
 ### 服務
 
 | 症狀 | 原因 | 解法 |
 |---|---|---|
 | 對本機儲存庫的部署以 `fatal: repository ... does not exist` 失敗 | `lcm` 無法存取它：上層目錄 `lcm` 無法搜尋，或檔案無法讀取（例如位於權限為 `0750` 的家目錄底下的儲存庫） | 把儲存庫放在共用位置，例如 `/srv`（[services.md](services.md#來源)） |
+| 服務的輸出無法讀取：控制台區塊指出缺少授權 | 服務是 LCM 沒有部署的 system scope 單元，且單元不在 `components.journal` | 執行區塊顯示的指令 `sudo bin/lcm host journal <unit>`（[services.md](services.md#服務輸出)） |
+| 讀取回應 helper 無法使用 | 沒有安裝 deploy helper，或它比此 build 舊 | `make build && sudo bin/lcm host apply` |
 
 ### 遠端機器
 

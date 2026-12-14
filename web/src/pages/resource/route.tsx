@@ -1,7 +1,7 @@
 import type { ResourceDetail, ServiceRoute } from "../../api/types";
 import { Card, CardGrid, Facts } from "../../components/layout-blocks";
 import { Pill } from "../../components/ui";
-import { formatDateTime } from "../../lib/format";
+import { formatAbsolute } from "../../lib/time";
 import { routeStateView } from "../../lib/status";
 import { s } from "../../strings";
 
@@ -78,7 +78,7 @@ export function RoutePanel({ detail }: { detail: ResourceDetail }) {
       value: (
         <>
           {status.state ? <Pill view={routeStateView(status.state)} title={status.message} /> : s.route.notSent}
-          {status.at && <span className="meta"> · {formatDateTime(status.at)}</span>}
+          {status.at && <span className="meta"> · {formatAbsolute(status.at)}</span>}
           {status.state && !status.current && <div className="meta">{s.route.stale}</div>}
           {status.message && !status.changes.includes(status.message) && <div className="meta">{status.message}</div>}
         </>

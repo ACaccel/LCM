@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { daysAgo } from "../lib/automation";
-import { toLocalInput } from "../lib/format";
+import { toLocalInput } from "../lib/time";
 import { s } from "../strings";
+import { Banner } from "./banner";
 import { Segmented } from "./filter-chips";
 import { Field } from "./ui";
 
@@ -109,9 +110,7 @@ export function RangeSwitch() {
             <input id="range-to" type="datetime-local" value={typed.to} onChange={(e) => setTime("to", e.target.value)} />
           </Field>
           {invalid && (
-            <p className="banner error" role="alert">
-              {s.timeline.rangeInvalid}
-            </p>
+            <Banner tone="bad">{s.timeline.rangeInvalid}</Banner>
           )}
         </div>
       )}

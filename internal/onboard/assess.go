@@ -24,6 +24,7 @@ const (
 	ItemBackup      = "backup"
 	ItemRoute       = "route"
 	ItemControl     = "control"
+	ItemOutput      = "output"
 	ItemSecurity    = "security"
 	ItemMaintenance = "maintenance"
 	ItemPower       = "power"
@@ -69,6 +70,10 @@ const (
 
 // CommandHostAllow is the ID of the one "lcm host allow" command of a plan.
 const CommandHostAllow = "hostAllow"
+
+// CommandJournal is the ID of the "lcm host journal" command that opens the
+// output of a plain system unit.
+const CommandJournal = "journal"
 
 // Item is one management item and its state on this host.
 type Item struct {
@@ -343,11 +348,13 @@ func (a *assessor) service(cfg *model.ServiceConfig) {
 			items = append(items, a.routeItem(routeWanted))
 		}
 		a.serviceItems(items)
+		a.managedOutput(cfg)
 	default:
 		a.control(cfg)
 		if routeWanted || a.hasRoute() {
 			a.serviceItems([]grantItem{a.routeItem(routeWanted)})
 		}
+		a.output(cfg)
 	}
 }
 
@@ -398,6 +405,67 @@ func (a *assessor) control(cfg *model.ServiceConfig) {
 		it.Detail = a.detail("onboard.dockerGroup", "the lcm account must be in the docker group to control containers")
 	case "external":
 		return
+	}
+	a.add(it)
+}
+
+// managedOutput states the output item of a managed service that runs a
+// process. The deploy helper reads the journal of the units it wrote, so the
+// item follows the grant to run the service and has no command of its own.
+func (a *assessor) managedOutput(cfg *model.ServiceConfig) {
+	if !cfg.Runtime("managed").RunsProcess() {
+		return
+	}
+	it := Item{Key: ItemOutput, Via: ViaComponent, State: StateUnknown}
+	for _, run := range a.out.Items {
+		if run.Key == ItemRun {
+			it.State, it.Detail = run.State, run.Detail
+		}
+	}
+	a.add(it)
+}
+
+// output states what reading the service's own output needs. User units and
+// containers are read with the access LCM already has for them; a plain
+// system unit needs the host to list it in components.journal, which root
+// does with "lcm host journal". Services LCM only runs by commands, or does
+// not run at all, have no output to read.
+func (a *assessor) output(cfg *model.ServiceConfig) {
+	it := Item{Key: ItemOutput, Via: ViaNone, State: StateNotRequired}
+	switch a.doc.Spec.Adapter {
+	case "systemd":
+		if cfg.Scope != "user" {
+			a.systemOutput(cfg.Unit)
+			return
+		}
+		it.Detail = a.detail("onboard.output.userUnit", "the journal of "+cfg.Unit+" is read as the lcm account", "unit", cfg.Unit)
+	case "docker", "compose":
+		it.Detail = a.detail("onboard.output.container", "the logs are read with the docker access LCM controls the container with")
+	default:
+		return
+	}
+	a.add(it)
+}
+
+func (a *assessor) systemOutput(unit string) {
+	it := Item{Key: ItemOutput, Via: ViaComponent}
+	listed := a.readErr == nil && slices.Contains(a.cfg.Components.Journal, unit)
+	deployOn := a.cfg.Components.Deploy
+	switch {
+	case a.readErr != nil:
+		it.State = StateUnknown
+	case listed && deployOn:
+		it.State = StateGranted
+		it.Revoke = &Revoke{Kind: "command", Command: hostsetup.JournalCommand(unit, true)}
+	case !deployOn:
+		it.State, it.Detail = StateWaiting, a.disabled("deploy")
+	default:
+		it.State = StateWaiting
+		it.Command = CommandJournal
+		a.out.Commands = append(a.out.Commands, Command{
+			ID: CommandJournal, Line: hostsetup.JournalCommand(unit, false),
+			Items: []string{ItemOutput}, Changes: []string{}, Existing: false,
+		})
 	}
 	a.add(it)
 }

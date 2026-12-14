@@ -38,7 +38,7 @@
 // # Inputs from outside
 //
 // Heartbeat feeds heartbeat checks. IngestAlert accepts webhooks from
-// Alertmanager, Uptime Kuma, Gatus and a generic JSON format (see package
+// Alertmanager and a generic JSON format (see package
 // alert), tracks which alerts are firing and publishes signal.KindAlert when
 // an alert starts or stops firing.
 //

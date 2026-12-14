@@ -17,7 +17,7 @@ Available today:
 Known limits:
 
 - One controller process; there is no HA or multi-user authorization.
-- Remote machines are observed but not controlled. Their control, cloud VMs and other resource types are in the [roadmap](docs/roadmap.md), as are services that keep their own root helper.
+- Remote machines are observed but not controlled. Their control and other resource types are in the [roadmap](docs/roadmap.md), as are services that keep their own root helper.
 - Machine power is off by default and needs a separately installed restricted helper.
 
 ## Quick start
@@ -35,10 +35,6 @@ bin/lcm serve                    # http://127.0.0.1:7800, data in ./data
 3. For the CLI and scripts, create a token under *Settings > API and integrations*, or run `bin/lcm token create --name cli > token && chmod 600 token` ([cli.md](docs/cli.md#connection-and-authentication)).
 
 To run LCM on a real host, follow [docs/install.md](docs/install.md).
-
-### Development
-
-`make check` runs the format check, vet, golangci-lint, `go test -race` and, when Node is installed, the console checks (`make web-check`). `make web` builds the console into `internal/webui/dist`. To work on the console, start `bin/lcm serve`, then run `cd web && npm ci && npm run dev` (`http://127.0.0.1:5173`, proxying `/api`; set `LCM_DEV_API` when the server listens elsewhere). After changing `internal/api/openapi.yaml`, run `npm run gen:api` in `web/` and commit `web/src/api/schema.d.ts`. See [architecture.md](docs/architecture.md#console-build).
 
 ## Documentation
 

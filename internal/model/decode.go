@@ -31,7 +31,7 @@ func Decode(data []byte) (Document, error) {
 	switch head.APIVersion {
 	case APIVersion:
 	case APIVersionV1:
-		return nil, Issues{{Path: "apiVersion", Message: fmt.Sprintf("%s documents are no longer accepted; convert them to %s with \"lcm convert\"", APIVersionV1, APIVersion)}}
+		return nil, Issues{{Path: "apiVersion", Message: fmt.Sprintf("%s documents are no longer accepted; the apiVersion must be %q", APIVersionV1, APIVersion)}}
 	default:
 		return nil, Issues{{Path: "apiVersion", Message: fmt.Sprintf("must be %q", APIVersion)}}
 	}

@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { formatDateTime } from "../lib/format";
+import { formatFull } from "../lib/time";
 import { s } from "../strings";
 import { Duration, Time } from "./time";
 
@@ -12,7 +12,7 @@ describe("Time", () => {
     render(<Time at={at} now={NOW} />);
     const node = screen.getByText(s.relative.minutes(12));
     expect(node.tagName).toBe("TIME");
-    expect(node.getAttribute("title")).toBe(formatDateTime(at));
+    expect(node.getAttribute("title")).toBe(formatFull(at));
     expect(node.getAttribute("datetime")).toBe(at);
   });
 

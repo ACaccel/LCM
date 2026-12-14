@@ -3,7 +3,7 @@ import type { ResourceDetail } from "../../api/types";
 import { Card } from "../../components/card";
 import { Fold } from "../../components/fold";
 import { Tag } from "../../components/ui";
-import { formatDateTime } from "../../lib/format";
+import { formatAbsolute } from "../../lib/time";
 import { dashboardUrl } from "../../lib/yamldoc";
 import { s } from "../../strings";
 
@@ -71,8 +71,8 @@ export function TechnicalDetails({ detail }: { detail: ResourceDetail }) {
           },
         ]
       : []),
-    { label: s.resource.configVersion, value: `${s.config.version(detail.version)}${s.punct.list}${formatDateTime(detail.updatedAt)}${s.punct.list}${detail.updatedBy.name}` },
-    { label: s.resource.created, value: formatDateTime(detail.createdAt) },
+    { label: s.resource.configVersion, value: `${s.config.version(detail.version)}${s.punct.list}${formatAbsolute(detail.updatedAt)}${s.punct.list}${detail.updatedBy.name}` },
+    { label: s.resource.created, value: formatAbsolute(detail.createdAt) },
     ...(detail.service?.route?.siteSha256 ? [{ label: s.resource.siteSha256, value: <code>{detail.service.route.siteSha256}</code> }] : []),
   ];
   return (

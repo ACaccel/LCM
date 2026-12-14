@@ -13,7 +13,7 @@ import { StatusBadge } from "../../components/status-badge";
 import { Time } from "../../components/time";
 import { ErrorBox, Field, Spinner } from "../../components/ui";
 import { useTick } from "../../hooks";
-import { toLocalInput } from "../../lib/format";
+import { toLocalInput } from "../../lib/time";
 import { translate } from "../../lib/messages";
 import { sec, secLabels } from "../../strings";
 import { IncidentDrawer } from "./incident-drawer";
@@ -75,11 +75,11 @@ export function DrawerHost() {
 }
 
 /** Incidents waiting for handling, from the server's attention list, each with the button that opens the drawer. */
-export function PendingIncidents({ machineId, title, note }: { machineId: string; title: string; note?: ReactNode }) {
+export function PendingIncidents({ machineId, service, title, note }: { machineId: string; service?: string; title: string; note?: ReactNode }) {
   const q = useQuery(attentionQuery());
   const drawer = useDrawerParam("incident");
   const machines = useMachines();
-  const items = pendingIncidents(q.data?.items, machineId);
+  const items = pendingIncidents(q.data?.items, machineId, service);
   if (q.isPending) return <Spinner />;
   if (q.isError) return <ErrorBox error={q.error} onRetry={() => void q.refetch()} />;
   if (items.length === 0) return null;
@@ -111,7 +111,9 @@ export function PendingIncidents({ machineId, title, note }: { machineId: string
 /**
  * The records of the last week, grouped per condition, with the quick filters
  * and the advanced popover. One component for the area (every machine) and
- * for one machine or one service: only the filter differs.
+ * for one machine or one service: only the filter differs. A condition whose
+ * latest incident waits for handling is listed once, in the pending card
+ * above, so it is left out here.
  */
 export function RecentIncidents({ machineId, service, title = sec.incidents.recordsTitle }: { machineId: string; service?: string; title?: string }) {
   const [params, setParams] = useSearchParams();
@@ -125,10 +127,12 @@ export function RecentIncidents({ machineId, service, title = sec.incidents.reco
   const grace = useGraceSeconds();
   const machines = useMachines();
   const drawer = useDrawerParam("incident");
+  const attention = useQuery(attentionQuery());
+  const pending = new Set(pendingIncidents(attention.data?.items, "").map((item) => item.ref));
 
   // Firing conditions first, then the most recently active.
   const groups = (q.data ?? [])
-    .filter((g) => matchesFilter(g, filter))
+    .filter((g) => matchesFilter(g, filter) && !pending.has(g.latest.id))
     .sort((a, b) => Number(b.firing > 0) - Number(a.firing > 0) || Date.parse(b.latest.updatedAt) - Date.parse(a.latest.updatedAt));
   const important = groups.filter((g) => groupTag(g) === "important").length;
   const routine = groups.length - important;

@@ -18,9 +18,12 @@ import (
 	"github.com/ACaccel/lcm/internal/monitor/alert"
 	"github.com/ACaccel/lcm/internal/resource"
 	rt "github.com/ACaccel/lcm/internal/runtime"
+	"github.com/ACaccel/lcm/internal/secret"
+	"github.com/ACaccel/lcm/internal/secretadmin"
 	"github.com/ACaccel/lcm/internal/security"
 	"github.com/ACaccel/lcm/internal/securityhost"
 	"github.com/ACaccel/lcm/internal/state"
+	"github.com/ACaccel/lcm/internal/sysnotify"
 	"github.com/ACaccel/lcm/internal/trigger"
 )
 
@@ -61,13 +64,43 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error, extra m
 			details(map[string]any{"resource": impact.Impact.Resource, "action": impact.Action, "impact": d}))
 	case errors.As(err, &helper):
 		failHelper(w, helper, details)
+	case errors.Is(err, secretadmin.ErrProtected):
+		var prot *secretadmin.ProtectedError
+		d := map[string]any{}
+		if errors.As(err, &prot) {
+			d["settings"] = prot.Settings
+		}
+		writeError(w, http.StatusForbidden, codeSecretProtected,
+			"this secret is named by the server's configuration and can only be changed on the host", details(d))
+	case errors.Is(err, secretadmin.ErrInUse):
+		var use *secretadmin.InUseError
+		refs := []secretRefDTO{}
+		if errors.As(err, &use) {
+			for _, r := range use.Refs {
+				refs = append(refs, secretRefDTO{Kind: r.Kind, Name: r.Name})
+			}
+		}
+		writeError(w, http.StatusConflict, codeSecretInUse,
+			"documents still name this secret; delete it with force to remove it anyway", details(map[string]any{"usedBy": refs}))
+	case errors.Is(err, secret.ErrEnvironment):
+		writeError(w, http.StatusConflict, codeSecretEnvironment,
+			"this secret is provided by the server's environment and cannot be changed here", details(nil))
+	case errors.Is(err, secret.ErrNotRegular):
+		writeError(w, http.StatusConflict, codeConflict,
+			"the secrets directory holds something other than a regular file under this name; remove it on the host", details(nil))
+	case errors.Is(err, secret.ErrInvalidValue):
+		d := model.Issues{{Path: "value", Message: "a secret value is 1 to 16384 bytes of text"}}
+		writeError(w, http.StatusUnprocessableEntity, codeValidation, "validation failed",
+			details(map[string]any{"issues": issuesBody(d)}))
+	case errors.Is(err, secret.ErrNotFound):
+		writeError(w, http.StatusNotFound, codeNotFound, "secret not found", details(nil))
 	case errors.Is(err, securityhost.ErrConflict):
 		writeError(w, http.StatusConflict, codeConflict, publicMessage(err), details(nil))
 	case errors.Is(err, securityhost.ErrUnavailable):
 		writeError(w, http.StatusServiceUnavailable, codeUnavailable, publicMessage(err), details(nil))
 	case errors.Is(err, securityhost.ErrNotFound):
 		writeError(w, http.StatusNotFound, codeNotFound, publicMessage(err), details(nil))
-	case errors.Is(err, security.ErrVersionConflict):
+	case errors.Is(err, security.ErrVersionConflict), errors.Is(err, sysnotify.ErrVersionConflict):
 		writeError(w, http.StatusConflict, codeVersionConflict, publicMessage(err), details(nil))
 	case errors.Is(err, security.ErrTestRate):
 		w.Header().Set("Retry-After", "300")

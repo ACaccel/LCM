@@ -1,7 +1,7 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
-import { runsQuery } from "../api/queries";
+import { resourcePoliciesQuery, runsQuery } from "../api/queries";
 import type { PolicySummary, RunStatus, RunSummary } from "../api/types";
 import { Card } from "../components/card";
 import { useDrawerParam } from "../components/drawer";
@@ -15,7 +15,7 @@ import { useNow } from "../hooks";
 import { daysAgo, runOutcome, triggerText } from "../lib/automation";
 import { foldRuns } from "../lib/fold";
 import type { RunGroup } from "../lib/fold";
-import { formatTime } from "../lib/format";
+import { formatAbsolute } from "../lib/time";
 import { s } from "../strings";
 import { useLocks } from "./locks";
 import { RunDrawer } from "./run-drawer";
@@ -66,10 +66,20 @@ function Took({ run, now }: { run: RunSummary; now: number }) {
   return ACTIVE.has(run.status) ? <Duration ms={now - started} ongoing /> : <span className="muted">{DASH}</span>;
 }
 
+/**
+ * The policies that concern a resource (they act on it, or a trigger listens to it), or null without a
+ * resource filter. The runs endpoint filters by policy only, so a resource is answered through its policies.
+ */
+function useResourcePolicies(resource: string): { names: ReadonlySet<string> | null; pending: boolean } {
+  const q = useQuery({ ...resourcePoliciesQuery(resource), enabled: resource !== "" });
+  const names = useMemo(() => (resource === "" ? null : new Set((q.data ?? []).filter((p) => p.relation).map((p) => p.name))), [resource, q.data]);
+  return { names, pending: resource !== "" && q.isPending };
+}
+
 /** How many runs a chip would show, counted on the first page of the status query. */
-function useCount(policy: string, statuses: readonly RunStatus[], since: number | undefined): number {
+function useCount(policy: string, statuses: readonly RunStatus[], since: number | undefined, names: ReadonlySet<string> | null): number {
   const q = useInfiniteQuery(runsQuery({ policy: policy || undefined, status: [...statuses] }));
-  const items = q.data?.pages[0]?.items ?? [];
+  const items = (q.data?.pages[0]?.items ?? []).filter((r) => !names || names.has(r.policy));
   return since === undefined ? items.length : items.filter((r) => Date.parse(r.createdAt) >= since).length;
 }
 
@@ -123,9 +133,9 @@ function GroupRow({ group, policies, open, onToggle }: { group: RunGroup; polici
         <div className="sub">{s.runs.streakHint}</div>
       </td>
       <td title={triggerOf(policies, newest)}>
-        {formatTime(oldest.createdAt)}
+        {formatAbsolute(oldest.createdAt)}
         {s.punct.range.trim()}
-        {formatTime(newest.createdAt)}
+        {formatAbsolute(newest.createdAt)}
       </td>
       <td className="right">
         <span className="muted">{DASH}</span>
@@ -146,6 +156,8 @@ export function RunsTab({ policies }: { policies: readonly PolicySummary[] }) {
   const drawer = useDrawerParam("run");
   const locks = useLocks();
   const policy = params.get("policy") ?? "";
+  const resource = params.get("resource") ?? "";
+  const related = useResourcePolicies(resource);
   const status = STATUSES.filter((st) => params.getAll("status").includes(st));
   const rawRange = params.get("range") ?? "";
   const range: Range = rawRange in RANGES ? (rawRange as Range) : "today";
@@ -163,12 +175,15 @@ export function RunsTab({ policies }: { policies: readonly PolicySummary[] }) {
     if (hasNextPage && !isFetchingNextPage && !reached && pageCount < RANGE_PAGES) void fetchNextPage();
   }, [hasNextPage, isFetchingNextPage, reached, pageCount, fetchNextPage]);
 
-  const rows = useMemo(() => loaded.filter((r) => Date.parse(r.createdAt) >= since || ACTIVE.has(r.status)), [loaded, since]);
+  const rows = useMemo(
+    () => loaded.filter((r) => (!related.names || related.names.has(r.policy)) && (Date.parse(r.createdAt) >= since || ACTIVE.has(r.status))),
+    [loaded, since, related.names],
+  );
   const groups = useMemo(() => foldRuns(rows), [rows]);
   const now = useNow(rows.some((r) => ACTIVE.has(r.status)));
-  const failedCount = useCount(policy, FAILED, since);
-  const runningCount = useCount(policy, RUNNING, undefined);
-  const waitingCount = useCount(policy, WAITING, undefined);
+  const failedCount = useCount(policy, FAILED, since, related.names);
+  const runningCount = useCount(policy, RUNNING, undefined, related.names);
+  const waitingCount = useCount(policy, WAITING, undefined, related.names);
 
   // The order the drawer steps through: what the list shows, with opened groups unfolded.
   const order = groups.flatMap((g) => (g.runs.length > 1 && !expanded.has(g.key) ? [g.runs[0]!.id] : g.runs.map((r) => r.id)));
@@ -202,8 +217,8 @@ export function RunsTab({ policies }: { policies: readonly PolicySummary[] }) {
     { value: "running", label: s.runs.chips.running, count: runningCount },
     { value: "waiting", label: s.runs.chips.waiting, count: waitingCount },
   ];
-  const noRuns = q.data && groups.length === 0 && !hasNextPage;
-  const filtered = policy !== "" || status.length > 0;
+  const noRuns = q.data && !related.pending && groups.length === 0 && !hasNextPage;
+  const filtered = policy !== "" || resource !== "" || status.length > 0;
 
   return (
     <>
@@ -259,7 +274,15 @@ export function RunsTab({ policies }: { policies: readonly PolicySummary[] }) {
           />
         }
       />
-      {q.isPending && <Spinner />}
+      {resource !== "" && (
+        <p className="muted small">
+          {s.runs.forResource(resource)}{" "}
+          <button type="button" className="btn link small" onClick={() => update((next) => next.delete("resource"))}>
+            {s.runs.clearResource}
+          </button>
+        </p>
+      )}
+      {(q.isPending || related.pending) && <Spinner />}
       <ErrorBox error={q.error} onRetry={() => void q.refetch()} />
       {noRuns ? (
         <EmptyState title={filtered || loaded.length > 0 ? s.runs.empty : s.runs.emptyNone} hint={filtered || loaded.length > 0 ? undefined : s.runs.emptyHint} />

@@ -55,8 +55,16 @@ func (a *app) newFlagSet(name string) (*flag.FlagSet, *config.Config, error) {
 }
 
 func (a *app) admin(ctx context.Context, args []string) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "restore":
+			return a.adminRestore(ctx, args[1:])
+		case "backups":
+			return a.adminBackups(args[1:])
+		}
+	}
 	if len(args) == 0 || args[0] != "set-password" {
-		return usagef("admin: expected subcommand set-password")
+		return usagef("admin: expected subcommand set-password, restore or backups")
 	}
 	fs, cfg, err := a.newFlagSet("admin set-password")
 	if err != nil {

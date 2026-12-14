@@ -556,3 +556,111 @@ func TestDurableKonataKeyAndRedirectIsolation(t *testing.T) {
 		t.Fatal("bearer key followed relay redirect")
 	}
 }
+
+// fakeSystem records what the system target queues.
+type fakeSystem struct {
+	mu         sync.Mutex
+	configured bool
+	notices    []notify.SystemNotice
+}
+
+func (f *fakeSystem) Configured() bool { return f.configured }
+
+func (f *fakeSystem) Notify(_ context.Context, n notify.SystemNotice) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.notices = append(f.notices, n)
+	return nil
+}
+
+func systemEnv(t *testing.T, sys *fakeSystem) env {
+	t.Helper()
+	h := enginetest.New(t)
+	s := newStub(t)
+	notify.Register(h.Registry, notify.Deps{Client: s.Client(), Secrets: secrets{}, System: sys})
+	return env{h: h, e: h.Open(), stub: s}
+}
+
+const systemPolicy = `
+    - { id: start, type: trigger.manual, next: { out: [say] } }
+    - id: say
+      type: notify
+      props:
+        target: system
+        title: "{{ trigger.title }}"
+        message: "{{ trigger.text }}"
+        status: failed
+        stateKey: ignored
+        link: https://example.com/ignored
+        stages: [{ label: CI, state: failed }]
+`
+
+func TestSystemTargetQueuesThroughTheSystemChannels(t *testing.T) {
+	sys := &fakeSystem{configured: true}
+	x := systemEnv(t, sys)
+	x.h.Deploy(x.e, policy("s", systemPolicy))
+	id := x.h.Start(x.e, "s", map[string]any{"title": "web", "text": "it broke"})
+	v := x.h.Wait(x.e, id)
+	if v.Status != engine.RunSucceeded {
+		t.Fatalf("status = %s (%s)", v.Status, v.Error)
+	}
+	n, _ := v.Node("say")
+	out := n.Output.(map[string]any)
+	if out["sent"] != true || out["target"] != "system" {
+		t.Fatalf("output = %v", out)
+	}
+	if len(sys.notices) != 1 {
+		t.Fatalf("notices = %+v", sys.notices)
+	}
+	got := sys.notices[0]
+	if got.Key != id+"/say" || got.Policy != "s" || got.RunID != id || got.Title != "web" || got.Message != "it broke" || got.Status != "failed" {
+		t.Fatalf("notice = %+v", got)
+	}
+	// Nothing went to a destination of the policy's own.
+	if reqs := x.stub.requests(); len(reqs) != 0 {
+		t.Fatalf("requests = %+v", reqs)
+	}
+}
+
+func TestSystemTargetWithoutAChannelReportsThatNothingWasSent(t *testing.T) {
+	for name, sys := range map[string]notify.SystemSender{"none configured": &fakeSystem{}, "no sender": nil} {
+		t.Run(name, func(t *testing.T) {
+			h := enginetest.New(t)
+			notify.Register(h.Registry, notify.Deps{Secrets: secrets{}, System: sys})
+			e := h.Open()
+			h.Deploy(e, policy("s", systemPolicy))
+			v := h.Wait(e, h.Start(e, "s", map[string]any{"title": "t", "text": "m"}))
+			n, _ := v.Node("say")
+			out, _ := n.Output.(map[string]any)
+			if v.Status != engine.RunSucceeded || out["sent"] != false || out["target"] != "system" {
+				t.Fatalf("status %s output %v", v.Status, out)
+			}
+		})
+	}
+}
+
+func TestSystemTargetRefusesADestinationOfItsOwn(t *testing.T) {
+	sys := &fakeSystem{configured: true}
+	x := systemEnv(t, sys)
+	// Known at deploy time: refused there.
+	doc := policy("s", `
+    - { id: start, type: trigger.manual, next: { out: [say] } }
+    - id: say
+      type: notify
+      props: { target: system, url: "https://example.com/x", message: hello }
+`)
+	if _, err := x.e.Validate(x.h.Ctx, []byte(doc)); err == nil || !strings.Contains(err.Error(), "do not apply") {
+		t.Fatalf("validate: %v", err)
+	}
+	// Decided while running: the node fails and sends nothing.
+	x.h.Deploy(x.e, policy("s", `
+    - { id: start, type: trigger.manual, next: { out: [say] } }
+    - id: say
+      type: notify
+      props: { target: system, urlSecret: "{{ trigger.secret }}", message: hello }
+`))
+	v := x.h.Wait(x.e, x.h.Start(x.e, "s", map[string]any{"secret": "discord-hook"}))
+	if v.Status != engine.RunFailed || len(sys.notices) != 0 {
+		t.Fatalf("status %s notices %v", v.Status, sys.notices)
+	}
+}

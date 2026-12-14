@@ -22,9 +22,9 @@ func TestChecksHeartbeatAndSeries(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	checks := x.call("GET", v1+"/resources/web/checks", nil).want(http.StatusOK).obj()
+	checks := x.call("GET", v1+"/resources/web", nil).want(http.StatusOK).obj()
 	list := checks["checks"].([]any)
-	if checks["health"] != "unknown" || len(list) != 2 {
+	if len(list) != 2 {
 		t.Fatalf("checks = %v", checks)
 	}
 	first := list[0].(map[string]any)
@@ -45,12 +45,11 @@ func TestChecksHeartbeatAndSeries(t *testing.T) {
 	if err := x.app.Monitor.Flush(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	checks = x.call("GET", v1+"/resources/web/checks", nil).want(http.StatusOK).obj()
-	beat := checks["checks"].([]any)[0].(map[string]any)
+	detail := x.call("GET", v1+"/resources/web", nil).want(http.StatusOK).obj()
+	beat := detail["checks"].([]any)[0].(map[string]any)
 	if beat["status"] != "up" || beat["message"] != "heartbeat received" || beat["lastResult"] == nil {
 		t.Fatalf("beat after heartbeat = %v", beat)
 	}
-	detail := x.call("GET", v1+"/resources/web", nil).obj()
 	if len(detail["checks"].([]any)) != 2 {
 		t.Fatalf("service detail checks = %v", detail["checks"])
 	}
@@ -67,7 +66,6 @@ func TestChecksHeartbeatAndSeries(t *testing.T) {
 	x.call("GET", v1+"/resources/web/checks/beat/series?from=yesterday", nil).wantError(http.StatusBadRequest, "bad_request")
 	x.call("GET", v1+"/resources/web/checks/beat/series?points=0", nil).wantError(http.StatusBadRequest, "bad_request")
 	x.call("GET", v1+"/resources/web/checks/ghost/series", nil).wantError(http.StatusNotFound, "not_found")
-	x.call("GET", v1+"/resources/ghost/checks", nil).wantError(http.StatusNotFound, "not_found")
 
 	for _, w := range []string{"", "24h", "7d", "30d"} {
 		path := v1 + "/resources/web/summary"
@@ -80,24 +78,6 @@ func TestChecksHeartbeatAndSeries(t *testing.T) {
 		}
 	}
 	x.call("GET", v1+"/resources/web/summary?window=5y", nil).wantError(http.StatusBadRequest, "bad_request")
-
-	// A service without checks has empty results rather than an error.
-	x.createService(serviceDoc("plain", ""))
-	empty := x.call("GET", v1+"/resources/plain/checks", nil).want(http.StatusOK).obj()
-	if len(empty["checks"].([]any)) != 0 || empty["health"] != "unknown" {
-		t.Fatalf("plain checks = %v", empty)
-	}
-
-	types := x.call("GET", v1+"/check-types", nil).want(http.StatusOK).items()
-	seen := map[string]bool{}
-	for _, ty := range types {
-		seen[ty["type"].(string)] = true
-	}
-	for _, want := range []string{"http", "tcp", "tls", "systemd", "docker", "command", "heartbeat", "prometheus"} {
-		if !seen[want] {
-			t.Errorf("check type %s missing from %v", want, types)
-		}
-	}
 }
 
 func TestAlertIngestAndList(t *testing.T) {

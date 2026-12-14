@@ -1,5 +1,5 @@
 import type { ResourceSummary } from "../../api/types";
-import { startOfDay } from "../../lib/format";
+import { startOfDay } from "../../lib/time";
 import { factsOfSummary, resourceState } from "../../lib/resource-status";
 import { healthView, stateView } from "../../lib/status";
 import type { StatusView } from "../../lib/status";

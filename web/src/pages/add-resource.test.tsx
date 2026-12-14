@@ -225,7 +225,7 @@ describe("AddResourceDialog", () => {
       expect(JSON.parse(enroll[0]?.body ?? "{}")).toEqual({ security: true });
 
       reported = true;
-      expect(await screen.findByText("已連線", undefined, { timeout: 5000 })).toBeTruthy();
+      expect(await screen.findByText("線上", undefined, { timeout: 5000 })).toBeTruthy();
       await userEvent.click(screen.getByRole("button", { name: "前往機器頁" }));
       expect(onClose).toHaveBeenCalled();
       expect(await screen.findByText("config tab")).toBeTruthy();

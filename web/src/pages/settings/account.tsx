@@ -8,7 +8,11 @@ import { ErrorBox, Field, Tag } from "../../components/ui";
 import { locale, localeNames, locales, storeLocale } from "../../i18n/locale";
 import type { Locale } from "../../i18n/locale";
 import { s } from "../../strings";
+import { Banner } from "../../components/banner";
 import { CopyButton } from "./copy-button";
+import { ChangePasswordDialog } from "./password";
+import { SelfBackupsCard } from "./self-backups";
+import { SessionsCard } from "./sessions";
 
 /**
  * The display language of this browser as one setting row; changing it
@@ -64,7 +68,7 @@ export function LanguageSetting({ reload = () => window.location.reload() }: { r
                 ))}
               </select>
             </Field>
-            {refused && <p className="banner error">{s.settings.accountPanel.languageStorageError}</p>}
+            {refused && <Banner tone="bad">{s.settings.accountPanel.languageStorageError}</Banner>}
           </div>
         </Dialog>
       )}
@@ -72,11 +76,40 @@ export function LanguageSetting({ reload = () => window.location.reload() }: { r
   );
 }
 
-/** Who is signed in, the display language, and where the password is changed. The console is dark only, so there is no theme row. */
+/** The password row: changing it happens in a dialog; the command stays as the way back when it is lost. */
+function PasswordSettings() {
+  const [editing, setEditing] = useState(false);
+  return (
+    <>
+      <SettingRow
+        label={s.settings.accountPanel.passwordTitle}
+        value={<span className="set-note">{s.settings.accountPanel.passwordHelp}</span>}
+        action={
+          <button type="button" className="btn" onClick={() => setEditing(true)}>
+            {s.settings.accountPanel.changePassword}
+          </button>
+        }
+      />
+      <SettingRow
+        label={s.settings.accountPanel.recoveryTitle}
+        value={
+          <>
+            <code>{s.settings.accountPanel.passwordCommand}</code>
+            <span className="set-note">{s.settings.accountPanel.recoveryHelp}</span>
+          </>
+        }
+        action={<CopyButton text={s.settings.accountPanel.passwordCommand} label={s.settings.accountPanel.copyCommand} />}
+      />
+      {editing && <ChangePasswordDialog onClose={() => setEditing(false)} />}
+    </>
+  );
+}
+
+/** Who is signed in, the display language, the password, the sessions of the account and LCM's own backups. The console is dark only, so there is no theme row. */
 export function AccountPanel() {
   const me = useQuery(meQuery());
   return (
-    <div className="set-narrow">
+    <div className="set-narrow set-stack">
       <ErrorBox error={me.error} onRetry={() => void me.refetch()} />
       <Card flush>
         {me.data && (
@@ -90,17 +123,10 @@ export function AccountPanel() {
           />
         )}
         <LanguageSetting />
-        <SettingRow
-          label={s.settings.accountPanel.passwordTitle}
-          value={
-            <>
-              <code>{s.settings.accountPanel.passwordCommand}</code>
-              <span className="set-note">{s.settings.accountPanel.passwordHelp}</span>
-            </>
-          }
-          action={<CopyButton text={s.settings.accountPanel.passwordCommand} label={s.settings.accountPanel.copyCommand} />}
-        />
+        <PasswordSettings />
       </Card>
+      <SessionsCard />
+      <SelfBackupsCard />
     </div>
   );
 }

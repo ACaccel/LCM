@@ -12,7 +12,7 @@ import type { TimeRange } from "../components/range-switch";
 import { StatusBadge } from "../components/status-badge";
 import { Time } from "../components/time";
 import { ErrorBox, Spinner, Tag } from "../components/ui";
-import { formatDateTime } from "../lib/format";
+import { formatAbsolute } from "../lib/time";
 import { dayLabel, localDay } from "../lib/timeline";
 import { s, sec } from "../strings";
 
@@ -49,7 +49,7 @@ function AlertDrawer({ alert, onClose, onPrevious, onNext }: { alert: Alert; onC
     <Drawer
       title={alert.name}
       status={<AlertStatus alert={alert} />}
-      subtitle={[formatDateTime(alert.startedAt), alert.source].join(" · ")}
+      subtitle={[formatAbsolute(alert.startedAt), alert.source].join(" · ")}
       onClose={onClose}
       onPrevious={onPrevious}
       onNext={onNext}
@@ -69,13 +69,13 @@ function AlertDrawer({ alert, onClose, onPrevious, onNext }: { alert: Alert; onC
         <dt>{s.timeline.resource}</dt>
         <dd>{alert.resource ? <Link to={`/resources/${encodeURIComponent(alert.resource)}`}>{alert.resource}</Link> : <span className="muted">{s.alerts.unmapped}</span>}</dd>
         <dt>{s.alerts.drawer.started}</dt>
-        <dd>{formatDateTime(alert.startedAt)}</dd>
+        <dd>{formatAbsolute(alert.startedAt)}</dd>
         <dt>{s.alerts.drawer.updated}</dt>
-        <dd>{formatDateTime(alert.updatedAt)}</dd>
+        <dd>{formatAbsolute(alert.updatedAt)}</dd>
         {alert.resolvedAt && (
           <>
             <dt>{s.alerts.drawer.resolved}</dt>
-            <dd>{formatDateTime(alert.resolvedAt)}</dd>
+            <dd>{formatAbsolute(alert.resolvedAt)}</dd>
           </>
         )}
       </dl>

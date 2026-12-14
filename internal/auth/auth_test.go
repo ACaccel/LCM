@@ -463,3 +463,24 @@ func TestActorName(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckPasswordAsksForTheCurrentPassword(t *testing.T) {
+	svc, _ := newService(t)
+	ctx := auth.WithActor(context.Background(), auth.CLI)
+	if _, err := svc.SetPassword(ctx, "admin", testPassword); err != nil {
+		t.Fatal(err)
+	}
+	_, _, user, err := svc.Login(ctx, "admin", testPassword, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := svc.CheckPassword(ctx, user.ID, testPassword); err != nil || !ok {
+		t.Fatalf("right password = %v, %v", ok, err)
+	}
+	if ok, err := svc.CheckPassword(ctx, user.ID, "wrong password"); err != nil || ok {
+		t.Fatalf("wrong password = %v, %v", ok, err)
+	}
+	if ok, err := svc.CheckPassword(ctx, user.ID+99, testPassword); err != nil || ok {
+		t.Fatalf("unknown user = %v, %v", ok, err)
+	}
+}

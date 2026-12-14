@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -95,19 +94,4 @@ func (p machinePower) Submit(ctx context.Context, r machine.PowerRequest) (machi
 }
 func (p machinePower) Query(ctx context.Context, r machine.PowerRequest) (machine.Receipt, error) {
 	return p.call(ctx, power.Query, r)
-}
-
-// lockController refuses a second serve process using the same state directory.
-// The lock file is retained so an inode replacement cannot split ownership.
-func lockController(dir string) (*os.File, error) {
-	fd, err := syscall.Open(filepath.Join(dir, "controller.lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	f := os.NewFile(uintptr(fd), "controller.lock")
-	if err = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		_ = f.Close()
-		return nil, errors.New("another controller is using this data directory")
-	}
-	return f, nil
 }

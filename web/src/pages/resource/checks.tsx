@@ -1,5 +1,6 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { Link } from "react-router";
 import { seriesQuery, summaryQuery } from "../../api/queries";
 import type { CheckStatus } from "../../api/types";
 import { RANGE_MS } from "../../components/chart";
@@ -11,7 +12,8 @@ import { Segmented } from "../../components/filter-chips";
 import { StatusBadge } from "../../components/status-badge";
 import { Time } from "../../components/time";
 import { ErrorBox, Spinner } from "../../components/ui";
-import { formatDuration, formatUptime } from "../../lib/format";
+import { formatUptime } from "../../lib/format";
+import { formatSpan, formatWhen } from "../../lib/time";
 import { translate } from "../../lib/messages";
 import { bucketUptime, latencyStats, mergeSeries, overallUptime } from "../../lib/series";
 import { checkView } from "../../lib/status";
@@ -27,12 +29,22 @@ function checkTarget(c: CheckStatus, props: Record<string, unknown> | undefined)
   return target ? `${typeName(c.type)}${s.punct.list}${target}` : typeName(c.type);
 }
 
+/** An empty body or an empty JSON object is what a heartbeat without a message leaves behind; it says nothing to show. */
+const EMPTY_PAYLOAD = /^(\{\s*\}|null|\[\s*\])?$/;
+
+/** What a check last said. A heartbeat that carried no message of its own says when it arrived. */
+export function checkResult(c: Pick<CheckStatus, "type" | "status" | "message" | "messageDetail" | "lastResult">): string {
+  const text = (translate(c.messageDetail) || c.message).trim();
+  if (c.type === "heartbeat" && EMPTY_PAYLOAD.test(text)) return c.lastResult ? s.rd.checks.heartbeatLast(formatWhen(c.lastResult)) : "";
+  return text;
+}
+
 /**
  * The checks of a service as one card: the combined availability strip of
  * the chosen range, then one row per check with its result, response time,
  * availability over the range and when it last ran.
  */
-export function ChecksCard({ resource, checks, props }: { resource: string; checks: readonly CheckStatus[]; props: Record<string, Record<string, unknown> | undefined> }) {
+export function ChecksCard({ resource, checks, props, outputTo }: { resource: string; checks: readonly CheckStatus[]; props: Record<string, Record<string, unknown> | undefined>; outputTo?: string }) {
   const [range, setRange] = useState<RangeKey>("24h");
   const series = useQueries({ queries: checks.map((c) => seriesQuery(resource, c.name, RANGE_MS[range], range === "24h" ? 96 : 120)) });
   const summary = useQuery(summaryQuery(resource, WINDOW[range]));
@@ -66,7 +78,6 @@ export function ChecksCard({ resource, checks, props }: { resource: string; chec
           {checks.map((c) => {
             const view = checkView(c);
             const stat = summary.data?.checks[c.name];
-            const message = translate(c.messageDetail) || c.message;
             return (
               <tr key={c.name} className={c.status === "down" ? "sel" : undefined}>
                 <td className="st-col">
@@ -79,8 +90,8 @@ export function ChecksCard({ resource, checks, props }: { resource: string; chec
                     {!c.critical && `${s.punct.list}${s.checks.nonCritical}`}
                   </div>
                 </td>
-                <td>{message}</td>
-                <td className="right">{c.status === "up" && !c.stale && c.lastLatencyMs > 0 ? formatDuration(c.lastLatencyMs) : "—"}</td>
+                <td>{checkResult(c)}</td>
+                <td className="right">{c.status === "up" && !c.stale && c.lastLatencyMs > 0 ? formatSpan(c.lastLatencyMs) : "—"}</td>
                 <td className="right">{stat && stat.count > 0 ? formatUptime(stat.uptime, stat.count) : "—"}</td>
                 <td className="right small muted">
                   <Time at={c.lastResult} />
@@ -90,6 +101,11 @@ export function ChecksCard({ resource, checks, props }: { resource: string; chec
           })}
         </tbody>
       </table>
+      {failing > 0 && outputTo && (
+        <p className="rd-checks-output small">
+          <Link to={outputTo}>{s.rd.output.toOutput} →</Link>
+        </p>
+      )}
     </Card>
   );
 }
@@ -125,9 +141,9 @@ export function LatencyCard({ resource, checks }: { resource: string; checks: re
         <div className="stack">
           {stats && q.data.points.length > 0 && (
             <p className="muted small">
-              {s.checks.avg} {formatDuration(stats.avg)}
+              {s.checks.avg} {formatSpan(stats.avg)}
               {s.punct.list}
-              {s.checks.max} {formatDuration(stats.max)}
+              {s.checks.max} {formatSpan(stats.max)}
               {s.punct.list}
               {s.checks.uptime} {formatUptime(overallUptime(q.data.points), q.data.points.reduce((n, p) => n + p.count, 0))}
             </p>

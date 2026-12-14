@@ -164,28 +164,3 @@ func (m *Manager) IngestTrafficFor(ctx context.Context, machineID string, v Traf
 	}
 	return receipt, err
 }
-
-// TrafficHistory returns typed minute windows newest-first by receipt id.
-func (m *Manager) TrafficHistory(ctx context.Context, before int64, limit int) ([]TrafficRecord, error) {
-	if limit < 1 || limit > 501 {
-		return nil, invalidConfig("traffic page size")
-	}
-	rows, err := m.cfg.DB.Reader().QueryContext(ctx, `SELECT id,body FROM security_traffic WHERE (?=0 OR id<?) ORDER BY id DESC LIMIT ?`, before, before, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	out := []TrafficRecord{}
-	for rows.Next() {
-		var record TrafficRecord
-		var raw string
-		if err = rows.Scan(&record.ID, &raw); err != nil {
-			return nil, err
-		}
-		if err = json.Unmarshal([]byte(raw), &record.Traffic); err != nil {
-			return nil, err
-		}
-		out = append(out, record)
-	}
-	return out, rows.Err()
-}

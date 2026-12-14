@@ -27,7 +27,7 @@ spec:
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `apiVersion` | string | required | Always `lcm/v2`. `lcm/v1` documents are refused with a pointer to `lcm convert` ([policies.md](policies.md#converting-lcmv1-documents)). |
+| `apiVersion` | string | required | Always `lcm/v2`. `lcm/v1` documents are refused. |
 | `kind` | string | required | `Resource`. Policies and Modules are also `lcm/v2` ([policies.md](policies.md#overview)). |
 | `metadata.name` | string | required | 1-63 lowercase letters, digits or `-`, starting with a letter and not ending with `-`. Unique among resources that are not unmanaged. |
 | `metadata.labels` | map | none | Key: letters, digits, `.`, `_`, `/`, `-`, at most 63 characters. Value: at most 255 characters. Matched by `trigger.signal` and group selectors. |
@@ -71,6 +71,7 @@ The console wizard ([console.md](console.md#adding-a-resource)) and `lcm add` ([
 | `backup` | managed with `backup` | Back up and restore data | The same entry; `components.deploy` and `backup.dir`. |
 | `route` | services | Publish at a path of the host's nginx site | `route` in the entry (for a service LCM does not run: `external` and its port) and `components.ingress`. |
 | `control` | existing | Start, stop and restart | systemd system scope: a sudoers rule. Docker: the `lcm` account in the `docker` group. Neither can be read by LCM. |
+| `output` | existing, managed | Read the last lines of the service's own output ([services.md](services.md#service-output)) | Managed: the `run` grant. systemd system scope: the unit in `components.journal`, set by `sudo bin/lcm host journal <unit>`. User scope, docker and compose: nothing. |
 | `security`, `power` | machine | Security monitoring; reboot and shutdown | `components.security`; `components.machinePower` and `LCM_MACHINE_POWER`. A remote machine offers `security` only, granted by its join command. |
 | `maintenance` | machine | Maintenance mode | Nothing. |
 | `reboot` | router | Reboot through the router | The connection lists `reboot` in `allowActions`. |
@@ -94,7 +95,7 @@ LCM runs as its own unprivileged account and reads `/etc/lcm/host.json` with the
 - The command is `sudo bin/lcm host allow <name> ...` from a reviewed build ([host-components.md](host-components.md#service-grants)). `host allow` replaces the whole entry, so the command repeats everything the existing entry holds and adds what is missing; its `changes` list says what is new. It is shell-quoted and parses back to exactly the grant it describes.
 - A port taken by another service, an unknown runtime or any other rule of `host.json` is reported as an issue of the plan, before the command is run.
 - Narrowing a grant is the same command without the item's flags; the grants of a resource show it for `route` and `deploy`. Taking back `run` or `backup` means removing `services.<name>` from `host.json` and running `sudo bin/lcm host apply`.
-- Components (`deploy`, `ingress`, `backup.dir`, `security`, `machinePower`) are enabled in `host.json` and installed with `host apply`, not with `host allow`. A wanted item whose component is off stays `waiting` and names the component.
+- Components (`deploy`, `ingress`, `backup.dir`, `security`, `machinePower`, and the unit list `journal`) are enabled in `host.json` and installed with `host apply`, not with `host allow`. A wanted item whose component is off stays `waiting` and names the component.
 - A remote machine's items (`monitor`, `security`) come from its agent, not from `host.json`: they are `waiting` until the agent has joined with the item and reported, and the plan has no command. The join command comes from the enrollment created after the machine ([machines.md](machines.md#enrollment)).
 - A router needs its connection first ([Connections](#connections)). The plan shows the YAML to add or change in the connections file, the command that stores the password secret (the operator types the password into it, so it never reaches LCM's API or logs) and the restart that makes LCM read the file. Saving the router is refused until the connection allows it.
 

@@ -70,7 +70,7 @@ describe("activity tab", () => {
   it("folds several deploys, a health episode and a day's backups into one row each", async () => {
     setup("/history/activity");
     expect(await screen.findByText(s.timeline.fold.deployedMany("pleiades", 3, 0))).toBeTruthy();
-    expect(screen.getByText(s.timeline.fold.recovered("site", s.health.down, "1m"))).toBeTruthy();
+    expect(screen.getByText(s.timeline.fold.recovered("site", s.health.down, s.ui.duration.minutes(1)))).toBeTruthy();
     expect(screen.getByText(s.timeline.fold.backups(["card", "pleiades"].join(s.punct.list)))).toBeTruthy();
     // The backup of another day is a row of its own.
     expect(screen.getAllByText(s.timeline.fold.backups("pleiades"))).toHaveLength(1);
@@ -146,7 +146,7 @@ describe("activity tab", () => {
 describe("activity drawer", () => {
   it("opens from a row with the entries behind it, the run, and the original text folded", async () => {
     const r = setup("/history/activity");
-    const title = s.timeline.fold.deployedOne("pleiades", "cb3347b", `${s.deployments.outcomes.succeeded} · 1m18s`);
+    const title = s.timeline.fold.deployedOne("pleiades", "cb3347b", `${s.deployments.outcomes.succeeded} · ${s.ui.duration.minutesSeconds(1, 18)}`);
     await userEvent.click(await screen.findByRole("button", { name: title }));
     expect(search(r).get("entry")).toBe(String(entries[0]!.id));
     const drawer = screen.getByRole("complementary", { name: title });
@@ -163,7 +163,7 @@ describe("activity drawer", () => {
 
   it("steps through the rows with the arrow keys", async () => {
     const r = setup("/history/activity");
-    const first = s.timeline.fold.deployedOne("pleiades", "cb3347b", `${s.deployments.outcomes.succeeded} · 1m18s`);
+    const first = s.timeline.fold.deployedOne("pleiades", "cb3347b", `${s.deployments.outcomes.succeeded} · ${s.ui.duration.minutesSeconds(1, 18)}`);
     await userEvent.click(await screen.findByRole("button", { name: first }));
     await userEvent.keyboard("{ArrowDown}");
     await waitFor(() => expect(search(r).get("entry")).not.toBe(String(entries[0]!.id)));

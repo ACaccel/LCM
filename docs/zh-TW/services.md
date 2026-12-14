@@ -518,10 +518,33 @@ LCM 停止時正在執行的部署會被結束為 `interrupted`。它的錯誤�
 
 ### 來自其他 monitor 的告警
 
-`POST /api/v1/hooks/alerts/{source}` 接受 Alertmanager、Uptime Kuma、Gatus 與一種通用的 JSON 格式（payload 由 `internal/monitor/alert` 解析）。這些傳送端請使用 `ingest` token。
+`POST /api/v1/hooks/alerts/{source}` 接受 Alertmanager 與一種通用的 JSON 格式（payload 由 `internal/monitor/alert` 解析）。這些傳送端請使用 `ingest` token。
 
 - 告警的資源來自 `LCM_ALERT_RESOURCE_LABELS`（預設 `lcm_resource`、`resource`、`lcm_service`、`service`）所列的第一個告警 label。任何資源類型都可以接收告警。
 - 正在觸發的告警會顯示在資源上，並成為 policy 可以反應的 `alert` signal。
+
+## 服務輸出
+
+控制台可以顯示本機服務自己印出的最後幾行，用來查出檢查為什麼失敗。內容只在按下按鈕時讀取，不會持續追蹤，LCM 也只處理這段文字，不保存任何東西。
+
+| Runtime | 來源 | 讀取方式 |
+|---|---|---|
+| `systemd`、`user` scope | `journal` | 以 `lcm` 帳號執行 `journalctl --user -u <unit> -n N -o short-iso --no-pager` |
+| `systemd`、`system` scope | `journal` | 經由 deploy helper，單元必須列在 `components.journal` |
+| `docker` | `docker` | `docker logs --tail N --timestamps <container>` |
+| `compose` | `compose` | `docker compose -p <project> -f <file> logs --no-color --tail N --timestamps` |
+| 有行程的 `managed` | `journal` | 經由 deploy helper，讀取該服務的單元（沒有指定實例時，所有實例一起讀） |
+| `command`、`external`、靜態內容 | 無 | 拒絕：LCM 沒有可讀取的輸出 |
+
+- `GET /api/v1/resources/{resource}/output?lines=N[&instance=NAME]`（[api.md](api.md#資源與操作)）需要 admin token。`lines` 為 1 到 500（預設 200）。回應包含 `source`、`lines` 與 `truncated`；來源有寫時間戳記的行會保留它。
+- 回應有上限：單行最多 2000 位元組，所有行合計最多 96 KiB（先捨棄最舊的行），一次讀取最多執行 30 秒。控制字元與跳脫序列會被移除。`truncated` 表示有內容被截斷或省略。沒有追蹤模式，也不能依時間範圍搜尋。
+- 這段文字是服務自己的內容，會原樣顯示，可能含有機密。LCM 不儲存它，也不會寫入自己的日誌、錯誤或稽核項目。稽核日誌記錄 `service.output`：誰讀取了哪個資源、要求與回傳的行數，以及來源。
+- 傳給指令的名稱只來自已驗證的 runtime 設定，文件無法加入參數。
+- Docker 與 user scope 的 journal 不需要資源原有授權以外的授權：`lcm` 帳號在 `docker` 群組，或使用者自己的單元（[resources.md](resources.md#管理項目)，項目 `output`）。
+- LCM 沒有部署的 system scope 單元需要 root 授權，因為 `lcm` 不能直接讀 journal。`sudo bin/lcm host journal <unit>` 會把該單元列入 `components.journal`（[host-components.md](host-components.md#journal-grants)）。沒有授權時，讀取回應 409 並附上這個指令，資源的「設定」分頁也會以同一個指令顯示「讀取服務輸出」項目為 waiting。
+- Managed 服務只需要它的 `run` 授權。
+
+控制台在服務的「紀錄」分頁顯示這個區塊，並從概覽中失敗的檢查連到它（[console.md](console.md#紀錄分頁)）。檢查失敗時先讀輸出，再參考 [operations.md](operations.md#疑難排解)。
 
 ## 時間軸
 

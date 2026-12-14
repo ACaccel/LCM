@@ -5,13 +5,6 @@
 // Supported sources:
 //
 //   - alertmanager: Prometheus Alertmanager webhook (payload version 4).
-//   - uptime-kuma: the "Webhook" notification of Uptime Kuma (JSON body).
-//   - gatus: Gatus "custom" alert provider. Gatus sends whatever body template
-//     the operator configures, so LCM defines the expected shape:
-//     {"endpoint":"[ENDPOINT_NAME]","group":"[ENDPOINT_GROUP]",
-//     "url":"[ENDPOINT_URL]","description":"[ALERT_DESCRIPTION]",
-//     "status":"[ALERT_TRIGGERED_OR_RESOLVED]"}; "resource" (or "service"),
-//     "severity" and "message" are optional extra fields.
 //   - generic: {"resource","alert","status":"firing|resolved","severity",
 //     "labels","message"} as one object or an array of objects; "service"
 //     is accepted in place of "resource".
@@ -34,8 +27,6 @@ import (
 // Sources.
 const (
 	SourceAlertmanager = "alertmanager"
-	SourceUptimeKuma   = "uptime-kuma"
-	SourceGatus        = "gatus"
 	SourceGeneric      = "generic"
 )
 
@@ -90,21 +81,17 @@ func (o Options) resourceOf(labels map[string]string) string {
 
 // Sources returns the supported source names.
 func Sources() []string {
-	return []string{SourceAlertmanager, SourceGatus, SourceGeneric, SourceUptimeKuma}
+	return []string{SourceAlertmanager, SourceGeneric}
 }
 
 // Parse converts the body received from source into alert signals. Signals
 // have no ID or Time; the publisher fills them. A valid payload that carries
-// no alert state (for example Uptime Kuma's test notification) yields no
+// no alert state yields no
 // signals and no error.
 func Parse(source string, body []byte, opts Options) ([]signal.Signal, error) {
 	switch source {
 	case SourceAlertmanager:
 		return parseAlertmanager(body, opts)
-	case SourceUptimeKuma:
-		return parseUptimeKuma(body, opts)
-	case SourceGatus:
-		return parseGatus(body, opts)
 	case SourceGeneric:
 		return parseGeneric(body, opts)
 	default:

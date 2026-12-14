@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-export type BannerTone = "bad" | "warn" | "info" | "off";
+export type BannerTone = "bad" | "warn" | "ok" | "info" | "off";
 
 /**
  * A condition that needs the reader's eye, above the page content: a tone, a

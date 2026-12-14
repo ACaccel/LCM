@@ -2,8 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import { attentionQuery, policiesQuery, resourcesQuery } from "../api/queries";
 import type { Attention, PolicySummary, ResourceSummary } from "../api/types";
 import { isFailedRun } from "../lib/automation";
-import { useHostDrift } from "../lib/host-components";
+import { hostFlagOf, useHostDrift } from "../lib/host-components";
 import { countProblems, factsOfSummary } from "../lib/resource-status";
+import type { HostFlag } from "../lib/resource-status";
 
 /** The open attention items of a navigation section; `tone` is amber when the worst of them is a warning. */
 export interface NavCount {
@@ -26,14 +27,14 @@ function fromAttention(items: Attention["items"], kinds: readonly string[]): Nav
  * section. Resources count resources with problems by the same rule as the
  * overview and the list; automation counts policies whose last run failed;
  * security counts incidents waiting for handling. Overview, history and
- * settings have no number. Host components that are behind this build count once on resources: they
- * are shown on the local machine's page.
+ * settings have no number. Host components that are behind this build make the local machine a problem
+ * (once): they are shown on its page.
  */
-export function navCounts(input: { resources?: readonly ResourceSummary[]; policies?: readonly PolicySummary[]; attention?: Attention; hostComponentsBehind?: number }): NavCounts {
+export function navCounts(input: { resources?: readonly ResourceSummary[]; policies?: readonly PolicySummary[]; attention?: Attention; host?: HostFlag }): NavCounts {
   const out: NavCounts = {};
   if (input.resources) {
-    const c = countProblems(input.resources.map(factsOfSummary));
-    out.resources = some(c.problems + (input.hostComponentsBehind ? 1 : 0), c.bad > 0 ? "bad" : "warn");
+    const c = countProblems(input.resources.map((r) => ({ ...factsOfSummary(r), name: r.name })), input.host);
+    out.resources = some(c.problems, c.bad > 0 ? "bad" : "warn");
   }
   if (input.policies) out.automation = some(input.policies.filter((p) => p.lastRun && isFailedRun(p.lastRun.status)).length, "warn");
   if (input.attention) {
@@ -48,5 +49,5 @@ export function useNavCounts(): NavCounts {
   const policies = useQuery(policiesQuery());
   const attention = useQuery(attentionQuery());
   const drift = useHostDrift();
-  return navCounts({ resources: resources.data, policies: policies.data, attention: attention.data, hostComponentsBehind: drift?.behind.length });
+  return navCounts({ resources: resources.data, policies: policies.data, attention: attention.data, host: hostFlagOf(drift) });
 }

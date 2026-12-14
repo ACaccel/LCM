@@ -11,7 +11,7 @@ This page is for maintainers: how the components fit together, the rules of the 
 ```mermaid
 flowchart LR
     UI[Web console / CLI / scripts] -->|REST, SSE| API[internal/api]
-    Ext[Alertmanager, Uptime Kuma, Gatus, GitHub, heartbeats] -->|webhooks| API
+    Ext[Alertmanager, GitHub, heartbeats] -->|webhooks| API
     Col[security collector] -->|ingest| API
     Agt[agent on a remote machine] -->|reports, relayed collector input| API
     API --> Res[resource store]
@@ -60,7 +60,7 @@ Package names below are directories of `internal/`. All code lives there except 
 | `app` | Builds all components in dependency order, registers the resource types, loads connections, recovers machine and router operations and gates, runs observation, triggers, monitor sync, retention and reconciliation, and shuts down in reverse. The only place that connects components. |
 | `config` | Environment and flag configuration, validation, slog setup. |
 | `store` | SQLite with one writer connection and a reader pool. Numbered migrations in `migrations/` are applied at startup, and a newer schema is rejected. `storetest` opens a temp-dir database for tests. |
-| `selfbackup` | Backups of LCM's own database and secret files, written by the server itself without privileges ([operations.md](operations.md#backup-and-restore)). |
+| `selfbackup` | Backups of LCM's own database and secret files, written by the server itself without privileges, with an optional second copy; also their offline restore ([operations.md](operations.md#backup-and-restore)). |
 | `retention` | Cross-component retention as bounded SQL batches: document versions and their references, finished operations, routine agent audit entries, failed-login audit entries. |
 | `clock` | Injectable clock (`Real`, `Fake`) and clock-driven context timeouts; code with expiry or time windows takes it so tests never sleep. |
 | `buildinfo` | Version metadata. |
@@ -79,13 +79,14 @@ Package names below are directories of `internal/`. All code lives there except 
 
 | Component | Responsibility |
 |---|---|
-| `model` | `lcm/v2` Resource, Policy and Module documents: strict decoding, normalization, structural validation, the resource type registry and the `lcm/v1` converter. |
+| `model` | `lcm/v2` Resource, Policy and Module documents: strict decoding, normalization, structural validation, the resource type registry. |
 | `resource` | Resource registry for every type: immutable IDs, versioned documents, phases, archives, relations, impact and guard, and the type facade (`Type`, `TypeHooks`) the type packages implement. Also observation retention with per-resource ceilings. |
 | `resource/operation` | Durable operation mechanics shared by machines and routers: creation under an idempotency key, compare-and-swap saves that write the change event and audit entry in the same transaction and skip unchanged rows, closing abandoned operations and resolve checks. Each type keeps its own submission and evidence. |
 | `catalog` | The service type: lifecycle state machine, deployments, timeline, group actions. The `Manager` performs actions under a durable lock and reconciles states with the runtimes ([services.md](services.md#lifecycle-states-and-actions)). |
 | `runtime` | Adapters that control processes (systemd, docker, compose, command, external, managed over the deploy helper) and `CapabilitiesOf`, the actions a configuration supports. |
 | `machine` | The machine type: identity, snapshots and minute points, health transitions, journal checkpoints, maintenance and durable power operations, and the reports of remote machines. `observe` has bounded read-only probes; `local` the observer of the machine it runs on, shared by the server and the agent; `power` the restricted privileged protocol and independent receipt store. |
 | `router` | The router type: per-router observation loops, native health and durable reboot operations. `xiaomi` is the allowlisted client of the router's web API; `xiaomitest` its simulator ([routers.md](routers.md)). |
+| `onboard` | Plans how a resource is added: turns a short draft into the Resource document, names the management items it asks for, compares them with what the host grants and renders the one root command that closes the difference. It reads and renders only ([resources.md](resources.md#adding-a-resource)). |
 | `connection` | Loads and validates the host connections file; documents name connections but cannot widen them. |
 | `maintenance` | The local write gate held across resource, service and document writes, persisted across machine maintenance and shared by all components. |
 | `lock` | Durable named locks with expiry. |
@@ -108,7 +109,7 @@ Package names below are directories of `internal/`. All code lives there except 
 
 | Component | Responsibility |
 |---|---|
-| `monitor` | Health checks, history, rollups, health aggregation combining checks with native machine and router health, and alert ingestion. `alert` parses Alertmanager, Uptime Kuma, Gatus and generic payloads. |
+| `monitor` | Health checks, history, rollups, health aggregation combining checks with native machine and router health, and alert ingestion. `alert` parses Alertmanager and generic payloads. |
 | `signal` | In-process signal bus (check, health, lifecycle, alert, `resource.config.*`); signals carry `resource` and `resourceType`; lossy by design. |
 | `events` | Event hub behind SSE: bounded, filtered subscriptions fed by the bus, engine and catalog hooks, resource changes and machine and router observations. |
 | `execx` | Command execution with bounded lifetime and a minimal environment, with a `Fake` for tests; also the only way git runs. |
@@ -145,6 +146,8 @@ Every prune deletes in bounded batches, one write transaction per batch, so the 
 ### Console build
 
 The console is a Vite project in `web/`. Its output goes to `internal/webui/dist`, which the binary embeds; `make web` builds it and `make build` does so when Node is installed. Without Node, `make build` and `go build` still work and the console answers with a page that says how to build it: the committed `internal/webui/dist/.gitkeep` keeps the embed valid.
+
+To work on the console, start `bin/lcm serve`, then run `cd web && npm ci && npm run dev` (`http://127.0.0.1:5173`, proxying `/api`; set `LCM_DEV_API` when the server listens elsewhere). `make check` includes the console checks (`make web-check`) when Node is installed. After changing `internal/api/openapi.yaml`, run `npm run gen:api` in `web/` and commit `web/src/api/schema.d.ts`.
 
 ## Resource store
 
@@ -248,7 +251,7 @@ Network-reached resources (routers) use connections from the host's `LCM_CONNECT
 
 ### Authentication and token scopes
 
-- The admin account is created from the CLI only (`lcm admin set-password`); passwords are hashed with argon2id.
+- The admin account is created from the CLI only (`lcm admin set-password`); passwords are hashed with argon2id. The logged-in user changes the password in the console: it needs the current password, ends every other session and continues this one under a new cookie. Tokens can neither change it nor end sessions, and wrong current passwords are rate limited like failed logins.
 - Browsers use a session cookie; scripts use bearer tokens ([api.md](api.md#authentication)).
 - A token has a scope. `admin` reaches the whole API except token management. `ingest` reaches only the alert, heartbeat and webhook endpoints, and `GET /auth/me`.
 - Creating and revoking tokens needs a session, so a leaked token can never mint more tokens.
@@ -258,6 +261,7 @@ Network-reached resources (routers) use connections from the host's `LCM_CONNECT
 ### Secrets and audit
 
 - Secrets are files, one per secret, in `LCM_SECRETS_DIR`: regular files of mode 0600; a looser mode, a symlink or another file type is refused. Environment variables `LCM_SECRET_<NAME>` are the fallback.
+- The console and API create, replace and delete secrets but never return a value; secrets that server settings name stay host-only ([operations.md](operations.md#managing-secrets)).
 - Documents and policies refer to a secret by name (`urlSecret`, `tokenSecret`, ...). The value is read when a node runs and is kept out of logs, audit details, run traces and API responses.
 - Every state-changing action writes an audit entry with the actor: user, token, system or policy run. CLI commands that open the database directly are recorded as `system` and `cli` ([cli.md](cli.md#local-commands)).
 
@@ -278,25 +282,31 @@ Some interfaces are specified next to their code. These files are the authority 
 Choices that are costly to reverse, or that a maintainer would likely undo without knowing the reason.
 
 **No Git-managed configuration.**
-- Decision: the console and API are the only way to change definitions at run time. `lcm apply` and `lcm export` move documents to and from files, but LCM never clones, watches or syncs a repository for them, and keeps no record of where a document came from.
-- Reason: a second writer forced ownership, drift and conflict states into every document view, the console and the action rules, for a feature a single-operator instance did not use. Rejected alternative: keep Git sync as opt-in, which keeps that surface for no user.
-- Consequence: Git is the backup of exported definitions, restored with `lcm apply`; `trigger.git` and a service's `source` still read repositories for deploys.
+- Decision: the console and API are the only way to change definitions at run time. `lcm apply` and `lcm export` move documents to and from files, but LCM never clones, watches or syncs a repository for them and keeps no record of where a document came from.
+- Reason: a second writer forced ownership, drift and conflict states into every document view, the console and the action rules, for a feature a single-operator instance did not use.
+- Rejected: Git sync as an opt-in, which keeps that surface for no user. Git stays the backup of exported definitions, restored with `lcm apply`.
 
-**Security notification tiers.**
-- Decision: each incident is classified when stored, by source and fingerprint, as `immediate`, `sustained` or `record`. The default preset `important` notifies `immediate` at once, `sustained` only after a grace period, and `record` never ([security.md](security.md#notification-tiers)).
-- Reason: severity alone sent a notification for every routine collector delay. Rejected alternative: per-rule severity overrides, which leave the tuning to the operator.
-- Consequence: the tier is stored with the incident, so a change to the classification must also reclassify stored incidents (`classifyStored`).
+**LCM's own state is restored offline only.**
+- Decision: `lcm admin restore` replaces the database and secrets on the host with the server stopped; there is no API or console operation for it ([operations.md](operations.md#restore)).
+- Reason: a running server cannot replace the database it holds open, and a restore that any session could start would let a stolen session rewind the audit log and the credentials.
+- Rejected: restoring through the API with a restart. The console shows the state of the backups and the command to run instead.
 
-**Security notification channels.**
-- Decision: delivery sends every due notification to all configured channels behind one `security.Channel` interface (Konata, webhook), at least once per channel: if any channel fails, all are retried. Destinations and credentials come from host environment variables and secrets, never from the console or documents ([security.md](security.md#notification-channels)).
-- Reason: a new destination then needs only a channel implementation, its configuration keys and docs, with no change to the outbox, status or console. Rejected alternative: console-editable destinations, because documents and the console carry no privileges and a destination holds credentials that would let anyone who can sign in redirect security alerts.
-- Consequence: receivers must tolerate repeats and deduplicate on the incident id and revision. The console can still turn notifications off or narrow them, so such a change is announced to the channels first ([security.md](security.md#notification-settings)): a stolen sign-in can silence alerts, but not unnoticed and not by redirecting them.
+**Notification destinations come from the host.**
+- Decision: delivery sends every due notification to all configured channels (Konata, webhook) at least once. Destinations and credentials come from host environment variables and secrets, never from the console or documents ([security.md](security.md#notification-channels)).
+- Reason: documents and the console carry no privileges, and a destination holds credentials that would let anyone who can sign in redirect security alerts.
+- Rejected: console-editable destinations. The console can still turn notifications off or narrow them, and announces that to the channels first ([security.md](security.md#notification-settings)).
+
+**Console secrets are write-only, and host settings keep theirs.**
+- Decision: the console and API (session only, the account password asked for each change) create, replace and delete secret files but never return a value. A secret that any server setting names, such as the security channels, is refused for writes; the list is computed from the running configuration ([operations.md](operations.md#managing-secrets)).
+- Reason: a readable secret store would make the console a credential vault, and a writable channel secret would let anyone who signs in redirect security alerts, the reason destinations are host-owned too.
+- Rejected: showing values for editing, and letting the console manage every secret.
 
 **Remote machines push through an agent.**
-- Decision: a remote Linux machine runs `lcm agent` (the same binary), installed by one root command, and pushes observations and relayed security events to LCM over HTTPS with its own revocable credential. LCM holds no credential that reaches the machine ([machines.md](machines.md#remote-machines)).
-- Reason: LCM, a high-privilege system, then cannot run anything on other machines, and the machine's administrator decides what it grants. Rejected alternative: LCM connecting over SSH with a pinned host key and a restricted helper, which keeps a key with shell access to every machine in LCM.
-- Consequence: control of remote machines (maintenance, power) needs a channel of its own; a stopped agent shows as `unknown` health, not `offline`.
+- Decision: a remote Linux machine runs `lcm agent` (the same binary), installed by one root command, and pushes observations and relayed security events to LCM over HTTPS with its own revocable credential ([machines.md](machines.md#remote-machines)).
+- Reason: LCM, a high-privilege system, then cannot run anything on other machines, and each machine's administrator decides what it grants.
+- Rejected: LCM connecting over SSH with a pinned host key and a restricted helper, which keeps a key with shell access to every machine in LCM.
 
-**Translated text: dictionaries and message codes.**
-- Decision: the console keeps all UI text in two typed dictionaries, English and Traditional Chinese, that must match key for key. The server never sends localized text; it sends a `message.Message` (a stable code, parameters and English text for the CLI, logs and unknown codes), and a published code never changes meaning.
-- Reason: `dictionaries.test.ts` and `server-codes.test.ts` enforce completeness. Rejected alternative: server-side translation by `Accept-Language`, which would put UI wording in Go.
+**Server text is a code, not a translation.**
+- Decision: the server never sends localized text. It sends a `message.Message` (a stable code, parameters and English text for the CLI, logs and unknown codes), the console translates it from two dictionaries, and a published code never changes meaning.
+- Reason: UI wording stays in the console, and a missing translation is caught at build time.
+- Rejected: server-side translation by `Accept-Language`, which would put UI wording in Go.

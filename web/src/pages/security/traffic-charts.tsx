@@ -1,7 +1,7 @@
 import type { TrafficPoint, TrafficSeries } from "../../api/security";
 import { Card } from "../../components/card";
-import { BarSeries, ChartFrame, ChartKey, TimeSeriesChart, TipRow, fmtBytes, fmtCount, fmtMs } from "../../components/chart";
-import { formatDateTime, formatTime } from "../../lib/format";
+import { BarSeries, ChartFrame, ChartKey, MIN_LATENCY_RANGE_MS, TimeSeriesChart, TipRow, fmtBytes, fmtCount, fmtMs } from "../../components/chart";
+import { formatAbsolute } from "../../lib/time";
 import { s, sec } from "../../strings";
 
 const NORMAL = "var(--chart-1)";
@@ -13,7 +13,7 @@ export function requestSplit(p: Pick<TrafficPoint, "requests" | "status429" | "s
   return { normal: Math.max(0, p.requests - p.status429 - p.status5xx), status429: p.status429, status5xx: p.status5xx };
 }
 
-const rangeText = (from: number, to: number) => `${formatTime(new Date(from).toISOString())} – ${formatTime(new Date(to).toISOString())}`;
+const rangeText = (from: number, to: number) => `${formatAbsolute(new Date(from).toISOString())} – ${formatAbsolute(new Date(to).toISOString())}`;
 
 type Items = {
   items: TrafficPoint[];
@@ -43,7 +43,7 @@ export function RequestsChart({ data, bare }: { data: TrafficSeries; bare?: bool
   const showThrottled = splits.some((x) => x.status429 > 0);
   const showServerError = splits.some((x) => x.status5xx > 0);
   const last = items.at(-1);
-  const bucketRange = (p: TrafficPoint) => `${formatDateTime(p.windowStart)} – ${formatTime(new Date(Date.parse(p.windowStart) + bucketMs).toISOString())}`;
+  const bucketRange = (p: TrafficPoint) => `${formatAbsolute(p.windowStart)} – ${formatAbsolute(new Date(Date.parse(p.windowStart) + bucketMs).toISOString())}`;
   const chart = (
     <>
       <ChartFrame
@@ -101,6 +101,7 @@ export function TimeChart({ data }: { data: TrafficSeries }) {
         from={from}
         to={to}
         format={fmtMs}
+        minMax={MIN_LATENCY_RANGE_MS}
         gapMs={bucketMs * 1.5}
         series={[
           { name: sec.traffic.average, color: "var(--chart-1)", points: timing((p) => p.requestTimeSumMs / p.requests) },

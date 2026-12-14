@@ -49,6 +49,8 @@ LCM_SECURITY_WEBHOOK_TOKEN_SECRET=security-webhook-token
 
 送出資安通知是選用功能。沒有任何管道時，LCM 仍會記錄每個 incident 並顯示在主控台，只是 incident 的投遞狀態顯示為 `disabled`。LCM 不依賴任何特定的目的地。
 
+LCM 的[系統通知](operations.md#系統通知)（流程執行失敗、健康狀態變化、備份失敗、自我部署失敗）與使用 notify 節點 `system` 目標的 policy 訊息也經由這些管道，資安模組關閉時同樣如此。
+
 管道是一種通知目的地。目前有兩種：[Konata](#konata) 與 [Webhook](#webhook)，可以設定其中一種或兩種都設。目的地與憑證都放在主機的環境檔與 secret，不放在主控台或文件裡，所以能登入主控台的人無法把通知改送到別處（[架構](architecture.md#重要決策)）。
 
 **投遞。**
@@ -66,6 +68,7 @@ Konata 是公開儲存庫 <https://github.com/ACaccel/pleiades-fleet> 中的 Dis
 **請求規格。** 每個 incident，LCM 會送出：
 
 - `PUT <LCM_SECURITY_KONATA_URL>/<incident id>`，帶 `Authorization: Bearer <secret 的值>` 與 JSON 內容：`title`、`summary`、`status`（incident 未結束時為 `failed`，解除或結束後為 `succeeded`）、`stages`（空清單）與 `occurredAt`（RFC 3339）。
+- [系統通知](operations.md#系統通知)使用同樣的請求，標題為 `LCM: <標題>`，`summary` 只有摘要；固定的 id 就是訊息的 key。
 - incident id 就是訊息的 key。之後用同一個 key 送出的 PUT 必須更新同一則訊息，而不是發新訊息，這樣重試與狀態變化才安全。
 - 任何 2xx 回應都算送達。轉址會被拒絕，每次嘗試十秒逾時。
 
@@ -77,7 +80,7 @@ Konata 是公開儲存庫 <https://github.com/ACaccel/pleiades-fleet> 中的 Dis
 **設定。**
 
 1. 在轉發服務中，為要接收訊息的私人頻道定義一個路由（Konata 是在 `notificationRoutes` 加一筆），並記下它的 API key。
-2. 把 key 存成 LCM secret（[檔案、機密與程式](operations.md#檔案機密與程式)）。
+2. 在 shell 把 key 存成 LCM secret（[管理 secret](operations.md#管理-secret)）。主控台無法寫入它：這些設定指名的 secret 由主機管理。
 3. 把 `LCM_SECURITY_KONATA_URL` 設為路由的 URL，`LCM_SECURITY_TOKEN_SECRET` 設為 secret 的名稱，然後重新啟動 LCM。
 4. 從主控台送出[通知測試](#通知測試)。
 
@@ -128,11 +131,12 @@ Webhook 管道會把每個 incident 修訂以一筆 JSON 事件 POST 到你指�
 - `LCM_SECURITY_WEBHOOK_TOKEN_SECRET` 為選用，指定其值要當作 bearer token 送出的 secret。它需要搭配 URL secret。
 - LCM 在啟動時讀取並檢查這些 secret，缺少或 URL 不可接受時會拒絕啟動。每次送出前還會再讀一次 URL，所以更換 secret 的值就能輪替目的地，不必重新啟動。
 - incident 摘要會經由這個管道離開主機。它們是已過濾的 collector 文字，不是原始日誌。
+- [系統通知](operations.md#系統通知)也經由同一個管道，`"type": "system.notice"`；`incident.source` 為 `lcm`，`incident.fingerprint` 以 `system:` 開頭。
 
 **設定。**
 
 1. 建立接收端，記下它的 URL，以及（若它會檢查）bearer token。
-2. 把 URL 與 token（如果有）存成 LCM secret（[檔案、機密與程式](operations.md#檔案機密與程式)）。
+2. 在 shell 把 URL 與 token（如果有）存成 LCM secret（[管理 secret](operations.md#管理-secret)）。主控台無法寫入它們。
 3. 把 `LCM_SECURITY_WEBHOOK_URL_SECRET`（與 `LCM_SECURITY_WEBHOOK_TOKEN_SECRET`）設為 secret 的名稱，然後重新啟動 LCM。
 4. 從主控台送出[通知測試](#通知測試)。
 
@@ -167,7 +171,7 @@ Webhook 管道會把每個 incident 修訂以一筆 JSON 事件 POST 到你指�
 
 ### 已移除的服務
 
-服務資源被解除納管時，對帳會替所設定的機器退役它現有的 episode、取消待送的投遞，並釋放作用中條件的容量。已退役 episode 的歷史顯示 `retired`，並不表示該服務已恢復。舊版本開啟的 `service` 來源 episode 也以同樣方式退役，因為不會再有東西讓它們恢復。
+服務資源被解除納管時，對帳會替所設定的機器退役它現有的 episode、取消待送的投遞，並釋放作用中條件的容量。已退役 episode 的歷史顯示 `retired`，並不表示該服務已恢復。
 
 外部接收仍然無法引用未知的服務。退役時已在傳送中的 HTTP 請求可能會完成，但它遲來的結果無法復原已取消的佇列，也無法覆寫退役狀態。
 
@@ -231,7 +235,7 @@ LCM 自己的變更使用 fingerprint `change:<category>:lcm`；其他變更維�
 | `eventId`、`fingerprint` | 1 到 100 個字元，取自 `[A-Za-z0-9._:-]`，並以字母或數字開頭。 |
 | `machineId` | 納管中、不可變的機器 id。由伺服器驗證。 |
 | `service` | 選填。已註冊的服務名稱；未知的服務會被拒絕。 |
-| `source` | `nginx`、`auditd`、`aide` 或 `collector`。`machine` 與 `service` 保留給原生觀測；LCM 不再開啟 `service` incident，但舊版本留下的仍在歷史中。 |
+| `source` | `nginx`、`auditd`、`aide` 或 `collector`。`machine` 與 `service` 保留給原生觀測，送入的事件使用它們會被拒絕。 |
 | `status` | `firing` 或 `resolved`。 |
 | `severity` | `info`、`warning` 或 `critical`。 |
 | `summary` | 1 到 500 個可列印字元。 |
@@ -277,7 +281,7 @@ LCM 自己的變更使用 fingerprint `change:<category>:lcm`；其他變更維�
 
 ### 流量查詢
 
-`GET /api/v1/security/traffic` 列出觀測。可用的篩選是機器、服務（`__unassigned__` 選取沒有服務的）、分類與時間。`GET /api/v1/security/traffic/series` 把它們分組為 60、300、900 或 3600 秒的區間，`GET /api/v1/security/traffic/services` 則在最長七天的範圍內依服務加總。
+`GET /api/v1/security/traffic/series` 把觀測分組為 60、300、900 或 3600 秒的區間，可用的篩選是機器、服務（`__unassigned__` 選取沒有服務的）、分類與時間；`GET /api/v1/security/traffic/services` 則在最長七天的範圍內依服務加總。
 
 - 序列需要完整且被包含的觀測，最多涵蓋七天與 1000 個 UTC 區間。
 - 計數器屬於其觀測開始的那個區間。延遲平均使用總和除以請求數；最大值使用來源的最大值。
@@ -329,7 +333,7 @@ LCM 自己的變更使用 fingerprint `change:<category>:lcm`；其他變更維�
 |---|---|
 | `GET /api/v1/security/status` | 投遞設定、待送與失敗的數量、累計的溢位與過期、最近的處理錯誤，以及最近一次輪詢的時間。 |
 | `GET /api/v1/security/incidents?limit=50&cursor=...` | 穩定、最新的在前的分頁，含來源身分、嚴重度、觸發中或已恢復的狀態，以及投遞失敗的細節。 |
-| `GET /api/v1/security/traffic?limit=50&cursor=...` | 有型別的分類計數器、延遲總和與最大值，以及視窗時間。 |
+| `GET /api/v1/security/traffic/series`、`GET /api/v1/security/traffic/services` | 每個區間或每個服務的有型別分類計數器與延遲。 |
 
 營運狀態的變更都會稽核，且不含 secret 值或原始摘要。
 

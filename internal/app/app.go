@@ -13,7 +13,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -26,12 +25,14 @@ import (
 	"github.com/ACaccel/lcm/internal/clock"
 	"github.com/ACaccel/lcm/internal/config"
 	"github.com/ACaccel/lcm/internal/connection"
+	"github.com/ACaccel/lcm/internal/datalock"
 	"github.com/ACaccel/lcm/internal/deployhelper"
 	"github.com/ACaccel/lcm/internal/docapply"
 	"github.com/ACaccel/lcm/internal/engine"
 	"github.com/ACaccel/lcm/internal/enroll"
 	"github.com/ACaccel/lcm/internal/events"
 	"github.com/ACaccel/lcm/internal/execx"
+	"github.com/ACaccel/lcm/internal/heartbeat"
 	"github.com/ACaccel/lcm/internal/hostsetup"
 	"github.com/ACaccel/lcm/internal/lock"
 	"github.com/ACaccel/lcm/internal/machine"
@@ -54,6 +55,7 @@ import (
 	"github.com/ACaccel/lcm/internal/router"
 	rt "github.com/ACaccel/lcm/internal/runtime"
 	"github.com/ACaccel/lcm/internal/secret"
+	"github.com/ACaccel/lcm/internal/secretadmin"
 	"github.com/ACaccel/lcm/internal/security"
 	"github.com/ACaccel/lcm/internal/security/channels"
 	"github.com/ACaccel/lcm/internal/securityhost"
@@ -61,6 +63,7 @@ import (
 	"github.com/ACaccel/lcm/internal/signal"
 	"github.com/ACaccel/lcm/internal/state"
 	"github.com/ACaccel/lcm/internal/store"
+	"github.com/ACaccel/lcm/internal/sysnotify"
 	"github.com/ACaccel/lcm/internal/trigger"
 	"github.com/ACaccel/lcm/internal/webui"
 )
@@ -87,6 +90,7 @@ type options struct {
 	hostConfig      hostConfigReader
 	commit          string
 	agentExecutable string
+	environ         func() []string
 
 	observers []engine.Observer
 }
@@ -154,6 +158,10 @@ func WithHostConfig(f func() (hostsetup.Config, error)) Option {
 	return func(o *options) { o.hostConfig = f }
 }
 
+// WithEnviron replaces os.Environ as the source of the server settings that
+// name secrets; those secrets are host-managed (see internal/secretadmin).
+func WithEnviron(f func() []string) Option { return func(o *options) { o.environ = f } }
+
 // WithAgentExecutable replaces the running executable as the binary served
 // to joining machines, for tests.
 func WithAgentExecutable(path string) Option { return func(o *options) { o.agentExecutable = path } }
@@ -168,7 +176,13 @@ func WithObservers(obs ...engine.Observer) Option {
 type App struct {
 	Security     *security.Manager
 	SecurityHost *securityhost.Client
-	Machines     *machine.Manager
+	// SysNotify announces the failures no policy reported through the
+	// security notification channels.
+	SysNotify *sysnotify.Manager
+	// Heartbeat is the outbound dead-man switch; nil unless
+	// LCM_HEARTBEAT_URL_SECRET is set.
+	Heartbeat *heartbeat.Beat
+	Machines  *machine.Manager
 	// Agents enrolls remote machines and holds their credentials.
 	Agents *enroll.Enroller
 	// Routers observes and reboots router resources through Connections,
@@ -228,8 +242,11 @@ type App struct {
 	closeOnce        sync.Once
 	closeErr         error
 	recoveryDeferred atomic.Bool
-	automationReady  chan struct{}
-	automationOnce   sync.Once
+	// loopBeat is the Unix millisecond time the reconcile loop last ran;
+	// the heartbeat reads it to tell whether the background loops live.
+	loopBeat        atomic.Int64
+	automationReady chan struct{}
+	automationOnce  sync.Once
 }
 
 // New validates cfg, builds and recovers all components and binds the
@@ -287,7 +304,7 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err er
 		}
 	}()
 
-	if a.controllerLock, err = lockController(cfg.DataDir); err != nil {
+	if a.controllerLock, err = datalock.Acquire(cfg.DataDir); err != nil {
 		return nil, err
 	}
 
@@ -453,7 +470,7 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err er
 	ready("catalog", "work", workDir)
 	if cfg.SelfBackupKeep > 0 {
 		if a.SelfBackup, err = selfbackup.New(selfbackup.Config{
-			DB: a.DB, Dir: filepath.Join(cfg.DataDir, selfBackupDirName), SecretsDir: cfg.SecretsPath(), Keep: cfg.SelfBackupKeep,
+			DB: a.DB, Dir: cfg.SelfBackupPath(), CopyDir: cfg.SelfBackupCopyDir, SecretsDir: cfg.SecretsPath(), Keep: cfg.SelfBackupKeep,
 			MinInterval: selfBackupInterval, Recorder: a.Catalog, Audit: a.Audit, Clock: clk, Log: log.With("component", "selfbackup"),
 		}); err != nil {
 			return nil, err
@@ -466,17 +483,37 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err er
 	if err = a.Routers.Reconcile(ctx); err != nil {
 		return nil, fmt.Errorf("router recovery: %w", err)
 	}
+	// The channels serve both the security incidents and the system
+	// notifications, so they are built whether or not the security
+	// component is enabled; a broken channel stops the server at start.
+	chans, err := channels.Build(channels.Config{
+		KonataURL: cfg.SecurityKonataURL, KonataTokenSecret: cfg.SecurityTokenSecret,
+		WebhookURLSecret: cfg.SecurityWebhookURLSecret, WebhookTokenSecret: cfg.SecurityWebhookTokenSecret,
+	}, channels.Deps{Client: o.client, Secrets: a.Secrets, Clock: clk})
+	if err != nil {
+		return nil, err
+	}
 	securityCfg := security.Config{DB: a.DB, Audit: a.Audit, Clock: clk, Enabled: cfg.SecurityEnabled, MachineID: cfg.SecurityMachineID}
 	if cfg.SecurityEnabled {
-		if securityCfg.Channels, err = channels.Build(channels.Config{
-			KonataURL: cfg.SecurityKonataURL, KonataTokenSecret: cfg.SecurityTokenSecret,
-			WebhookURLSecret: cfg.SecurityWebhookURLSecret, WebhookTokenSecret: cfg.SecurityWebhookTokenSecret,
-		}, channels.Deps{Client: o.client, Secrets: a.Secrets, Clock: clk}); err != nil {
-			return nil, err
-		}
+		securityCfg.Channels = chans
 	}
 	if a.Security, err = security.New(securityCfg); err != nil {
 		return nil, err
+	}
+	// The deployed policies exist only once the engine is built, after the
+	// notify node that needs this manager has been registered.
+	if a.SysNotify, err = sysnotify.New(sysnotify.Config{
+		DB: a.DB, Audit: a.Audit, Clock: clk, Channels: chans, Plans: activePlans{a}, MachineID: cfg.SecurityMachineID,
+		SelfService: selfbackup.Resource,
+	}); err != nil {
+		return nil, err
+	}
+	if cfg.HeartbeatURLSecret != "" {
+		if a.Heartbeat, err = heartbeat.New(heartbeat.Config{
+			URLSecret: cfg.HeartbeatURLSecret, Secrets: a.Secrets, Interval: cfg.HeartbeatInterval, Client: o.client, Clock: clk, Healthy: a.healthy,
+		}); err != nil {
+			return nil, err
+		}
 	}
 	if cfg.SecurityMachineID != "" {
 		if a.SecurityHost, err = securityhost.New(securityhost.Config{DB: a.DB, Audit: a.Audit, Clock: clk, MachineID: cfg.SecurityMachineID}); err != nil {
@@ -501,7 +538,7 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err er
 	flow.Register(a.Registry, flow.Deps{Client: o.client, Secrets: a.Secrets})
 	guard.Register(a.Registry)
 	network.Register(a.Registry, network.Deps{Client: o.client, Secrets: a.Secrets})
-	notify.Register(a.Registry, notify.Deps{Client: o.client, Secrets: a.Secrets, State: a.State})
+	notify.Register(a.Registry, notify.Deps{Client: o.client, Secrets: a.Secrets, State: a.State, System: a.SysNotify})
 	stateful.Register(a.Registry, stateful.Deps{State: a.State, Locks: a.Locks})
 
 	ready("nodes", "types", len(a.Registry.Schemas()))
@@ -599,7 +636,22 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err er
 	if hostConfig == nil {
 		hostConfig = osHostConfig(cfg.HostConfigPath())
 	}
+	environ := o.environ
+	if environ == nil {
+		environ = os.Environ
+	}
+	secretAdmin, err := secretadmin.New(secretadmin.Config{
+		Store: secret.NewStore(cfg.SecretsPath()), DB: a.DB, Audit: a.Audit,
+		Connections: a.Connections, Resources: a.Resources,
+		// The security channels, the GitHub webhook key and every other
+		// setting that names a secret stay host-only.
+		Protected: config.MergeSecretReferences(cfg.SecretReferences(), config.EnvSecretReferences(environ())),
+	})
+	if err != nil {
+		return nil, err
+	}
 	a.api = api.New(api.Deps{
+		SecretAdmin:    secretAdmin,
 		TrustedProxies: proxies,
 		Agents:         a.Agents, AgentBinary: agentBinary, AgentURL: cfg.AgentURL, AgentNetworks: agentNetworks,
 		Build:         buildinfo.Info{Version: buildinfo.Get().Version, Commit: commit},
@@ -611,11 +663,14 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err er
 		ResourceTypes: resourceTypes,
 		Security:      a.Security,
 		SecurityHost:  a.SecurityHost,
+		SystemNotify:  a.SysNotify,
+		Heartbeat:     a.Heartbeat,
 		DB:            a.DB, Auth: a.Auth, Audit: a.Audit, Logger: log,
 		Version: info.Version, CookieSecure: cfg.CookieSecure, Now: clk.Now, Clock: clk,
 		Catalog: a.Catalog, Manager: a.Manager, Monitor: a.Monitor, Engine: a.Engine, Triggers: a.Triggers,
 		Modules: a.Modules, State: a.State, Locks: a.Locks, Registry: a.Registry, Secrets: a.Secrets,
 		DocApply: a.DocApply, Events: a.Events, Context: a.ctx, GitHubWebhookSecret: cfg.GitHubWebhookSecret,
+		SelfBackupEnabled: cfg.SelfBackupKeep > 0, SelfBackupCopyDir: cfg.SelfBackupCopyDir,
 	})
 	// The API keeps its own middleware chain; the console is static files
 	// and needs none of it.
@@ -687,6 +742,9 @@ func (a *App) Run(ctx context.Context) error {
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	// The reconcile loop below renews this; until its first pass the loops
+	// count as alive.
+	a.loopBeat.Store(a.Clock.Now().UnixMilli())
 	go func() {
 		// Close during Run ends the loops as well.
 		select {
@@ -708,7 +766,7 @@ func (a *App) Run(ctx context.Context) error {
 			fn()
 		}()
 	}
-	a.log.Info("starting background loops", "loops", []string{"triggers", "machines", "routers", "lock releaser", "monitor sync", "retention", "reconcile", "ingress routes"})
+	a.log.Info("starting background loops", "loops", []string{"triggers", "machines", "routers", "system notifications", "lock releaser", "monitor sync", "retention", "reconcile", "ingress routes"})
 	afterRecovery := func(fn func(context.Context)) {
 		select {
 		case <-runCtx.Done():
@@ -737,6 +795,26 @@ func (a *App) Run(ctx context.Context) error {
 				actorCtx := auth.WithActor(ctx, auth.Actor{Kind: auth.KindSystem, ID: "security", Name: "security"})
 				if err := a.Security.Deliver(actorCtx); err != nil && ctx.Err() == nil {
 					a.log.Warn("security delivery processing failed", "error", err)
+				}
+			})
+		})
+	}
+	spawn("system notifications", func() {
+		every(runCtx, a.Clock, systemNoticeInterval, nil, func(ctx context.Context) {
+			actorCtx := auth.WithActor(ctx, auth.Actor{Kind: auth.KindSystem, ID: "system-notifications", Name: "system-notifications"})
+			if err := a.SysNotify.Sweep(actorCtx); err != nil && ctx.Err() == nil {
+				a.log.Warn("system notification sweep failed", "error", err)
+			}
+			if err := a.SysNotify.Deliver(actorCtx); err != nil && ctx.Err() == nil {
+				a.log.Warn("system notification delivery failed", "error", err)
+			}
+		})
+	})
+	if a.Heartbeat != nil {
+		spawn("heartbeat", func() {
+			every(runCtx, a.Clock, a.Heartbeat.Interval(), nil, func(ctx context.Context) {
+				if err := a.Heartbeat.Tick(ctx); err != nil && ctx.Err() == nil {
+					a.log.Warn("heartbeat not delivered", "error", err)
 				}
 			})
 		})

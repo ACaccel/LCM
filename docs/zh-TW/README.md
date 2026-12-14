@@ -17,7 +17,7 @@ LCM 是自架的生命週期控制平面。它把軟體服務、執行控制器�
 已知限制：
 
 - 只有一個控制器程序；沒有 HA，也沒有多使用者授權。
-- 遠端機器只觀測、不控制。遠端機器的控制、雲端 VM 與其他資源型別列在[路線圖](roadmap.md)，自帶 root helper 的服務也是。
+- 遠端機器只觀測、不控制。遠端機器的控制與其他資源型別列在[路線圖](roadmap.md)，自帶 root helper 的服務也是。
 - 機器電源預設關閉，需要另外安裝受限 helper。
 
 ## 快速開始
@@ -35,10 +35,6 @@ bin/lcm serve                    # http://127.0.0.1:7800, data in ./data
 3. CLI 與指令碼需要 token：在 *設定 > API 與整合* 建立，或執行 `bin/lcm token create --name cli > token && chmod 600 token`（[cli.md](cli.md#連線與驗證)）。
 
 要在真實主機上執行 LCM，請依照 [docs/install.md](install.md) 操作。
-
-### 開發
-
-`make check` 會執行格式檢查、vet、golangci-lint、`go test -race`，並在已安裝 Node 時執行主控台檢查（`make web-check`）。`make web` 把主控台建置到 `internal/webui/dist`。要開發主控台，先啟動 `bin/lcm serve`，再執行 `cd web && npm ci && npm run dev`（`http://127.0.0.1:5173`，代理 `/api`；伺服器在其他位址時設定 `LCM_DEV_API`）。修改 `internal/api/openapi.yaml` 後，在 `web/` 執行 `npm run gen:api`，並 commit `web/src/api/schema.d.ts`。見 [architecture.md](architecture.md#主控台建置)。
 
 ## 文件
 

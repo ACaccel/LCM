@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ResourceDetail } from "../api/types";
 import { s } from "../strings";
-import { countProblems, factsOfDetail, factsOfSummary, resourceState } from "./resource-status";
+import { countProblems, factsOfDetail, factsOfSummary, hostFlagged, resourceState, withHostFlag } from "./resource-status";
 import type { ResourceFacts } from "./resource-status";
 
 const facts = (over: Partial<ResourceFacts> = {}): ResourceFacts => ({ phase: "managed", state: "running", health: "healthy", firingAlerts: 0, ...over });
@@ -106,5 +106,30 @@ describe("countProblems", () => {
 
   it("is zero for no resources", () => {
     expect(countProblems([])).toEqual({ total: 0, bad: 0, warn: 0, problems: 0 });
+  });
+});
+
+describe("host finding", () => {
+  const host = { behind: true, machine: "workstation" };
+
+  it("makes the healthy local machine an amber problem without changing its health word", () => {
+    const ok = resourceState(facts());
+    const flagged = withHostFlag(ok, "workstation", host);
+    expect(flagged).toMatchObject({ state: "ok", problem: true });
+    expect(flagged.reason).not.toBe("");
+    expect(withHostFlag(ok, "web", host)).toBe(ok);
+    expect(withHostFlag(ok, "workstation", { ...host, behind: false })).toBe(ok);
+  });
+
+  it("keeps the reason of a machine that is a problem already", () => {
+    const bad = resourceState(facts({ health: "down" }));
+    expect(withHostFlag(bad, "workstation", host)).toBe(bad);
+  });
+
+  it("counts the machine once, and counts one extra problem while no machine resource stands for the host", () => {
+    expect(hostFlagged("workstation", host)).toBe(true);
+    expect(countProblems([{ ...facts(), name: "workstation" }, { ...facts(), name: "web" }], host)).toEqual({ total: 2, bad: 0, warn: 1, problems: 1 });
+    expect(countProblems([{ ...facts({ health: "degraded" }), name: "workstation" }], host)).toEqual({ total: 1, bad: 0, warn: 1, problems: 1 });
+    expect(countProblems([{ ...facts(), name: "web" }], { behind: true })).toEqual({ total: 1, bad: 0, warn: 1, problems: 1 });
   });
 });

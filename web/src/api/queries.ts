@@ -59,6 +59,9 @@ export const qk = {
   alertList: (f: AlertFilter) => ["alerts", "list", f.state ?? "firing", f.resource ?? ""] as const,
   audit: (f: AuditFilter) => ["audit", f.from ?? "", f.to ?? "", f.actor ?? "", f.action ?? "", f.target ?? "", f.excludeActions ?? [], f.limit ?? 0] as const,
   tokens: () => ["tokens"] as const,
+  secrets: () => ["secrets"] as const,
+  sessions: () => ["sessions"] as const,
+  selfBackups: () => ["self-backups"] as const,
   locks: () => ["locks"] as const,
   connections: () => ["connections"] as const,
   hostComponents: () => ["host-components"] as const,
@@ -395,6 +398,17 @@ export const auditQuery = (f: AuditFilter = {}) =>
 export const tokensQuery = () =>
   queryOptions({ queryKey: qk.tokens(), queryFn: async () => (await unwrap(client.GET("/tokens"))).items });
 
+/** Secrets by name; never a value. */
+export const secretsQuery = () =>
+  queryOptions({
+    queryKey: qk.secrets(),
+    queryFn: () => fetchAll((cursor) => unwrap(client.GET("/secrets", { params: { query: { limit: 500, cursor } } }))),
+  });
+export const sessionsQuery = () =>
+  queryOptions({ queryKey: qk.sessions(), queryFn: async () => (await unwrap(client.GET("/auth/sessions"))).items });
+
+export const selfBackupsQuery = () => queryOptions({ queryKey: qk.selfBackups(), queryFn: () => unwrap(client.GET("/self-backups")) });
+
 export const locksQuery = () =>
   queryOptions({
     queryKey: qk.locks(),
@@ -419,6 +433,14 @@ export const resourceGrantsQuery = (ref: string) =>
     refetchInterval: (query) => (query.state.data?.items.some((i) => i.state === "waiting") ? 5000 : false),
     retry: false,
   });
+
+/**
+ * One read of a service's own output. It is a function and never a query: the
+ * text may hold secrets, so nothing is cached, refetched in the background or
+ * read before the user asks.
+ */
+export const readServiceOutput = (ref: string, lines: number, instance?: string) =>
+  unwrap(client.GET("/resources/{resource}/output", { params: { path: { resource: ref }, query: { lines, ...(instance ? { instance } : {}) } } }));
 
 /**
  * The enrollment and connection state of a remote machine's agent. It is read

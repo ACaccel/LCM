@@ -185,6 +185,21 @@ export const notificationTestQuery = (requestId: string) =>
     ...poll,
   });
 
+/**
+ * The latest test notification anyone sent, from the audit log. The receipt of a test can only be read by its
+ * request id, which this browser keeps only for tests it sent itself; the audit entry has the id (its target)
+ * and the time, so a test sent from another browser, a cleared one or the API still shows.
+ */
+export const lastTestQuery = () =>
+  queryOptions({
+    queryKey: [...sk.all, "last-test"],
+    queryFn: async ({ signal }) => {
+      const page = await unwrap(client.GET("/audit", { params: { query: { action: "security.notification.test", limit: 1 } }, signal }));
+      return page.items[0] ?? null;
+    },
+    ...poll,
+  });
+
 const ifMatch = (version: number) => ({ "If-Match": `"${version}"` });
 
 export const saveHandling = (id: string, version: number, body: HandlingInput) =>

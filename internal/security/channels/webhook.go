@@ -3,8 +3,6 @@ package channels
 import (
 	"context"
 	"fmt"
-	"net"
-	"net/url"
 	"strings"
 	"time"
 
@@ -19,6 +17,9 @@ const KindWebhook = "webhook"
 const (
 	webhookSource = "lcm"
 	webhookType   = "security.incident"
+	// webhookSystemType marks a system notification; its incident object has
+	// the same fields, with source "lcm" and a fingerprint "system:<code>".
+	webhookSystemType = "system.notice"
 )
 
 // webhook POSTs one JSON event per incident revision. The destination URL is
@@ -55,31 +56,10 @@ func (w *webhook) target() (string, error) {
 		return "", fmt.Errorf("url secret %q: %w", w.urlSecret, err)
 	}
 	u := strings.TrimSpace(v.Reveal())
-	if !validWebhookURL(u) {
+	if !notify.ValidDestinationURL(u) {
 		return "", fmt.Errorf("secret %q must hold an absolute https URL (http only to a loopback address)", w.urlSecret)
 	}
 	return u, nil
-}
-
-// validWebhookURL accepts https, or http to loopback so a local forwarder
-// needs no certificate. The value is never part of the error.
-func validWebhookURL(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.Hostname() == "" || u.Fragment != "" {
-		return false
-	}
-	switch u.Scheme {
-	case "https":
-		return true
-	case "http":
-		host := u.Hostname()
-		if host == "localhost" {
-			return true
-		}
-		ip := net.ParseIP(host)
-		return ip != nil && ip.IsLoopback()
-	}
-	return false
 }
 
 // webhookEvent is the stable request body. Field names are a contract;
@@ -116,8 +96,12 @@ func eventFor(i security.Incident) webhookEvent {
 		s := i.EndedAt.UTC().Format(time.RFC3339)
 		ended = &s
 	}
+	typ := webhookType
+	if i.IsSystem() {
+		typ = webhookSystemType
+	}
 	return webhookEvent{
-		Source: webhookSource, Type: webhookType, EventID: eventID(i), Test: i.IsTest(),
+		Source: webhookSource, Type: typ, EventID: eventID(i), Test: i.IsTest(),
 		Incident: webhookIncident{
 			ID: i.ID, Revision: i.Revision, MachineID: i.MachineID, Service: i.Service, Source: i.Source,
 			Fingerprint: i.Fingerprint, State: i.State, Severity: i.Severity, Tier: string(i.Tier),

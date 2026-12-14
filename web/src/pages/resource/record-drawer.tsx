@@ -9,11 +9,11 @@ import { Fold } from "../../components/fold";
 import { StatusBadge } from "../../components/status-badge";
 import type { StatusBadgeProps } from "../../components/status-badge";
 import { ErrorBox, Spinner } from "../../components/ui";
-import { formatBytes, formatDateTime, shortVersion, spanMs } from "../../lib/format";
+import { formatBytes, shortVersion } from "../../lib/format";
+import { formatAbsolute, formatSpan, spanMs } from "../../lib/time";
 import { translate } from "../../lib/messages";
 import { operationView } from "../../lib/operation";
 import { timelineField } from "../../lib/timeline";
-import { formatSpan } from "../../lib/time";
 import { s } from "../../strings";
 import { describeSource, restorable } from "./backups";
 import { OperationFacts } from "./operations";
@@ -100,7 +100,7 @@ export function RecordDrawer({
   const actor = timelineField(d, "actor");
   const duration = timelineField(d, "durationMs");
 
-  const subtitle = [formatDateTime(entry.time), typeof actor === "string" && actor ? actor : "", typeof duration === "number" ? s.rd.record.took(formatSpan(duration)) : ""].filter(Boolean).join(s.punct.list);
+  const subtitle = [formatAbsolute(entry.time), typeof actor === "string" && actor ? actor : "", typeof duration === "number" ? s.rd.record.took(formatSpan(duration)) : ""].filter(Boolean).join(s.punct.list);
   const title = kind === "deployment" && deploy.deployment ? s.rd.record.deployTitle(deploy.deployment.action, shortVersion(deploy.deployment.version)) : translate(entry.summaryMessage);
   const link = `/history/audit?target=${encodeURIComponent(detail.name)}`;
 
@@ -250,7 +250,7 @@ function GenericFacts({ entry }: { entry: TimelineEntry }) {
   const rows = Object.entries(d).filter(([, v]) => typeof v === "string" || typeof v === "number" || typeof v === "boolean");
   return (
     <div className="stack">
-      <Facts rows={[{ label: s.rd.record.what, value: translate(entry.summaryMessage) }, { label: s.rd.record.when, value: formatDateTime(entry.time) }]} />
+      <Facts rows={[{ label: s.rd.record.what, value: translate(entry.summaryMessage) }, { label: s.rd.record.when, value: formatAbsolute(entry.time) }]} />
       {rows.length > 0 && (
         <Fold summary={s.common.technicalDetails}>
           <Facts rows={rows.map(([k, v]) => ({ label: k, value: String(v) }))} />

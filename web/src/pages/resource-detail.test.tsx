@@ -191,9 +191,9 @@ describe("overview", () => {
     setup(freshMachine(), "/resources/workstation");
     const heading = await screen.findByRole("heading", { name: /觀測來源/ });
     const card = heading.closest("section")!;
-    expect(within(card).getByText(/4 \/ 9 可用/)).toBeTruthy();
+    expect(within(card).getByText(/4 \/ 7 可用/)).toBeTruthy();
     // PSI is an optional source that did not answer; it is named, not hidden in a table.
-    expect(within(card).getByText("PSI")).toBeTruthy();
+    expect(within(card).getByText("PSI cpu")).toBeTruthy();
     expect(within(card).queryAllByRole("row")).toHaveLength(0);
     const available = within(card).getByText("4 個可用的來源").closest("details")!;
     expect(available.open).toBe(false);

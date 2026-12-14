@@ -5,8 +5,8 @@ import { Banner } from "../../components/banner";
 import { Card } from "../../components/card";
 import { EmptyState } from "../../components/empty-state";
 import { Fold } from "../../components/fold";
-import { StatusBadge } from "../../components/status-badge";
-import type { StatusBadgeProps } from "../../components/status-badge";
+import { HealthWord, StatusBadge } from "../../components/status-badge";
+import type { StatusTone } from "../../components/status-badge";
 import { Async } from "../../components/ui";
 import { docsUrl } from "../../lib/docs";
 import { behind } from "../../lib/host-components";
@@ -17,16 +17,16 @@ import "../../styles/settings.css";
 // The install guide owns the update procedure.
 const updateGuide = docsUrl("docs/install.md#rerun-and-check");
 
-function componentState(state: HostComponent["state"]): StatusBadgeProps {
+function componentState(state: HostComponent["state"]): { tone: StatusTone; label: string } {
   const label = s.settings.host.states[state] ?? state;
   switch (state) {
     case "up_to_date":
-      return { state: "ok", label };
+      return { tone: "ok", label };
     case "outdated":
     case "missing":
-      return { state: "warn", label };
+      return { tone: "warn", label };
     default:
-      return { state: "off", label };
+      return { tone: "off", label };
   }
 }
 
@@ -90,7 +90,7 @@ export function HostComponentsCard({ compact = false }: { compact?: boolean }) {
                     <li key={c.name}>
                       <div className="hc-row">
                         <span className="name">{s.settings.host.names[c.name] ?? c.name}</span>
-                        <StatusBadge {...componentState(c.state)} />
+                        <HealthWord {...componentState(c.state)} />
                       </div>
                       <Files component={c} />
                     </li>
@@ -137,7 +137,7 @@ export function HostComponentsCard({ compact = false }: { compact?: boolean }) {
                     {items.map((c) => (
                       <tr key={c.name}>
                         <td className="st-col">
-                          <StatusBadge {...componentState(c.state)} />
+                          <HealthWord {...componentState(c.state)} />
                         </td>
                         <td className="name">{s.settings.host.names[c.name] ?? c.name}</td>
                         <td>

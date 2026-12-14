@@ -62,6 +62,18 @@ describe("notification settings", () => {
     expect(within(queue).getByText(new RegExp(sec.notify.queueItems.expired))).toBeTruthy();
   });
 
+  it("badges the queue counters by how bad they are", async () => {
+    await open({ "GET /security/status": () => json({ enabled: true, notificationsEnabled: true, machineId: "m", pending: 1, failed: 2, overflow: 3, expired: 0, lastError: "", lastPollAt: new Date().toISOString() }) });
+    const queue = row(sec.notify.rows.queue);
+    const badge = async (label: string) => (await within(queue).findByText(new RegExp(label))).closest(".status") as HTMLElement | null;
+    const failed = await badge(sec.notify.queueItems.failed);
+    const overflow = await badge(sec.notify.queueItems.overflow);
+    const pending = await badge(sec.notify.queueItems.pending);
+    expect(failed?.className).toContain("bad");
+    expect(overflow?.className).toContain("warn");
+    expect(pending?.className).not.toContain("bad");
+  });
+
   it("changes the setting with a reason and the reviewed version", async () => {
     const seen = await open({ "PUT /security/settings": () => json({ ...settings, version: 4, notificationsEnabled: false }) });
     await userEvent.click(within(row(sec.notify.rows.security)).getByRole("button", { name: sec.notify.change }));
@@ -143,6 +155,24 @@ describe("test notification", () => {
     expect(screen.getByRole("button", { name: sec.notify.testAgain })).toBeTruthy();
   });
 
+  it("shows the last test from the audit log when this browser sent none, with the time it was sent", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (request: Request) => {
+      const url = new URL(request.url);
+      if (url.pathname === "/api/v1/audit") {
+        return json({ items: [{ id: 9, time: "2026-11-05T01:00:00Z", actor: { type: "user", id: "admin" }, action: "security.notification.test", target: "req-9", details: {}, outcome: "ok" }], nextBefore: null });
+      }
+      asked.push(url.pathname);
+      return json({ requestId: "req-9", incidentId: "test-incident", state: "resolved-sent", pending: false });
+    });
+    render(line());
+    expect(await screen.findByText(sec.notify.testOutcome.done)).toBeTruthy();
+    expect(asked.some((path) => path.endsWith("req-9"))).toBe(true);
+    expect(screen.queryByText(sec.notify.testNever)).toBeNull();
+    expect(screen.getByRole("button", { name: sec.notify.testAgain })).toBeTruthy();
+    expect(document.querySelector("time")).not.toBeNull();
+  });
+
   it("does not send a notification when the request cannot be stored", async () => {
     const post = vi.fn();
     vi.stubGlobal("fetch", async (request: Request) => {
@@ -191,6 +221,18 @@ describe("other notifications", () => {
     expect(row.when).toBe(`${sec.notify.other.afterStep("deploy")}${"、"}${sec.notify.other.afterError("deploy")}`);
     expect(row.destination).toBe(sec.notify.other.secret("Discord", "ops"));
     expect(row.muted).toBe(false);
+  });
+  it("names the system channels for a system target and for a template that falls back to them", () => {
+    const direct = policyNotifications(policy("p", [{ id: "n", type: "notify", props: { target: "system" } }]).document as Doc).steps;
+    const rowDirect = notifyRow("p", false, direct);
+    expect(rowDirect.destination).toBe(sec.notify.other.destinations["system"]);
+    expect(rowDirect.muted).toBe(false);
+    const template = policyNotifications(
+      policy("t", [{ id: "n", type: "notify", props: { target: "{{ params.s == '' ? 'system' : 'discord' }}", urlSecret: "{{ params.s }}" } }], { s: "" }).document as Doc,
+    ).steps;
+    const rowTemplate = notifyRow("t", false, template);
+    expect(rowTemplate.destination).toBe(sec.notify.other.systemFallback);
+    expect(rowTemplate.muted).toBe(false);
   });
   it("lists deployed policies that have a notify step, links them and shows a missing destination in grey", async () => {
     const withNotify = policy("nightly", [{ id: "n", type: "notify", props: { target: "discord", urlSecret: "ops" } }]);

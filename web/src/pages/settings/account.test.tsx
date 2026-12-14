@@ -16,8 +16,13 @@ afterEach(() => {
 });
 
 describe("account panel", () => {
-  it("has the signed-in account, the display language and the password command, and no theme row", async () => {
-    vi.stubGlobal("fetch", async () => jsonResponse({ actor: { kind: "user", id: "1", name: "admin" } }));
+  it("has the signed-in account, the display language, the password change with its recovery command, and no theme row", async () => {
+    vi.stubGlobal("fetch", async (req: Request) => {
+      const path = new URL(req.url).pathname;
+      if (path.endsWith("/auth/sessions")) return jsonResponse({ items: [] });
+      if (path.endsWith("/self-backups")) return jsonResponse({ enabled: false, copyDir: "", items: [] });
+      return jsonResponse({ actor: { kind: "user", id: "1", name: "admin" } });
+    });
     const write = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText: write }, configurable: true });
     render(
@@ -30,7 +35,11 @@ describe("account panel", () => {
     expect(await screen.findByText("admin")).toBeTruthy();
     expect(screen.getByText(s.settings.accountPanel.signedInLabel)).toBeTruthy();
     expect(screen.getByText(s.settings.accountPanel.languageTitle)).toBeTruthy();
+    expect(screen.getByRole("button", { name: s.settings.accountPanel.changePassword })).toBeTruthy();
+    expect(screen.getByText(s.settings.accountPanel.recoveryTitle)).toBeTruthy();
     expect(screen.getByText(s.settings.accountPanel.passwordCommand)).toBeTruthy();
+    expect(await screen.findByText(s.settings.sessions.title)).toBeTruthy();
+    expect(await screen.findByText(s.settings.selfBackup.title)).toBeTruthy();
     expect(screen.queryByText(/theme|主題/i)).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: s.settings.accountPanel.copyCommand }));
     expect(write).toHaveBeenCalledWith(s.settings.accountPanel.passwordCommand);

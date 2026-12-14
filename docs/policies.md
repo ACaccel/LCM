@@ -67,7 +67,7 @@ The server resolves the `resource` prop of `lifecycle.*` nodes when it is a lite
 
 Besides triggers, targets and the last run, `GET /policies` reports two summaries that the console shows without opening each policy:
 
-- `notifications` lists the `notify` steps of the deployed version that can send. Each has the node id, the target (`discord`, `konata`, `webhook`, `ntfy`) and the name of the secret that holds the destination. The address itself is never reported. A step marked `optional` whose address is empty (a template parameter left blank) sends nothing and is left out. `GET /policies/{p}` carries the same list.
+- `notifications` lists the `notify` steps of the deployed version that can send. Each has the node id, the target (`discord`, `konata`, `webhook`, `ntfy`, `system`) and the name of the secret that holds the destination. The address itself is never reported. A step marked `optional` whose address is empty (a template parameter left blank) sends nothing and is left out. `GET /policies/{p}` carries the same list.
 - `recentRuns` counts the finished runs (succeeded, failed or interrupted) of each of the last seven days, today last. The days are cut in the time zone named by the `tz` query parameter (an IANA name such as `Asia/Taipei`), UTC when omitted.
 
 ## Resources in policies
@@ -98,25 +98,26 @@ The target service is the parameter `resource`. The result is an ordinary policy
 | `scheduled-backup` | Cron (runs once after downtime), `lifecycle.backup` with retry and backoff, optional wait for a heartbeat check, notify on failure. |
 | `post-deploy-verify` | After any deployment of the service, wait for health and roll back on timeout. Not for services that also use `auto-deploy`, which does this itself. |
 | `cert-expiry` | A `tls` check of the resource turns `down` (certificate close to expiry, failing verification or unreachable), then notify. |
-| `restart-on-down` | Health turns `down`, restart, wait for recovery, notify. |
+| `restart-on-down` | Health turns `down`, restart unless one happened within the cooldown, wait for recovery, notify. Inside the cooldown it notifies that it gave up. |
 
 Requirements and limits:
 
 - The target service needs at least one critical health check: a service counts as recovered only when it is `healthy` with check results newer than the deployment or restart.
 - A rollback needs an earlier successful deployment recorded by LCM. Deploy a known-good version once (`lcm resource action <service> deploy --version <sha>`) before relying on `auto-deploy`.
-- `restart-on-down` needs a runtime that can restart the service ([services.md](services.md#runtimes)); on an `external` service the restart is refused. It has no rate limit: a service that keeps failing is restarted every time.
+- `restart-on-down` needs a runtime that can restart the service ([services.md](services.md#runtimes)); on an `external` service the restart is refused. The time of the last restart is kept in the policy's state, so use one policy per service. A failure within `cooldown` of the last restart is not restarted: the policy sends the give-up notification and waits for the next health change.
 - `cert-expiry` needs a `tls` check on the resource; the check's `minValidity` sets the lead time.
 - `trigger.git` refuses a `repo` inside LCM's build directory (`<data dir>/work/`): those checkouts only move to commits LCM deploys, so a trigger watching one would never fire. Watch the repository new versions come from, the service's `source.url` ([services.md](services.md#source)).
 
 ### Parameters
 
-`notifySecret` names a secret holding a Discord webhook URL; leave it empty to send nothing.
+`notifySecret` names a secret holding a Discord webhook URL. Leave it empty and failures still go out through the [system channels](#notifications-from-policies). Create the secret in the console or on the host ([operations.md](operations.md#managing-secrets)); the template dialog offers the existing names.
 
 | Parameter | Default | Meaning |
 |---|---|---|
 | `resource` | required | The service the policy acts on (`cert-expiry`: a resource with a `tls` check). |
 | `healthTimeout` | `5m` | How long to wait for the service to become healthy (`auto-deploy`, `post-deploy-verify`, `restart-on-down`). |
-| `notifySecret` | empty | Secret with the Discord webhook URL. |
+| `cooldown` | `15m` | `restart-on-down`: the minimum time between two restarts. |
+| `notifySecret` | empty | Secret with the Discord webhook URL. Empty sends failures to the system channels. |
 | `schedule` | `0 3 * * *` | `scheduled-backup`: five-field cron expression. |
 | `timezone` | `Asia/Taipei` | `auto-deploy` and `scheduled-backup`: IANA time zone of the windows or the schedule. This is the templates' default, not a general one. |
 | `heartbeatCheck` | empty | `scheduled-backup`: name of a heartbeat check the backup command reports to. Empty skips the confirmation; a typed backup of a managed service needs none. |
@@ -138,9 +139,19 @@ Requirements and limits:
 | `notifyTarget` | `discord` | `discord` or `konata`; nothing else is accepted. |
 | `notifyUrl`, `notifyTokenSecret` | empty | For `konata`: the route URL and a secret holding the relay's bearer key. |
 
-`auto-deploy` does not roll back after a deploy that fails with `deploy.needsUpgrade` ([services.md](services.md#source)); that is announced instead. With notifications on, it sends one message per deployment that shows the stages as they finish. A konata notification relay can replace Discord: set `notifyTarget: konata`, `notifyUrl` to the route (`http://127.0.0.1:<NOTIFY_API_PORT>/notifications/<route>`, the route defined in the relay's `notificationRoutes`) and `notifyTokenSecret` to a secret holding the relay's `NOTIFY_API_KEY`. With konata each run gets its own message; it shows the stages (CI, deploy window, build and install, health check, rollback) and colors it by the outcome.
+With no destination (`notifySecret` for Discord, `notifyUrl` for konata), the messages about a failure, a rollback, a blocked deployment or a refused backup go to the [system channels](#notifications-from-policies); the progress messages of a deployment are not sent.
 
-`cert-expiry` sends no notifications until `notifySecret` is set.
+`auto-deploy` does not roll back after a deploy that fails with `deploy.needsUpgrade` ([services.md](services.md#source)); that is announced instead. With notifications on, it sends one message per deployment that shows the stages as they finish.
+
+A konata notification relay can replace Discord: set `notifyTarget: konata`, `notifyUrl` to the route (`http://127.0.0.1:<NOTIFY_API_PORT>/notifications/<route>`, the route defined in the relay's `notificationRoutes`) and `notifyTokenSecret` to a secret holding the relay's `NOTIFY_API_KEY`. With konata each run gets its own message; it shows the stages (CI, deploy window, build and install, health check, rollback) and colors it by the outcome.
+
+### Notifications from policies
+
+Every template routes every failure path to a notify step, including the error output of each other node. With a destination set, the step sends to it; without one, the step uses the notify node's `system` target.
+
+The `system` target sends the title and message to the notification channels of the server configuration, the same ones as the [system notifications](operations.md#system-notifications) and the [security notifications](security.md#notification-channels). The step takes no address of its own: `url`, `urlSecret` and `payload` are refused when the policy is deployed, and `stateKey`, `stages`, `link` and `tokenSecret` are ignored. Its key is the run and the step, so a retry never sends twice. The text is reduced to one sanitized line, with addresses replaced by `[address]`. When no channel is configured the step succeeds with `sent: false`.
+
+A run in which a notify step sent a message is not reported again as a failed run. Use `system` in your own policies for a failure path that should reach whoever receives the security notifications, without storing a second destination.
 
 ## Policy-as-code
 
@@ -160,22 +171,3 @@ Resources, policies and modules are documents, and `lcm apply` and `lcm export` 
 - The repository URL of a `trigger.git` node must not embed credentials: `https://token@host/...` is refused like `user:password@`. A URL with a scheme may only carry the ssh user `git` (`ssh://git@host/...`). The scp-like form `git@host:path` is accepted.
 - Use an SSH key without passphrase or a credential helper. Git runs with `BatchMode` and children get a short environment allowlist, so `SSH_AUTH_SOCK` is unavailable.
 - Git runs only through the bounded executor with a fixed environment.
-
-## Converting lcm/v1 documents
-
-`lcm convert -f <file|dir>` rewrites `Service`, `Machine`, `Policy` and `Module` documents of `lcm/v1` as `lcm/v2` offline and prints them. `lcm/v2` input passes through unchanged. LCM refuses `lcm/v1` documents everywhere else, with a pointer to this command.
-
-Mapping for resources:
-
-- The runtime `type` becomes `adapter`; the runtime, `backup` and `jobs` (or a machine's `monitoring`) move into `config`.
-- `dependsOn` becomes relations. A `host` other than `local` is refused.
-- A v1 `source` with `repo` or `remote` is refused: its replacement `source.url` is in the checkout's Git configuration, which an offline conversion cannot read. Remove `source` from the v1 file, convert it, then add `source.url` (`git -C <repo> remote get-url <remote>`) and the other source fields to the result.
-
-Mapping for policies and modules:
-
-- Renamed: the `lifecycle.*` prop `service`, the `trigger.signal` prop `services`, the `service` expression variable, the signal field `trigger.service` (also `trigger?.service` and `trigger["service"]`) and `nodes.<id>.service` of lifecycle nodes. `params.service` and string literals are left alone.
-- `acknowledgeImpact: true` is added to `lifecycle.stop`, `restart`, `deploy`, `rollback` and `run-job` nodes that do not set it, because v1 had no impact guard. Convert warns once per document. Remove the prop where the impact should stop the node.
-- A `lock` or `unlock` name with the literal prefix `service:` becomes `resource:`, the lock lifecycle actions now hold.
-- References convert cannot rewrite (a name assembled from strings, a computed lock name with `service:`, any other `service` member) are printed as warnings and need review. Exit status 3 means some documents did not convert.
-
-Convert a whole source in one commit, for example per file: `lcm convert -f lcm/web.yaml > web.yaml.new && mv web.yaml.new lcm/web.yaml`.

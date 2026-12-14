@@ -1,5 +1,5 @@
 import { s } from "../../strings";
-import { formatDateTime, formatTime } from "../../lib/format";
+import { formatAbsolute } from "../../lib/time";
 import { ChartFrame } from "./frame";
 import { ChartKey } from "./legend";
 import { LineSeries, ThresholdMark } from "./series";
@@ -27,6 +27,8 @@ export interface TimeSeriesChartProps {
   format: (v: number) => string;
   /** Fix the top of the axis, for percentages. */
   fixedMax?: number;
+  /** The smallest top of the axis, so a flat series does not stretch a tiny range over the plot. */
+  minMax?: number;
   binary?: boolean;
   thresholds?: readonly ThresholdSpec[];
   /** A spacing wider than this breaks the lines. */
@@ -46,14 +48,14 @@ const latestOf = (points: readonly XY[]): number | null => {
  * One or more lines over time with axes, optional limits, a legend and a
  * tooltip that lists every series at the pointed time.
  */
-export function TimeSeriesChart({ name, series, from, to, format, fixedMax, binary, thresholds = [], gapMs, height = 160 }: TimeSeriesChartProps) {
+export function TimeSeriesChart({ name, series, from, to, format, fixedMax, minMax = 1, binary, thresholds = [], gapMs, height = 160 }: TimeSeriesChartProps) {
   const times = [...new Set(series.flatMap((x) => x.points.filter((p) => p.v !== null).map((p) => p.t)))].sort((a, b) => a - b);
-  const yMax = Math.max(1, ...series.flatMap((x) => x.points.map((p) => p.v ?? 0)), ...thresholds.map((t) => t.value));
+  const yMax = Math.max(minMax, ...series.flatMap((x) => x.points.map((p) => p.v ?? 0)), ...thresholds.map((t) => t.value));
   const latest = series.map((x) => {
     const v = latestOf(x.points);
     return `${x.name} ${v === null ? s.chart.noValue : format(v)}`;
   });
-  const label = s.chart.label(name, latest.join(s.punct.comma), `${formatTime(new Date(from).toISOString())} – ${formatTime(new Date(to).toISOString())}`);
+  const label = s.chart.label(name, latest.join(s.punct.comma), `${formatAbsolute(new Date(from).toISOString())} – ${formatAbsolute(new Date(to).toISOString())}`);
   return (
     <div>
       <ChartFrame
@@ -70,7 +72,7 @@ export function TimeSeriesChart({ name, series, from, to, format, fixedMax, bina
           const t = times[i] ?? 0;
           return (
             <>
-              <div className="sub">{formatDateTime(new Date(t).toISOString())}</div>
+              <div className="sub">{formatAbsolute(new Date(t).toISOString())}</div>
               {series.map((x) => {
                 const v = x.points.find((p) => p.t === t)?.v ?? null;
                 return <TipRow key={x.name} color={x.color} dashed={x.dashed} name={x.name} value={v === null ? s.chart.noValue : format(v)} />;

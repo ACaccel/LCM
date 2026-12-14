@@ -18,7 +18,7 @@ import (
 
 func (a *app) host(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return usagef("host: expected subcommand init, apply, allow, upgrade, status, cert, ingress, security or join")
+		return usagef("host: expected subcommand init, apply, allow, journal, upgrade, status, cert, ingress, security or join")
 	}
 	sub, rest := args[0], args[1:]
 	fs := flag.NewFlagSet("host "+sub, flag.ContinueOnError)
@@ -34,6 +34,8 @@ func (a *app) host(ctx context.Context, args []string) error {
 		return a.hostStatus(ctx, fs, rest)
 	case "allow":
 		return a.hostAllow(ctx, fs, rest)
+	case "journal":
+		return a.hostJournal(ctx, fs, rest)
 	case "cert":
 		return a.hostCert(ctx, fs, rest)
 	case "ingress":

@@ -8,7 +8,7 @@ The console is LCM's web interface. This page describes what each page shows and
 
 The console is a single-page application served by the `lcm` binary. It talks to the REST API and listens to one server-sent-event stream ([events](api.md#events)); changes made elsewhere, for example by the CLI, appear without reloading.
 
-Sign in with the administrator account on *Sign in to LCM*. There is one account; its password can only be changed from the host with `lcm admin set-password`.
+Sign in with the administrator account on *Sign in to LCM*. There is one account. Change its password in [*Settings > Account and preferences*](#account-and-preferences); if it is lost, set a new one on the host with `lcm admin set-password`.
 
 ### Sections
 
@@ -21,7 +21,7 @@ A fixed navigation on the left lists six sections in three groups. *Overview* an
 | *Automation* | Write and run policies, follow runs, edit shared modules, create policies from templates. |
 | *Security* | Review security incidents, traffic and host protection across hosts. |
 | *History* | Read the activity of all resources and the audit log. |
-| *Settings* | Manage the account, the language, API tokens, the addresses outside systems call and where notifications go. |
+| *Settings* | Manage the account, the language, API tokens, secrets, the addresses outside systems call and where notifications go. |
 
 Most pages have tabs under the page title; each tab has its own address, so a link opens the same tab.
 
@@ -90,10 +90,10 @@ An action asks before it acts, and how much it asks depends on the risk. A butto
 | Level | Actions |
 |---|---|
 | Runs at once | *Observe now*, *Check now* of the file integrity check, copying a command, pausing or resuming a policy, *Back up* from the palette. |
-| *Confirm after preview* | Deploy, restart, stop, start, back up, restore, roll back and run job; batch actions; retire, resume and unmanage; cancel, continue and run again a policy run; undeploy a policy; delete policy state; force release a lock; revoke an API token. |
+| *Confirm after preview* | Deploy, restart, stop, start, back up, restore, roll back and run job; batch actions; retire, resume and unmanage; cancel, continue and run again a policy run; undeploy a policy; delete policy state; force release a lock; revoke an API token; delete a secret that nothing names. |
 | *Confirm after diff* | Save a resource document, restore an older version of it, deploy a policy over a running version, save a module as a new version. |
-| *Reason required* | Enter or exit maintenance, handle a security incident, change notification settings or send a test notification, change host protection (after a preview), revoke a remote agent, close an unconfirmed operation by hand. |
-| *Reason and typed name* | Reboot or shut down a machine, reboot a router, accept a changed device identity. Restoring MongoDB users asks for the typed service name. |
+| *Reason required* | Enter or exit maintenance, handle a security incident, change notification settings (including a system notification switch) or send a test notification, change host protection (after a preview), revoke a remote agent, close an unconfirmed operation by hand. |
+| *Reason and typed name* | Reboot or shut down a machine, reboot a router, accept a changed device identity, delete a secret that policies or connections still name. Restoring MongoDB users asks for the typed service name. |
 
 A preview shows the steps that will run and the resources affected. A disabled confirm button says why it is disabled. A dialog with unsaved input does not close on a click outside it.
 
@@ -103,9 +103,9 @@ When an action would affect other resources that depend on it, the dialog lists 
 
 ### Times and durations
 
-A time within the last 24 hours is relative (12 minutes ago); an older one is a date and time (`12/10 14:05`). Hovering shows the full time.
+A time within the last 24 hours is relative (12 minutes ago); an older one is a date and time (`12/10 14:05`, with the year when it is not the current one: `2025/12/10 14:05`). Hovering shows the full time with seconds.
 
-A finished duration reads `48 s` or `3 min 12 s`; one that has not ended reads `running for 16 min`. Numbers carry their unit and, where there is one, their limit, such as CPU against its threshold.
+A finished duration reads `850 ms`, `48 s`, `3 min 12 s` or `2 d 5 h`; one that has not ended reads `running for 16 min`. Only chart axes use the compact style (`1m16s`). Numbers carry their unit and, where there is one, their limit, such as CPU against its threshold.
 
 ### Messages and conflicts
 
@@ -127,9 +127,10 @@ Three cards open the areas: *Resources*, *Automation* and *Security*. The big nu
 |---|---|---|
 | *Resource* | A managed resource that is failing or has a warning by the status rule. An external alert about it is folded into the same row. | *View* opens the resource. |
 | *Resource* (*Host components need an update*) | Helper files on the host differ from this LCM version; the row lists the components. It is always a warning and counts once on *Resources*. | *View* opens the *Config* tab of the local machine ([Config tab](#config-tab)), or *Settings > API and integrations* while no machine resource stands for the host. |
+| *LCM backup* | The newest backup of LCM's own database could not be copied to the second location ([second copy](operations.md#second-copy)). It leaves the list when a later backup is copied. | *View* opens *Settings > Account and preferences*. |
 | *Security* | An unacknowledged immediate security incident. | *Handle…* opens the incident drawer. |
 | *Automation* | A policy whose latest run failed. | *View run* opens the run. |
-| *External alert* | A firing alert from Alertmanager, Uptime Kuma, Gatus or a generic webhook that names no resource with a row. | *View* opens the resource, or the activity filtered to external alerts. |
+| *External alert* | A firing alert from Alertmanager or a generic webhook that names no resource with a row. | *View* opens the resource, or the activity filtered to external alerts. |
 
 Run and alert rows have a row menu with *Hide*, which hides the item in this browser only; it returns if the same thing happens again. The list shows eight rows with *Show N more* and *Show less*, and at most 200 items.
 
@@ -174,7 +175,7 @@ The filters and the view are in the address, so a filtered list can be linked.
 
 The fields of *Setup* sit in short sections: a deployed service has *Name and source*, *Build*, *Run* and *Site and backup*, and its optional fields are behind one closed *Advanced*. *Create* stores the resource and opens it; nothing is granted on the host by creating it. The command is text only: LCM never runs it.
 
-For *Another Linux machine*, *Create* adds a fourth step, *Join*, and keeps the dialog open. It shows the one line to run as root on the new machine (which must be on the tailnet), with *Copy*, when its code expires and that it works once. Below, the connection reads *Waiting for the first report* and becomes *Connected* when the machine's agent reports. Closing the dialog loses nothing, because the machine's *Config* tab shows the same state ([remote machines](machines.md#remote-machines)).
+For *Another Linux machine*, *Create* adds a fourth step, *Join*, and keeps the dialog open. It shows the one line to run as root on the new machine (which must be on the tailnet), with *Copy*, when its code expires and that it works once. Below, the connection reads *Waiting for the first report* and becomes *Online* when the machine's agent reports. Closing the dialog loses nothing, because the machine's *Config* tab shows the same state ([remote machines](machines.md#remote-machines)).
 
 *Import a YAML document* (in the page header menu) is the advanced way for a document you already have: choose the type and adapter, edit the YAML skeleton, *Validate* it and *Create* it. It shows no host grants. See [registration](machines.md#registration-and-configuration).
 
@@ -200,7 +201,7 @@ The *View* switch changes *List* to *Graph*. The graph shows the relations betwe
 
 ## Resource detail
 
-Open a resource from the list, the palette or any link. Its address is `/resources/<name>/<tab>`. The page starts with the header, then banners that need your eye, then the tabs.
+Open a resource from the list, the palette or any link. Its address is `/resources/<name>/<tab>`; addresses of former console pages redirect to the page that now holds their content. The page starts with the header, then banners that need your eye, then the tabs.
 
 ### Header and actions
 
@@ -253,7 +254,7 @@ What shows depends on the type. A wide column holds the figures and charts, a na
 | *Runtime* | Service | *Runs as*, *Host* and *Source* (the git branch), and *External dashboard* when the resource has one. |
 | *Dependencies* | Service, machine, router | *Depends on*, and *Runs on* and *Control path* when declared, each target with a health dot; *Depended on by* and *Control path dependents* as the server computes them; below, a compact graph of the neighbourhood and a link *Full relation graph →* to *Resources* in the graph view, centred on the resource (`/resources?view=graph&focus=<name>`). The relations are edited in the definition on the *Config* tab. |
 | *External dashboard* | Machine, router | A small card with the link; a service shows it as a row of *Runtime*. |
-| *Automation* | Service | The deployed policies that deploy, back up or watch the resource, with *Apply template*; *Last run failed* marks a failing one. |
+| *Automation* | Service | The deployed policies that deploy, back up or watch the resource, with *Apply template*; *Last run failed* marks a failing one. *Runs for this resource* opens *Runs* limited to the policies that concern it. |
 | Usage and trend | Machine | CPU, memory and disk against their limits; the *CPU and memory* chart with a range switch; a closed *More observation details* (swap, inodes, boot ID, units, interfaces, pressure). |
 | *Services on this machine* | Local machine | The services it hosts and how many have problems; *Show in resources →*. |
 | *Host traffic* | Machine whose Nginx the security component observes: the local machine when the component is installed for it, a remote machine that joined with the security grant | Traffic of all services behind the host's Nginx, as the service card shows it, with a link *Traffic and limits →* filtered to the host. |
@@ -278,6 +279,8 @@ The tab holds one timeline of the resource: deployments, backups, health changes
 - The range switch (*Today*, *7 days*, *30 days*, *Custom*) sets the period; both are in the address.
 - Entries are grouped by day. *Load earlier records* extends the list.
 - A row opens its record in the drawer (`?record=`).
+- A service whose runtime has output starts the tab with the *Service output* block ([services.md](services.md#service-output)). Nothing is read until *Read the last 200 lines* is pressed. A selector chooses 100, 200 or 500 lines, and for a managed service with instances one instance or all of them. The lines show in a dark, wrapping viewer scrolled to the newest line, with *Refresh*, *Copy*, *Download* and the time of the read. The block always says that the text is unfiltered and may hold secrets. While the host does not allow the read it shows the reason and the root command instead.
+- When a check of a service fails, the overview's checks card links to the block.
 
 The deployment drawer shows the version, the trigger, the duration, a link to the run and the last lines of the output, with *Download full output* and *Roll back to this version…*. The backup drawer shows size, set and what was skipped, with *Restore from this backup…* (disabled for a set that retention removed). An operation drawer shows its steps and result. Every drawer has *View in audit log*.
 
@@ -301,7 +304,7 @@ The side column holds:
 - *Connection: <name>* on a router: the connection from the host's connections file (`LCM_CONNECTIONS_FILE`) that the router uses, with its type, the write actions it allows and the resources it allows. Only the host can change it; documents can name a connection but not widen it ([connections](resources.md#connections)).
 - *Version history*: the latest versions, older ones folded under *N earlier versions*, with *Compare* and *Restore as new version…*.
 
-A remote machine has *Agent connection* in place of the grants: the connection in words (*Waiting for the first report*, *Connected*, *Connected, but no recent report*, *Revoked*), the last report, version and platform, *Generate join command…* and *Revoke…*. The join command is a dialog with the line to run as root and the option *Install the security component on the machine*; while the machine is connected, a new command cannot be generated. *Revoke…* asks for a required reason and says that LCM rejects everything the machine sends afterwards; stored data stays. The side column then shows *After revoking* in place of the grants.
+A remote machine has *Agent connection* in place of the grants: the connection in words (*Waiting for the first report*, *Online*, *Online, but no recent report*, *Revoked*), the last report, version and platform, *Generate join command…* and *Revoke…*. The join command is a dialog with the line to run as root and the option *Install the security component on the machine*; while the machine is online, a new command cannot be generated. *Revoke…* asks for a required reason and says that LCM rejects everything the machine sends afterwards; stored data stays. The side column then shows *After revoking* in place of the grants.
 
 ### Dialogs
 
@@ -359,7 +362,7 @@ The *More* menu holds:
 
 ### Runs
 
-*Runs* lists runs, newest first. Chips *All*, *Failed*, *Running* and *Waiting* filter by result, with counts; the filter popover adds the policy and a time range (*Today*, *7 days*, *30 days*). Each run is one row: *Result*, *Policy*, *Started*, *Took* and the trigger. Consecutive successful runs of a policy fold into one row that expands to the individual runs. *Load more* extends the list.
+*Runs* lists runs, newest first. Chips *All*, *Failed*, *Running* and *Waiting* filter by result, with counts; the filter popover adds the policy and a time range (*Today*, *7 days*, *30 days*). `?resource=<name>` limits the list to the policies that act on or listen to a resource, with *Show all* to clear it. Each run is one row: *Result*, *Policy*, *Started*, *Took* and the trigger. Consecutive successful runs of a policy fold into one row that expands to the individual runs. *Load more* extends the list.
 
 A run opens in a drawer (`?run=`). It leads with a sentence on the outcome, such as "Failed at step 3: …", then the steps as a list or a graph, the details of the selected step as labeled facts, and a closed time-per-step chart. The original messages, inputs and outputs are folded.
 
@@ -447,15 +450,15 @@ The feed of deployments, backups, health and config changes of all resources, an
 
 Chips *All*, *Deploys*, *Backups*, *Health*, *Config changes* and *External alerts* filter by kind, and a resource select narrows the list to one resource. A story opens in a drawer (`?entry=`) with its events, a link to the resource's records and the original text.
 
-*External alerts* are alerts from Alertmanager, Uptime Kuma, Gatus and generic webhooks. Firing alerts ignore the time range. When none have arrived, the empty state links to the [inbound endpoints](api.md#inbound-endpoints) in *Settings > API and integrations*.
+*External alerts* are alerts from Alertmanager and generic webhooks. Firing alerts ignore the time range. When none have arrived, the empty state links to the [inbound endpoints](api.md#inbound-endpoints) in *Settings > API and integrations*.
 
 ### Audit log
 
-The audit log answers who did what: people, policies, API tokens and LCM itself. It lists every state-changing action, one row per entry: *Time*, *Actor* with its kind (*User*, *Policy*, *API token*, *System*), *Action* in words, *Target* and *Result*. Handling an incident in the console is recorded here.
+The audit log answers who did what: people, policies, API tokens and LCM itself. It lists every state-changing action, one row per entry: *Time*, *Actor* with its kind (*User*, *Policy*, *API token*, *System*), *Operation* in words, *Target* and *Result*. Handling an incident in the console is recorded here.
 
 Chips by actor kind, a search box and a filter for actor, action (a prefix is allowed, such as `service`) and target narrow the list. An entry opens in a drawer with *Open target* and the raw action code.
 
-Automatic system tasks (the security component's scheduled collection and housekeeping) are hidden by default; a line says how many, and one click shows them. When shown, consecutive identical entries fold into one row with a count and the time range. Entries are never edited and never contain passwords or tokens.
+Automatic system tasks (the security component's scheduled collection and housekeeping) are hidden by default; a line says how many, and one click shows them. Consecutive identical entries of a system actor fold into one row with a count and the time range, whatever their targets; the count opens the entries behind the row. A target that has a page links to it: a resource, a policy, a run or an incident (the incident opens in its drawer). Entries are never edited and never contain passwords or tokens.
 
 ## Settings
 
@@ -463,16 +466,26 @@ Automatic system tasks (the security component's scheduled collection and housek
 
 ### Account and preferences
 
-Shows who is signed in (*Signed-in account*), the *Display language* (changed with *Change…* in a dialog) and the *Password* command, `lcm admin set-password`, with *Copy command*; it runs on the host.
+Four parts: the account and its settings, the sessions of the account, and LCM's own backups.
+
+- **Account.** Who is signed in (*Signed-in account*) and the *Display language* (changed with *Change…* in a dialog). *Password* has *Change password…*, which asks for the current password and the new one twice (at least 8 characters). A wrong current password is refused and counted like a failed login: after 10 in 10 minutes from one address or for the account, further attempts are refused for the rest of the window. When it succeeds, this browser stays signed in and every other session is signed out. *If the password is lost* shows `lcm admin set-password` with *Copy command*; it runs on the host and is the way back when no session is left.
+- **Signed-in sessions.** One row per session: when it signed in and when it expires, with *This browser* marking the one you use. LCM keeps nothing else about a session, so there is no address or browser name. *Sign out* ends one other session and *Sign out other sessions* ends all of them, each after a confirmation. Both are audited, and API tokens cannot do either.
+- **LCM's own backups.** Shown while `LCM_SELF_BACKUP_KEEP` is above 0. *Latest backup* gives its time and size. *Second location* gives the directory set in `LCM_SELF_BACKUP_COPY_DIR` and the state of the newest copy, or *Not set* with a hint. The table lists the recent backups (older ones fold) with *Backup* (the result and any error), *Size* and *Second location*: *Copied to the second location*, *Copy failed* with the reason, or *Not set* for a backup made without a second copy. *How to restore* names the restore command for the newest backup with *Copy command*; restoring runs on the host ([operations.md](operations.md#restore)).
 
 ### API and integrations
 
-How programs and outside systems reach LCM, in up to four parts.
+How programs and outside systems reach LCM, in up to five parts.
 
 - *API tokens*: a table of tokens with *Status*, *Name*, *Scope* (*admin (full API)* or *ingest (alerts, heartbeats, webhooks)*), *Created* and *Last used* (*Never used* when it has none). Tokens can only be created and revoked from a console session; an API token can never do either ([authentication](api.md#authentication)).
   - *+ Create token* asks for a name and a scope.
   - The token value is shown once, in a dialog with *Copy*. It cannot be shown again.
   - *Revoke…* in a row asks to confirm and takes effect immediately. Revoked tokens fold into one line.
+- *Secrets*: the values that policies, connections and notify steps refer to by name, one row per secret with *Name*, *Used by* (links to the policies, modules and resources that name it), *Modified* and *Status*. The console writes values but never shows one ([managing secrets](operations.md#managing-secrets)).
+  - *+ New secret* asks for a name, the value in a password field and your account password. Nothing typed survives the dialog.
+  - *Replace…* asks for a new value and the password; the old value is not shown. A name that documents mention but nothing provides shows *Not created* with *Create…*.
+  - *Delete…* asks for the password. While something still names the secret, the dialog lists it and asks for a reason and the secret's name typed.
+  - A secret that a server setting names (such as the security channels) shows *Managed by the host* and the setting, and has no buttons: the console must not be able to redirect security alerts. A secret that only the server environment provides shows *From the server environment*.
+  - The policy editor's node form and the template dialog suggest the existing names where a prop or parameter names a secret, accept any text, and link to *New secret* in a new tab.
 - *Inbound integration endpoints*: the addresses outside systems call, grouped as *Alert receivers*, *Heartbeats*, *GitHub* and *Policy webhooks*, each with a copy button, what to point at it and which token it needs. A hint says that alert receivers, heartbeats and unsigned webhooks need a token with the *ingest* scope, and *Create ingest token* in the card header opens the token dialog, whose scope starts as *ingest*. The addresses are built from the console's own origin; replace the host name with one the remote system can reach. See [inbound endpoints](api.md#inbound-endpoints).
 - *Connections no resource uses*: each connection from the host's connections file (`LCM_CONNECTIONS_FILE`) that no resource names, as a card with its type, the write actions it allows and the resources it allows. A connection a resource uses is shown on that resource's [*Config* tab](#config-tab). Only the host can change connections; documents can name a connection but not widen it. See [connections](resources.md#connections). The part is absent when every connection is in use.
 - *Host components*: shown here only while no machine resource stands for the host, so the update notice never goes missing; otherwise it is on the local machine's [*Config* tab](#config-tab).
@@ -488,7 +501,11 @@ Where LCM sends notifications. The settings are global, so they are here and not
 
 Channels are set in the LCM server configuration (`/etc/lcm/lcm.env`), not in the console; *Setup steps* opens the guide. When that configuration disables the module or has no channel, the lines say so in place of their buttons. Turning notifications off or narrowing them tells the current channels first. See [notification settings](security.md#notification-settings) and [notification test](security.md#notification-test).
 
-*Policy notifications* is a read-only list of the other kind of notification: deployments, backups and health changes are sent by the notify step of a policy, and the destination is set in the policy. The table has *Policy*, *When it notifies* and *Destination*; a row opens the policy, and *See all in Automation →* opens the policy list filtered by the *Notifies* chip.
+*System notifications* is a card with one row per kind: *Failed runs*, *Health changes*, *Failed backups* and *Self-deploy failures* ([what each reports](operations.md#system-notifications)). A row shows its meaning, whether it is on, the last time it sent and a *Turn off* or *Turn on* button; the dialog asks for a reason and, when turning off, says that the channels are told. A notice at the top says nothing is sent while no channel is configured.
+
+A *Channels* row names the channels, a *Delivery queue* row appears while notices wait, expired or were dropped, and a read-only *Heartbeat* row shows whether the [outbound heartbeat](operations.md#heartbeat) is sending, its interval, its last success and its latest error, or how to set it up.
+
+*Policy notifications* is a read-only list of the other kind of notification: deployments, backups and health changes are sent by the notify step of a policy, and the destination is set in the policy. A step that sends to the system channels, directly or as the fallback of a template, reads *The system channels*. The table has *Policy*, *When it notifies* and *Destination*; a row opens the policy, and *See all in Automation →* opens the policy list filtered by the *Notifies* chip.
 
 ## Common tasks
 
@@ -543,7 +560,7 @@ The incident leaves the list; detection and records are unaffected. To mute a re
 3. Switch notifications on or off, or choose the scope and set the values shown under the chosen option.
 4. Enter the required reason and press *Save settings*.
 
-To check delivery, press *Send test…* on the *Test notification* line, enter a reason and send; *Check result* shows the result of a test already sent. To see where deployments and backups notify, read *Policy notifications* on the same tab.
+To check delivery, press *Send test…* on the *Test notification* line, enter a reason and send; *Check result* shows the result of a test already sent. To stop one kind of system notification, press *Turn off* on its row in *System notifications*. To see where deployments and backups notify, read *Policy notifications* on the same tab.
 
 ### Inspect and clear policy state
 
@@ -570,25 +587,15 @@ To check delivery, press *Send test…* on the *Test notification* line, enter a
 2. Enter a name and choose the scope: `admin` for scripts that use the whole API, `ingest` for a system that only sends alerts, heartbeats or webhooks.
 3. Press the create button and copy the value with *Copy* before closing the dialog.
 
+### Create a secret
+
+1. Open *Settings > API and integrations* and press *+ New secret* under *Secrets*. A *Create secret* link in a policy form opens the same dialog.
+2. Enter the name the policy will use, paste the value, enter your account password and press *Save secret*.
+3. In the policy, pick the name in the secret field. To change the value later, press *Replace…* in the row.
+
 ### Switch the language
 
 1. Open *Settings > Account and preferences*.
 2. Press *Change…* beside *Display language* and choose English or Traditional Chinese.
 
 The page reloads in the chosen language. The choice is kept in this browser only; English is the default.
-
-## Old URLs
-
-Addresses of earlier versions of the console keep working: they redirect to the page that now holds the content and carry the query string along, so bookmarks and links in notifications still open.
-
-| Old address | Opens |
-|---|---|
-| `/settings/tokens`, `/settings/host`, `/settings/connections` | `/settings/api` |
-| `/settings/sources`, `/settings/ownership` | `/settings` (*Account and preferences*) |
-| `/security/notifications` | `/settings/notifications` |
-| `/settings/locks` | *Automation > Runs*, where the locks are |
-| `/security/overview` | *Security > Incidents* |
-| `/security/host`, `/security/rules`, `/security/checks` | *Security > Hosts* |
-| `/policies`, `/runs`, `/topology` | *Automation > Policies*, *Automation > Runs*, *Resources* in the graph view |
-| `/timeline`, `/alerts`, `/audit` | *History > Activity*, *History > Activity* filtered to external alerts, *History > Audit log* |
-| `/resources/<name>/` with an earlier tab name (`manage`, `deployments`, `backups`, `timeline`, `events` and others) | the *Records*, *Overview* or *Config* tab that holds its content |

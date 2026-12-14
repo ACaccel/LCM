@@ -109,7 +109,7 @@ const securityIncident = {
   count: 1,
 };
 
-function setup(entry = "/resources", extra: ResourceSummary[] = [], incidents: unknown[] = []) {
+function setup(entry = "/resources", extra: ResourceSummary[] = [], incidents: unknown[] = [], hostComponents: unknown[] = []) {
   const lists: URLSearchParams[] = [];
   const archives: URLSearchParams[] = [];
   const groups: Record<string, unknown>[] = [];
@@ -149,6 +149,7 @@ function setup(entry = "/resources", extra: ResourceSummary[] = [], incidents: u
       });
     }
     if (url.pathname === "/api/v1/resource-types") return jsonResponse({ items: types });
+    if (url.pathname === "/api/v1/host/components") return jsonResponse({ items: hostComponents });
     if (url.pathname === "/api/v1/overview") return jsonResponse(overviewData);
     if (url.pathname === "/api/v1/attention") return jsonResponse({ generatedAt: "2026-11-01T12:00:00Z", items: incidents, truncated: false });
     if (url.pathname === "/api/v1/resources/workstation") return jsonResponse(workstation);
@@ -217,6 +218,15 @@ describe("resource list", () => {
     expect(badge("gateway")?.className).toContain("warn");
     expect(row("gateway").querySelector(".sub")?.textContent).toContain("WAN is slow");
     expect(row("api").querySelector(".sub")).toBeNull();
+  });
+
+  it("counts the local machine as a problem when host files are behind this build, keeping its health word", async () => {
+    setup("/resources", [], [], [{ name: "deploy", state: "outdated", files: [] }]);
+    await screen.findByRole("link", { name: "workstation" });
+    await waitFor(() => expect(document.querySelector(".ui-sum")?.textContent).toContain("5 個資源，2 個有問題"));
+    expect(row("workstation").querySelector(".st-col .status")?.className).toContain("ok");
+    expect(row("workstation").querySelector(".sub")?.textContent).toBe(s.ui.reason.hostBehind);
+    expect(chip(/有問題/).textContent).toContain("2");
   });
 
   it("says what each resource is in the name cell", async () => {
@@ -459,8 +469,11 @@ describe("resource list", () => {
     expect(where()).toBe("/resources?view=graph");
     expect(await screen.findByText(/箭頭由宣告者指向目標/)).toBeTruthy();
     expect(screen.queryByRole("group", { name: s.resources.filterType })).toBeNull();
+    // The summary counts the list, so the graph does not show it.
+    expect(screen.queryByText(/^\d+ 個資源/)).toBeNull();
     await userEvent.click(within(screen.getByRole("group", { name: s.resources.view.label })).getByRole("button", { name: s.resources.view.list }));
     expect(await screen.findByRole("link", { name: "workstation" })).toBeTruthy();
+    expect(screen.getByText(/個資源/)).toBeTruthy();
     expect(where()).toBe("/resources");
   });
 

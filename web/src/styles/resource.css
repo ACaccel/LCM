@@ -331,3 +331,51 @@
   padding: 8px 14px;
   border-top: 1px solid var(--border);
 }
+
+/* The service's own output: a dark, wrapping viewer whose newest line sits at the bottom. */
+.rd-output {
+  margin: 0;
+  padding: 10px var(--space-3);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.6;
+  height: 360px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rd-checks-output {
+  margin: 0;
+  padding: 9px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.rd-output-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.rd-output-body.tight {
+  gap: var(--space-2);
+}
+
+.rd-output-body p {
+  margin: 0;
+}
+
+.rd-output-gap {
+  flex: 1;
+}
+
+.rd-output-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}

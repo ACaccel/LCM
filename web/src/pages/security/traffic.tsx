@@ -10,7 +10,7 @@ import { Segmented } from "../../components/filter-chips";
 import { Stat } from "../../components/stat";
 import { Time } from "../../components/time";
 import { Async, ErrorBox, Spinner } from "../../components/ui";
-import { formatDuration } from "../../lib/format";
+import { formatSpan } from "../../lib/time";
 import { sec } from "../../strings";
 import { limitMode } from "./host-state";
 import type { LimitMode } from "./host-state";
@@ -64,7 +64,7 @@ export function coverage(observedSeconds: number, bucketSeconds: number): string
 }
 
 const isPartial = (observedSeconds: number, bucketSeconds: number) => bucketSeconds > 0 && Math.round(Math.min(1, observedSeconds / bucketSeconds) * 100) < 100;
-const ms = (v: number | null) => (v == null ? "-" : formatDuration(v));
+const ms = (v: number | null) => (v == null ? "-" : formatSpan(v));
 
 /**
  * The range of a traffic view, kept in the URL so a reload or a shared link

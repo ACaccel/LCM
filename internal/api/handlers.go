@@ -123,6 +123,114 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"actor": toActorDTO(actor)})
 }
 
+// sessionToken returns the token of the session cookie the request carries.
+func sessionToken(r *http.Request) string {
+	if c, err := r.Cookie(sessionCookie); err == nil {
+		return c.Value
+	}
+	return ""
+}
+
+func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
+	actor, _ := auth.ActorFrom(r.Context())
+	ip, user := s.clientIP(r), "user:"+actor.ID
+	for _, key := range []string{ip, user} {
+		if retry, blocked := s.pwLimiter.blocked(key); blocked {
+			s.log.Warn("password change rate limited", "ip", ip, "request_id", requestID(r.Context()))
+			secs := int(retry.Seconds()) + 1
+			w.Header().Set("Retry-After", strconv.Itoa(secs))
+			writeError(w, http.StatusTooManyRequests, codeRateLimited, "too many wrong passwords",
+				map[string]any{"retryAfterSeconds": secs})
+			return
+		}
+	}
+	var req struct {
+		CurrentPassword string `json:"currentPassword"`
+		NewPassword     string `json:"newPassword"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.CurrentPassword == "" || req.NewPassword == "" {
+		writeError(w, http.StatusBadRequest, codeBadRequest, "currentPassword and newPassword are required", nil)
+		return
+	}
+	token, expires, err := s.auth.ChangePassword(r.Context(), sessionToken(r), req.CurrentPassword, req.NewPassword)
+	switch {
+	case errors.Is(err, auth.ErrInvalidCredentials):
+		s.pwLimiter.fail(ip)
+		s.pwLimiter.fail(user)
+		s.record(r.Context(), "account.change_password", "user:"+actor.Name, audit.OutcomeDenied, map[string]any{"ip": ip, "reason": "wrong current password"})
+		select {
+		case <-time.After(s.loginFailDelay):
+		case <-r.Context().Done():
+			return
+		}
+		writeError(w, http.StatusUnprocessableEntity, codeValidation, "the current password is wrong", map[string]any{"field": "currentPassword"})
+		return
+	case errors.Is(err, auth.ErrWeakPassword):
+		writeError(w, http.StatusUnprocessableEntity, codeValidation, err.Error(), map[string]any{"field": "newPassword"})
+		return
+	case errors.Is(err, auth.ErrUnauthenticated):
+		writeError(w, http.StatusUnauthorized, codeUnauthenticated, "authentication required", nil)
+		return
+	case err != nil:
+		s.internalError(w, r, err)
+		return
+	}
+	s.pwLimiter.reset(ip)
+	s.pwLimiter.reset(user)
+	http.SetCookie(w, s.newSessionCookie(token, expires, int(expires.Sub(s.now()).Seconds())))
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type sessionDTO struct {
+	ID        int64     `json:"id"`
+	CreatedAt time.Time `json:"createdAt"`
+	ExpiresAt time.Time `json:"expiresAt"`
+	Current   bool      `json:"current"`
+}
+
+func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
+	sessions, err := s.auth.ListSessions(r.Context(), sessionToken(r))
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	items := make([]sessionDTO, 0, len(sessions))
+	for _, se := range sessions {
+		items = append(items, sessionDTO{ID: se.ID, CreatedAt: se.CreatedAt, ExpiresAt: se.ExpiresAt, Current: se.Current})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) handleRevokeSession(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusNotFound, codeNotFound, "session not found", nil)
+		return
+	}
+	switch err := s.auth.RevokeSession(r.Context(), id, sessionToken(r)); {
+	case errors.Is(err, auth.ErrNotFound):
+		writeError(w, http.StatusNotFound, codeNotFound, "session not found", nil)
+	case errors.Is(err, auth.ErrCurrentSession):
+		writeError(w, http.StatusConflict, codeConflict, "this is the session you are using; sign out instead", nil)
+	case err != nil:
+		s.internalError(w, r, err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func (s *Server) handleRevokeOtherSessions(w http.ResponseWriter, r *http.Request) {
+	n, err := s.auth.RevokeOtherSessions(r.Context(), sessionToken(r))
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"revoked": n})
+}
+
 type tokenDTO struct {
 	ID         int64      `json:"id"`
 	Name       string     `json:"name"`

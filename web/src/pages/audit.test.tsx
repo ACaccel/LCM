@@ -166,7 +166,42 @@ describe("system routine work", () => {
     expect(foldAudit([entry(2), entry(1)]).map((x) => x.count)).toEqual([1, 1]);
     const ingest = (id: number, target: string) => system(id, { action: "security.ingest", target });
     expect(foldAudit([ingest(2, "e1"), ingest(1, "e2")]).map((x) => x.count)).toEqual([2]);
+    // Notifications each name their own incident and still fold, keeping every entry for the row to list.
+    const notify = (id: number) => system(id, { action: "security.notify", target: `sec-${id.toString(16).padStart(8, "0")}` });
+    const folded = foldAudit([notify(3), notify(2), notify(1)]);
+    expect(folded.map((x) => x.count)).toEqual([3]);
+    expect(folded[0]?.members.map((m) => m.id)).toEqual([3, 2, 1]);
     expect(foldAudit([ingest(2, "e1"), { ...ingest(1, "e2"), outcome: "error" }]).map((x) => x.count)).toEqual([1, 1]);
+  });
+});
+
+describe("targets and folded rows", () => {
+  it("links an incident, a run, a policy and a resource target to their places", async () => {
+    setup("/history/audit", [
+      entry(5, { actor: { kind: "system", id: "security", name: "security" }, action: "security.notify", target: "sec-5bfb14f56f01b6f7665145eeae624e9d", details: {} }),
+      entry(4, { action: "run.cancel", target: "run:r1", details: {} }),
+      entry(3, { action: "policy.deploy", target: "policy:nightly", details: {} }),
+      entry(2, { action: "resource.save", target: "edge-sim", details: {} }),
+    ]);
+    await screen.findByText(actionLabel("security.notify"));
+    const href = (text: string) => screen.getByRole("link", { name: text }).getAttribute("href");
+    expect(href("sec-5bfb14f5")).toBe("/security/incidents?incident=sec-5bfb14f56f01b6f7665145eeae624e9d");
+    expect(href("r1")).toBe("/automation/runs?run=r1");
+    expect(href("nightly")).toBe("/automation/policies/nightly");
+    expect(href("edge-sim")).toBe("/resources/edge-sim");
+  });
+
+  it("folds consecutive system entries with different targets into one row that opens to its entries", async () => {
+    const notify = (id: number) => system(id, { action: "security.notify", target: `sec-${id}aaaaaaaaaaaa` });
+    setup("/history/audit", [notify(3), notify(2), notify(1)]);
+    await screen.findByText(actionLabel("security.notify"));
+    expect(document.querySelectorAll("tr.hist-row")).toHaveLength(1);
+    const row = document.querySelector("tr.hist-row") as HTMLElement;
+    expect(row.textContent).toContain(s.audit.repeated(3));
+    expect(row.textContent).toContain(s.audit.targets(3));
+    await userEvent.click(within(row).getByRole("button", { name: new RegExp(s.audit.expand) }));
+    expect(document.querySelectorAll("tr.hist-member")).toHaveLength(3);
+    expect(within(document.querySelector("tr.hist-member") as HTMLElement).getByRole("link").getAttribute("href")).toContain("/security/incidents?incident=sec-3aaaaaaaaaaaa");
   });
 });
 

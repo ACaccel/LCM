@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { vi } from "vitest";
 import type { HostStatus, Incident, IncidentGroup, SecuritySettings } from "../../api/security";
+import type { SystemNotifications } from "../../api/system-notifications";
 
 export const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -50,6 +51,24 @@ export const settings: SecuritySettings = {
   notificationConfigured: true,
   notificationChannels: ["konata"],
   maxSilenceSeconds: 86400,
+};
+
+export const systemNotifications: SystemNotifications = {
+  version: 2,
+  configured: true,
+  channels: ["webhook"],
+  kinds: [
+    { kind: "run", enabled: true, lastSentAt: "2026-11-02T01:00:00Z" },
+    { kind: "health", enabled: true, lastSentAt: null },
+    { kind: "backup", enabled: false, lastSentAt: null },
+    { kind: "deploy", enabled: true, lastSentAt: null },
+  ],
+  policyLastSentAt: null,
+  pending: 0,
+  expired: 0,
+  dropped: 0,
+  lastError: "",
+  heartbeat: { configured: false, intervalSeconds: 300, lastSuccessAt: null, lastFailureAt: null, lastFailure: "" },
 };
 
 export const host: HostStatus = {
@@ -122,6 +141,8 @@ export function stub(overrides: Record<string, Handler> = {}) {
         return json({ ...incident.handling, version: 1, acknowledged: true });
       case "/api/v1/security/settings":
         return json(settings);
+      case "/api/v1/system-notifications":
+        return json(systemNotifications);
       case "/api/v1/security/host":
         return json(host);
       case "/api/v1/security/status":

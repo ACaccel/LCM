@@ -27,7 +27,7 @@ spec:
 
 | 欄位 | 型別 | 預設 | 說明 |
 |---|---|---|---|
-| `apiVersion` | string | 必填 | 一律為 `lcm/v2`。`lcm/v1` 文件會被拒絕，並提示改用 `lcm convert`（[policies.md](policies.md#轉換-lcmv1-文件)）。 |
+| `apiVersion` | string | 必填 | 一律為 `lcm/v2`。`lcm/v1` 文件會被拒絕。 |
 | `kind` | string | 必填 | `Resource`。Policy 與 Module 也是 `lcm/v2`（[policies.md](policies.md#概觀)）。 |
 | `metadata.name` | string | 必填 | 1 到 63 個小寫字母、數字或 `-`，以字母開頭，不以 `-` 結尾。在未處於 unmanaged 的資源之間必須唯一。 |
 | `metadata.labels` | map | 無 | Key：字母、數字、`.`、`_`、`/`、`-`，最多 63 個字元。Value：最多 255 個字元。供 `trigger.signal` 與群組選擇器比對。 |
@@ -71,6 +71,7 @@ spec:
 | `backup` | 有 `backup` 的 managed | 備份與還原資料 | 同一個項目；`components.deploy` 與 `backup.dir`。 |
 | `route` | 服務 | 發布到主機 nginx 站台的某個路徑 | 項目中的 `route`（LCM 不負責執行的服務：`external` 與它的連接埠），以及 `components.ingress`。 |
 | `control` | existing | 啟動、停止、重新啟動 | systemd system scope：sudoers 規則。Docker：`lcm` 帳號在 `docker` 群組。LCM 兩者都讀不到。 |
+| `output` | existing、managed | 讀取服務自己輸出的最後幾行（[services.md](services.md#服務輸出)） | Managed：`run` 授權。systemd system scope：單元列在 `components.journal`，以 `sudo bin/lcm host journal <unit>` 設定。User scope、docker 與 compose：不需要。 |
 | `security`、`power` | machine | 資安監控；重新開機與關機 | `components.security`；`components.machinePower` 與 `LCM_MACHINE_POWER`。遠端機器只提供 `security`，由它的加入指令授予。 |
 | `maintenance` | machine | 維護模式 | 不需要。 |
 | `reboot` | router | 透過路由器重新開機 | 連線的 `allowActions` 列出 `reboot`。 |
@@ -94,7 +95,7 @@ LCM 以自己的非特權帳號執行，並以 root helper 使用的檢查讀取
 - 指令是在已審查的建置上執行的 `sudo bin/lcm host allow <name> ...`（[host-components.md](host-components.md#service-grants)）。`host allow` 會取代整個項目，所以指令會重複現有項目的所有內容再加上缺少的部分；`changes` 清單說明新增了什麼。指令已做 shell 引號處理，解析回來正好是它描述的授權。
 - 其他服務已佔用的連接埠、未知的 runtime，或 `host.json` 的其他規則，會在執行指令前就列為計畫的問題。
 - 縮小授權就是同一個指令少掉該項目的旗標；資源的授權檢視會為 `route` 與 `deploy` 顯示它。要收回 `run` 或 `backup`，需要從 `host.json` 移除 `services.<name>` 並執行 `sudo bin/lcm host apply`。
-- 元件（`deploy`、`ingress`、`backup.dir`、`security`、`machinePower`）在 `host.json` 啟用並以 `host apply` 安裝，不是用 `host allow`。需要的項目若其元件未啟用，會維持 `waiting` 並指出元件。
+- 元件（`deploy`、`ingress`、`backup.dir`、`security`、`machinePower`，以及單元清單 `journal`）在 `host.json` 啟用並以 `host apply` 安裝，不是用 `host allow`。需要的項目若其元件未啟用，會維持 `waiting` 並指出元件。
 - 遠端機器的項目（`monitor`、`security`）來自它的 agent，與 `host.json` 無關：在 agent 帶著該項目加入並回報之前都是 `waiting`，計畫也沒有指令。加入指令來自機器建立後建立的登記（[machines.md](machines.md#加入流程)）。
 - 路由器需要先有連線（[連線](#連線)）。計畫會顯示要加入或修改連線檔案的 YAML、儲存密碼 secret 的指令（密碼由管理者自己輸入，不會經過 LCM 的 API 或記錄），以及讓 LCM 重新讀取檔案的重新啟動指令。連線允許該路由器之前，儲存會被拒絕。
 

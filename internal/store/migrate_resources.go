@@ -17,7 +17,10 @@ const resourcesMigration = 14
 // migrateResources is the Go part of 0014_resources.sql. It converts every
 // stored document to lcm/v2 with the model's converters, so the stored text
 // equals what the current code writes and config sync sees no false drift,
-// and moves services into the resource registry under new IDs.
+// and moves services into the resource registry under new IDs. The Git
+// ownership records of config_ownership_v1 are not copied: the config
+// source feature is gone and migration 0021 drops them anyway, so an
+// ownership row that cannot be merged must never block an upgrade.
 func migrateResources(ctx context.Context, tx *sql.Tx) error {
 	now := time.Now().UnixMilli()
 	steps := []func(context.Context, *sql.Tx, int64) error{
@@ -25,7 +28,6 @@ func migrateResources(ctx context.Context, tx *sql.Tx) error {
 		migrateServices,
 		convertPolicyVersions,
 		convertModuleVersions,
-		migrateOwnership,
 		renameRunEvents,
 		renameRunNodes,
 	}
@@ -286,76 +288,6 @@ func convertModuleVersions(ctx context.Context, tx *sql.Tx, now int64) error {
 			return err
 		}
 		if err := recordWarnings(ctx, tx, now, "Module", r.name, r.version, warns); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// migrateOwnership copies Git ownership with Service and Machine merged into
-// Resource. The stored repository documents are converted the same way
-// "lcm convert" converts the repository files, so a converted repository
-// matches them and nothing looks drifted.
-func migrateOwnership(ctx context.Context, tx *sql.Tx, _ int64) error {
-	type row struct {
-		kind, name, source, path, commit string
-		applied                          int
-		doc, pending, pendingPath        string
-		conflict                         string
-		acknowledged, orphaned           int
-		appliedAt                        int64
-	}
-	var rows []row
-	err := queryRows(ctx, tx, `SELECT kind, name, source, path, commit_id, applied_version, document, pending, pending_path,
-		conflict_commit, acknowledged, orphaned, applied_at FROM config_ownership_v1`, func(rs *sql.Rows) error {
-		var r row
-		if err := rs.Scan(&r.kind, &r.name, &r.source, &r.path, &r.commit, &r.applied, &r.doc, &r.pending, &r.pendingPath,
-			&r.conflict, &r.acknowledged, &r.orphaned, &r.appliedAt); err != nil {
-			return err
-		}
-		rows = append(rows, r)
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	converters := map[string]func([]byte) ([]byte, []string, error){
-		"Service": convertServiceV1,
-		"Machine": model.ConvertMachineV1JSON,
-		"Policy":  model.ConvertPolicyV1JSON,
-		"Module":  model.ConvertModuleV1JSON,
-	}
-	seen := map[string]string{}
-	for _, r := range rows {
-		convert, ok := converters[r.kind]
-		if !ok {
-			return fmt.Errorf("config ownership of %s %s: unknown kind", r.kind, r.name)
-		}
-		kind := r.kind
-		if kind == "Service" || kind == "Machine" {
-			kind = string(model.KindResource)
-		}
-		key := kind + "/" + r.name
-		if prev, dup := seen[key]; dup {
-			return fmt.Errorf("config ownership of %s %s and %s %s would merge into Resource %s: release one of them with the previous version before upgrading", prev, r.name, r.kind, r.name, r.name)
-		}
-		seen[key] = r.kind
-		doc, _, err := convert([]byte(r.doc))
-		if err != nil {
-			return fmt.Errorf("convert owned %s %s: %w", r.kind, r.name, err)
-		}
-		pending := ""
-		if r.pending != "" {
-			b, _, err := convert([]byte(r.pending))
-			if err != nil {
-				return fmt.Errorf("convert pending %s %s: %w", r.kind, r.name, err)
-			}
-			pending = string(b)
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO config_ownership (kind, name, source, path, commit_id, applied_version, document, pending, pending_path,
-			conflict_commit, acknowledged, orphaned, applied_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			kind, r.name, r.source, r.path, r.commit, r.applied, string(doc), pending, r.pendingPath,
-			r.conflict, r.acknowledged, r.orphaned, r.appliedAt); err != nil {
 			return err
 		}
 	}

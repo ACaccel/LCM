@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { isApiError } from "../../api/client";
-import { notificationTestQuery, saveSettings, securitySettingsQuery, securityStatusQuery, sendTestNotification, settingsHistoryQuery, sk } from "../../api/security";
+import { lastTestQuery, notificationTestQuery, saveSettings, securitySettingsQuery, securityStatusQuery, sendTestNotification, settingsHistoryQuery, sk } from "../../api/security";
 import type { Preset, SecuritySettings, SettingsHistoryEntry, TestReceipt } from "../../api/security";
 import { Banner } from "../../components/banner";
 import { Card } from "../../components/card";
@@ -15,6 +15,7 @@ import { newRequestId } from "../../lib/request-id";
 import { s, sec, secLabels } from "../../strings";
 import { clearAttempt, readAttempt, saveAttempt } from "./attempts";
 import type { Attempt } from "./attempts";
+import { SystemNotificationsCard } from "../settings/system-notifications";
 import { OtherNotifications } from "./other-notifications";
 import { MutationError, notificationChannelsGuide, severities } from "./shared";
 import "../../styles/security.css";
@@ -34,6 +35,7 @@ export function Notifications() {
           </div>
         )}
       </Async>
+      <SystemNotificationsCard />
       <OtherNotifications />
     </div>
   );
@@ -53,6 +55,9 @@ export function scopeText(settings: Pick<SecuritySettings, "preset" | "graceSeco
 export function settingText(settings: Pick<SecuritySettings, "notificationsEnabled" | "preset" | "graceSeconds" | "cooldownSeconds" | "minimumSeverity">): string {
   return settings.notificationsEnabled ? sec.notify.on(scopeText(settings)) : sec.notify.off;
 }
+
+/** A waiting item is normal; a failed one is a notification nobody got, and dropped or expired ones were lost. */
+const QUEUE_TONE = { pending: "info", failed: "bad", overflow: "warn", expired: "warn" } as const satisfies Record<string, StatusTone>;
 
 /** The four rows: the setting, the channels, the queue and the test. */
 function SettingsRows({ settings }: { settings: SecuritySettings }) {
@@ -104,10 +109,9 @@ function SettingsRows({ settings }: { settings: SecuritySettings }) {
             <span className="muted">{status.isPending ? <Spinner /> : t.queueIdle}</span>
           ) : (
             <>
-              {counters.map(([key, n], i) => (
-                <span key={key}>
-                  {i > 0 && s.punct.list}
-                  <b className={key === "pending" ? undefined : "sec-tone warn"}>{t.queueItems[key]} {n}</b>
+              {counters.map(([key, n]) => (
+                <span key={key} className="sec-queue-item">
+                  <StatusBadge tone={QUEUE_TONE[key]} label={`${t.queueItems[key]} ${n}`} />
                 </span>
               ))}
               {status.data?.lastError && (
@@ -259,7 +263,11 @@ export function NotificationTest({ settings }: { settings: SecuritySettings }) {
   const [attempt, setAttempt] = useState<Attempt | null>(() => readAttempt(TEST_KEY));
   const [open, setOpen] = useState(false);
   const [storageError, setStorageError] = useState("");
-  const query = useQuery({ ...notificationTestQuery(attempt?.requestId ?? ""), enabled: Boolean(attempt), retry: false });
+  // The last test of anyone, from the audit log, when this browser has not sent one itself.
+  const last = useQuery(lastTestQuery());
+  const requestId = attempt?.requestId ?? last.data?.target ?? "";
+  const query = useQuery({ ...notificationTestQuery(requestId), enabled: requestId !== "", retry: false });
+  const sentAt = last.data?.target === requestId ? last.data.time : null;
   const qc = useQueryClient();
   const canTest = settings.rootEnabled && settings.notificationConfigured && settings.notificationsEnabled;
   const missing = isApiError(query.error) && query.error.status === 404;
@@ -304,7 +312,15 @@ export function NotificationTest({ settings }: { settings: SecuritySettings }) {
         label={t.rows.test}
         value={
           outcome ? (
-            <StatusBadge tone={outcome.tone} label={outcome.text} />
+            <>
+              <StatusBadge tone={outcome.tone} label={outcome.text} />
+              {sentAt && (
+                <span className="muted small">
+                  {" "}
+                  <Time at={sentAt} />
+                </span>
+              )}
+            </>
           ) : attempt ? (
             <span className="muted">{query.isFetching ? t.testChecking : sec.uncertain}</span>
           ) : (
@@ -325,7 +341,7 @@ export function NotificationTest({ settings }: { settings: SecuritySettings }) {
             </>
           ) : (
             <button type="button" className="btn small" onClick={() => setOpen(true)}>
-              {attempt ? t.testAgain : t.testSend}
+              {attempt || outcome ? t.testAgain : t.testSend}
             </button>
           )
         }

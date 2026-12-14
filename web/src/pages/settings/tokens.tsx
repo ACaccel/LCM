@@ -13,7 +13,7 @@ import { EmptyState } from "../../components/empty-state";
 import { StatusBadge } from "../../components/status-badge";
 import { Time } from "../../components/time";
 import { Async, ErrorBox, Field } from "../../components/ui";
-import { formatDateTime } from "../../lib/format";
+import { formatFull } from "../../lib/time";
 import { s } from "../../strings";
 import { CopyButton } from "./copy-button";
 
@@ -105,7 +105,7 @@ function TokenTable({ items, onRevoke }: { items: readonly Token[]; onRevoke?: (
         {items.map((t) => (
           <tr key={t.id} className={t.revokedAt ? "dim" : undefined}>
             <td className="st-col">
-              {t.revokedAt ? <StatusBadge tone="off" label={s.settings.tokens.revoked} title={formatDateTime(t.revokedAt)} /> : <StatusBadge tone="ok" label={s.settings.tokens.active} />}
+              {t.revokedAt ? <StatusBadge tone="off" label={s.settings.tokens.revoked} title={formatFull(t.revokedAt)} /> : <StatusBadge tone="ok" label={s.settings.tokens.active} />}
             </td>
             <td className="name">{t.name}</td>
             <td>{scopeText(t.scope)}</td>

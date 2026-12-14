@@ -101,16 +101,50 @@ export interface ProblemCounts {
   problems: number;
 }
 
-/** Counts managed resources by the one rule. Retired and unmanaged resources are in no number. */
-export function countProblems(items: readonly Pick<ResourceFacts, "phase" | "state" | "health" | "firingAlerts">[]): ProblemCounts {
+/**
+ * Host files that are behind this build. They count as one problem of the
+ * local machine, the resource whose page shows them, so every number that
+ * counts problems adds them in the same way.
+ */
+export interface HostFlag {
+  /** Whether any host component differs from this build. */
+  behind: boolean;
+  /** The name of the managed local machine; unset while no resource stands for the host. */
+  machine?: string;
+}
+
+/** Whether the host-component finding makes this resource a problem although its own health is fine. */
+export function hostFlagged(name: string | undefined, host: HostFlag | undefined): boolean {
+  return !!host?.behind && name !== undefined && name === host.machine;
+}
+
+/**
+ * The state of a resource with the host finding applied: the local machine of a host that is behind this
+ * build keeps its own health word but is a problem with a warning reason, so every list and count agrees.
+ */
+export function withHostFlag(state: ResourceState, name: string | undefined, host: HostFlag | undefined): ResourceState {
+  if (state.problem || !hostFlagged(name, host)) return state;
+  return { ...state, problem: true, reason: s.ui.reason.hostBehind };
+}
+
+/**
+ * Counts managed resources by the one rule. Retired and unmanaged resources are in no number. With `host`
+ * the local machine counts as an amber problem when its files are behind this build (once, even if it
+ * is a problem already); without a local machine resource the finding counts as one extra problem.
+ */
+export function countProblems(items: readonly (Pick<ResourceFacts, "phase" | "state" | "health" | "firingAlerts"> & { name?: string })[], host?: HostFlag): ProblemCounts {
   const out: ProblemCounts = { total: 0, bad: 0, warn: 0, problems: 0 };
+  let hostCounted = false;
   for (const r of items) {
     if (r.phase !== "managed") continue;
     out.total++;
+    const flagged = hostFlagged(r.name, host);
+    if (flagged) hostCounted = true;
     const st = resourceState(r).state;
     if (st === "bad") out.bad++;
-    else if (st === "warn") out.warn++;
+    else if (st === "warn" || flagged) out.warn++;
   }
+  if (host?.behind && !hostCounted) out.warn++;
   out.problems = out.bad + out.warn;
   return out;
 }

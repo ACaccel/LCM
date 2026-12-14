@@ -99,8 +99,8 @@ func TestSecurityHTTPKonataRestartIntegration(t *testing.T) {
 	traffic := security.Traffic{MachineID: record.ID, WindowStart: h.clk.Now().Add(-time.Minute), WindowEnd: h.clk.Now(), Category: "auth", Requests: 2, RequestTimeSumMs: 20, RequestTimeMaxMs: 15}
 	trafficRaw, _ := json.Marshal(traffic)
 	request("POST", "/hooks/security/traffic", string(trafficRaw), token, 202)
-	request("GET", "/security/traffic", "", token, 403)
-	tw := request("GET", "/security/traffic", "", admin, 200)
+	request("GET", "/security/traffic/series", "", token, 403)
+	tw := request("GET", "/security/traffic/series", "", admin, 200)
 	if !strings.Contains(tw.Body.String(), `"requests":2`) {
 		t.Fatal("missing typed traffic readback")
 	}

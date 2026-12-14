@@ -57,7 +57,7 @@ describe("timeline folding", () => {
       check("site", "2026-12-09T08:34:00Z"),
     ]);
     expect(groups).toHaveLength(1);
-    expect(groups[0]?.title).toBe(s.timeline.fold.recovered("site", s.health.down, "1m"));
+    expect(groups[0]?.title).toBe(s.timeline.fold.recovered("site", s.health.down, s.ui.duration.minutes(1)));
     expect(groups[0]?.entries).toHaveLength(4);
   });
 
@@ -89,7 +89,7 @@ describe("deploy stories", () => {
       entry("pleiades", "2026-12-09T05:56:50Z", "lifecycle.changed", { action: "deploy", previous: "updating", state: "running" }),
     ]);
     expect(groups).toHaveLength(1);
-    expect(groups[0]?.title).toBe(s.timeline.fold.deployedOne("pleiades", "cb3347b", `${s.deployments.outcomes.succeeded} · 1m18s`));
+    expect(groups[0]?.title).toBe(s.timeline.fold.deployedOne("pleiades", "cb3347b", `${s.deployments.outcomes.succeeded} · ${s.ui.duration.minutesSeconds(1, 18)}`));
     expect(groups[0]?.runId).toBe("run-1");
     expect(groups[0]?.tone).toBe("ok");
   });

@@ -7,7 +7,7 @@ import type { LockInfo } from "../api/types";
 import { ConfirmDialog } from "../components/confirm-dialog";
 import { Time } from "../components/time";
 import { useToast } from "../components/toast";
-import { formatTime } from "../lib/format";
+import { formatAbsolute } from "../lib/time";
 import { s } from "../strings";
 
 /**
@@ -48,7 +48,7 @@ export function useLocks(): { fold?: { summary: ReactNode; content: ReactNode };
   );
   if (locks.length === 0) return { none: q.isSuccess, dialog };
   const first = locks[0]!;
-  const text = [l.holder(first.name, first.owner), l.expiresAt(formatTime(first.expiresAt))].join(s.punct.comma);
+  const text = [l.holder(first.name, first.owner), l.expiresAt(formatAbsolute(first.expiresAt))].join(s.punct.comma);
   const summary = locks.length === 1 ? l.summary(1, text) : l.summary(locks.length, locks.map((x) => x.name).join(s.punct.list));
   return {
     none: false,

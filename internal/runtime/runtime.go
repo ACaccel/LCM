@@ -137,6 +137,9 @@ type Options struct {
 	// start, stop and restart of the listed units. User scope never uses
 	// it. Set it to an empty non-nil slice to run without a prefix.
 	Privilege []string
+	// Journalctl is the journalctl binary that reads the journal of user
+	// units; default "journalctl".
+	Journalctl string
 	// Docker is the docker binary; default "docker".
 	Docker string
 	// StatusTimeout bounds status queries; default 15s.
@@ -154,6 +157,9 @@ func (o Options) withDefaults() Options {
 	}
 	if o.Privilege == nil {
 		o.Privilege = []string{"sudo", "-n"}
+	}
+	if o.Journalctl == "" {
+		o.Journalctl = "journalctl"
 	}
 	if o.Docker == "" {
 		o.Docker = "docker"

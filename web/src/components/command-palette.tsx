@@ -6,7 +6,7 @@ import { client, unwrap } from "../api/client";
 import { actionQuery, policiesQuery, qk, resourceQuery, resourcesQuery } from "../api/queries";
 import type { ActionName } from "../api/types";
 import { actionLabel } from "../lib/actions";
-import { formatTime } from "../lib/format";
+import { formatAbsolute } from "../lib/time";
 import { actionChoices, actionHref, matchesAll, searchTokens, splitQuery } from "../lib/palette";
 import { triggersText } from "../lib/automation";
 import { healthView, runStatusView } from "../lib/status";
@@ -175,7 +175,7 @@ function PaletteDialog({ onClose, runQuick }: { onClose: () => void; runQuick: (
       id: `policy:${p.name}`,
       section: "policies",
       label: p.name,
-      hint: p.lastRun ? s.palette.policyRun(trigger, runStatusView(p.lastRun.status).label, formatTime(p.lastRun.createdAt)) : s.palette.policyNoRun(trigger),
+      hint: p.lastRun ? s.palette.policyRun(trigger, runStatusView(p.lastRun.status).label, formatAbsolute(p.lastRun.createdAt)) : s.palette.policyNoRun(trigger),
       run: go(`/automation/policies/${encodeURIComponent(p.name)}`),
     });
   }

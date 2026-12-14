@@ -3,10 +3,11 @@ import { useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { client, unwrap } from "../api/client";
-import { policiesQuery, qk, resourceQuery, resourcesQuery, templatesQuery } from "../api/queries";
+import { policiesQuery, qk, resourceQuery, resourcesQuery, secretsQuery, templatesQuery } from "../api/queries";
 import type { Template, TemplateInstance, TemplateParam } from "../api/types";
 import { Banner } from "../components/banner";
 import { Dialog, useDialogGuard } from "../components/dialog";
+import { SecretNameInput } from "../components/secret-name-input";
 import { ErrorBox, Field, Spinner } from "../components/ui";
 import { WEEKDAYS, buildParams, initialValues, isRequired, isVisible, prefillValues, suggestName } from "../lib/template-form";
 import type { FormValue, FormValues, WindowRow } from "../lib/template-form";
@@ -64,11 +65,12 @@ interface FieldProps {
   param: TemplateParam;
   values: FormValues;
   services: string[];
+  secretNames: readonly string[];
   error?: string;
   onChange: (v: FormValue) => void;
 }
 
-function ParamField({ param, values, services, error, onChange }: FieldProps) {
+function ParamField({ param, values, services, secretNames, error, onChange }: FieldProps) {
   const id = `tpl-${param.name}`;
   const value = values[param.name];
   const text = typeof value === "string" ? value : "";
@@ -115,6 +117,9 @@ function ParamField({ param, values, services, error, onChange }: FieldProps) {
         break;
       case "windows":
         input = <WindowsEditor id={id} rows={Array.isArray(value) ? value : []} onChange={onChange} />;
+        break;
+      case "secret":
+        input = <SecretNameInput id={id} value={text} names={secretNames} onChange={onChange} />;
         break;
       case "json":
         input = <textarea id={id} rows={3} spellCheck={false} value={text} onChange={(e) => onChange(e.target.value)} />;
@@ -182,6 +187,8 @@ function Form({ templates, services, resource, onClose }: { templates: Template[
 
   // The server checks the name; the list only warns about a taken one early.
   const existing = useQuery(policiesQuery());
+  const secrets = useQuery(secretsQuery());
+  const secretNames = useMemo(() => (secrets.data ?? []).filter((x) => x.state !== "missing").map((x) => x.name), [secrets.data]);
   const taken = useMemo(() => new Set((existing.data ?? []).map((p) => p.name)), [existing.data]);
 
   const built = useMemo(() => (template ? buildParams(template, values, resource) : { params: {}, errors: {} }), [template, values, resource]);
@@ -277,6 +284,7 @@ function Form({ templates, services, resource, onClose }: { templates: Template[
                   param={p}
                   values={values}
                   services={services}
+                  secretNames={secretNames}
                   error={touched ? built.errors[p.name] : undefined}
                   onChange={(v) => {
                     setEntered((cur) => ({ ...cur, [p.name]: v }));

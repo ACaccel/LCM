@@ -56,7 +56,7 @@ export function EndpointsCard() {
   const policies = useQuery(policiesQuery());
   const base = apiBase();
   const e = s.settings.endpoints;
-  const alerts: Endpoint[] = (["alertmanager", "uptime-kuma", "gatus", "generic"] as const).map((source) => ({
+  const alerts: Endpoint[] = (["alertmanager", "generic"] as const).map((source) => ({
     key: source,
     name: e.alertSources[source],
     url: `${base}/hooks/alerts/${source}`,

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"sort"
 	"sync"
 	"time"
 
@@ -63,8 +62,8 @@ type Spec[P any] struct {
 }
 
 type definition struct {
-	typ, description string
-	build            func(model.Check, map[string]any, Env) (Built, error)
+	typ   string
+	build func(model.Check, map[string]any, Env) (Built, error)
 }
 
 var typeNameRe = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
@@ -87,7 +86,7 @@ func Register[P any](r *Registry, s Spec[P]) {
 	if !typeNameRe.MatchString(s.Type) || s.Build == nil {
 		panic(fmt.Sprintf("monitor: register %q: need a lowercase type name and a Build function", s.Type))
 	}
-	d := &definition{typ: s.Type, description: s.Description, build: func(c model.Check, raw map[string]any, env Env) (Built, error) {
+	d := &definition{typ: s.Type, build: func(c model.Check, raw map[string]any, env Env) (Built, error) {
 		p, err := decodeProps[P](raw)
 		if err != nil {
 			return Built{}, err
@@ -100,24 +99,6 @@ func Register[P any](r *Registry, s Spec[P]) {
 		panic(fmt.Sprintf("monitor: register %q: duplicate type", s.Type))
 	}
 	r.defs[s.Type] = d
-}
-
-// TypeInfo describes a registered check type.
-type TypeInfo struct {
-	Type        string `json:"type"`
-	Description string `json:"description"`
-}
-
-// Types lists the registered check types, sorted.
-func (r *Registry) Types() []TypeInfo {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	out := make([]TypeInfo, 0, len(r.defs))
-	for _, d := range r.defs {
-		out = append(out, TypeInfo{Type: d.typ, Description: d.description})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Type < out[j].Type })
-	return out
 }
 
 // Build compiles c, which must have defaults applied. Errors are

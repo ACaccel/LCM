@@ -2,7 +2,6 @@ package security
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"time"
 	"unicode"
@@ -168,34 +167,4 @@ func trafficFilterSQL(f TrafficFilter) ([]string, []any) {
 		where, args = append(where, "window_end<=?"), append(args, f.To.UnixMilli())
 	}
 	return where, args
-}
-
-// TrafficFiltered returns complete immutable windows newest-first by receipt id.
-func (m *Manager) TrafficFiltered(ctx context.Context, f TrafficFilter, before int64, limit int) ([]TrafficRecord, error) {
-	if err := f.validate(); err != nil {
-		return nil, err
-	}
-	if err := validateQueryPage(before, limit); err != nil {
-		return nil, err
-	}
-	where, args := trafficFilterSQL(f)
-	where, args = append(where, "(?=0 OR id<?)"), append(args, before, before, limit)
-	rows, err := m.cfg.DB.Reader().QueryContext(ctx, `SELECT id,body FROM security_traffic WHERE `+strings.Join(where, " AND ")+` ORDER BY id DESC LIMIT ?`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	items := []TrafficRecord{}
-	for rows.Next() {
-		var item TrafficRecord
-		var body string
-		if err := rows.Scan(&item.ID, &body); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal([]byte(body), &item.Traffic); err != nil {
-			return nil, err
-		}
-		items = append(items, item)
-	}
-	return items, rows.Err()
 }

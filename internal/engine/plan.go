@@ -146,15 +146,6 @@ func (p *Plan) Triggers() []TriggerInfo {
 	return out
 }
 
-// NodeIDs returns the scoped ids of all nodes in topological order.
-func (p *Plan) NodeIDs() []string {
-	out := make([]string, len(p.topo))
-	for i, idx := range p.topo {
-		out[i] = p.nodes[idx].id
-	}
-	return out
-}
-
 func (p *Plan) concurrencyLimit() int {
 	if p.mode == model.ConcurrencyParallel {
 		return p.limit

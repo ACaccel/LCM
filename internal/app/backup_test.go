@@ -14,8 +14,10 @@ import (
 
 	"github.com/ACaccel/lcm/internal/auth"
 	"github.com/ACaccel/lcm/internal/catalog"
+	"github.com/ACaccel/lcm/internal/config"
 	"github.com/ACaccel/lcm/internal/deployhelper"
 	"github.com/ACaccel/lcm/internal/execx"
+	"github.com/ACaccel/lcm/internal/selfbackup"
 )
 
 const managedWebBackup = managedWeb + `    backup:
@@ -210,5 +212,59 @@ func TestSelfBackup(t *testing.T) {
 	}
 	if !found {
 		t.Error("the backup was not audited")
+	}
+}
+
+// TestSelfBackupSecondCopy: with LCM_SELF_BACKUP_COPY_DIR set, every backup
+// is copied there and verified, a copy that cannot be made is recorded on the
+// backup and raised as an attention item without failing the backup, and the
+// copy is a backup that restores.
+func TestSelfBackupSecondCopy(t *testing.T) {
+	copyDir := filepath.Join(t.TempDir(), "mount")
+	h := newHarness(t, func(o *testOpts) { o.configure = func(c *config.Config) { c.SelfBackupCopyDir = copyDir } })
+	srv := httptest.NewServer(h.app.Handler())
+	defer srv.Close()
+
+	// The mount is not there: the backup is made, the copy fails and says why.
+	failed, err := h.app.SelfBackup.Run(h.ctx)
+	if err != nil || failed.CopyErr == nil {
+		t.Fatalf("backup %+v, %v", failed, err)
+	}
+	if _, err := os.Stat(copyDir); err == nil {
+		t.Fatal("the copy directory was created")
+	}
+	_, got := apiRequest(t, h, srv, "GET", "/api/v1/self-backups", nil)
+	items := got["items"].([]any)
+	if got["copyDir"] != copyDir || len(items) != 1 || items[0].(map[string]any)["copyState"] != "failed" || items[0].(map[string]any)["copyError"] == "" {
+		t.Fatalf("self backups = %v", got)
+	}
+	_, att := apiRequest(t, h, srv, "GET", "/api/v1/attention", nil)
+	if list := att["items"].([]any); len(list) != 1 || list[0].(map[string]any)["kind"] != "backup" {
+		t.Fatalf("attention = %v", att)
+	}
+
+	// The mount comes later: the next backup is copied and the item clears.
+	if err := os.Mkdir(copyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.clk.Advance(24 * time.Hour)
+	made, err := h.app.SelfBackup.Run(h.ctx)
+	if err != nil || made.CopyErr != nil {
+		t.Fatalf("backup %+v, %v", made, err)
+	}
+	copied := filepath.Join(copyDir, made.BackupID)
+	if _, err := os.Stat(filepath.Join(copied, "manifest.json")); err != nil {
+		t.Fatal(err)
+	}
+	_, got = apiRequest(t, h, srv, "GET", "/api/v1/self-backups", nil)
+	if items = got["items"].([]any); len(items) != 2 || items[0].(map[string]any)["copyState"] != "copied" {
+		t.Fatalf("self backups = %v", got)
+	}
+	if _, att = apiRequest(t, h, srv, "GET", "/api/v1/attention", nil); len(att["items"].([]any)) != 0 {
+		t.Fatalf("attention = %v", att)
+	}
+	list, err := selfbackup.List(copyDir)
+	if err != nil || len(list) != 1 || !list[0].Verified() || list[0].ManifestSHA256 != made.ManifestSHA256 {
+		t.Fatalf("copy %+v, %v", list, err)
 	}
 }

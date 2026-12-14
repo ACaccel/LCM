@@ -7,7 +7,7 @@ import type { ResourceOperation } from "../../api/types";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import { Fold } from "../../components/fold";
 import { Facts } from "../../components/layout-blocks";
-import { formatDateTime } from "../../lib/format";
+import { formatAbsolute } from "../../lib/time";
 import { translate } from "../../lib/messages";
 import { clearAttempt, newAttempt, readAttempt, submitAttempt, writeAttempt } from "../../lib/operation";
 import type { AttemptConfirmation, OperationAttempt } from "../../lib/operation";
@@ -23,7 +23,7 @@ function OpenFields({ value }: { value: Record<string, unknown> | null | undefin
     <>
       {entries.map(([k, v]) => (
         <div key={k}>
-          <span className="meta">{k}</span>: {typeof v === "string" && TIME_KEY.test(k) ? formatDateTime(v) : String(v)}
+          <span className="meta">{k}</span>: {typeof v === "string" && TIME_KEY.test(k) ? formatAbsolute(v) : String(v)}
         </div>
       ))}
     </>
@@ -86,12 +86,12 @@ export function ResolveDialog({ resource, id, version, onClose }: { resource: st
 export function OperationFacts({ op }: { op: ResourceOperation }) {
   const facts = [
     { key: "actor", label: s.common.actor, value: op.actor.name },
-    { key: "time", label: s.common.time, value: `${formatDateTime(op.createdAt)} / ${formatDateTime(op.updatedAt)}` },
+    { key: "time", label: s.common.time, value: `${formatAbsolute(op.createdAt)} / ${formatAbsolute(op.updatedAt)}` },
     ...(op.reason ? [{ key: "state", label: s.operation.stateReason, value: translate(op.reasonMessage) }] : []),
     ...(op.requestReason ? [{ key: "request", label: s.operation.requestReason, value: op.requestReason }] : []),
     ...(op.resolvedBy
       ? [
-          { key: "resolvedBy", label: s.operation.resolvedBy, value: `${op.resolvedBy.name} / ${formatDateTime(op.resolvedAt)}` },
+          { key: "resolvedBy", label: s.operation.resolvedBy, value: `${op.resolvedBy.name} / ${formatAbsolute(op.resolvedAt)}` },
           { key: "resolution", label: s.operation.resolution, value: op.resolution },
         ]
       : []),

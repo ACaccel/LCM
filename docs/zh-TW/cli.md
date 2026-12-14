@@ -8,7 +8,7 @@
 
 ## 連線與驗證
 
-用戶端指令 `add`、`apply`、`export`、`validate`、`get`、`resource`、`policy`、`source` 與 `run` 透過 API 與執行中的伺服器溝通。其他指令都在本機檔案或資料目錄上運作（[本機指令](#本機指令)）。
+用戶端指令 `add`、`apply`、`export`、`validate`、`get`、`resource`、`policy` 與 `run` 透過 API 與執行中的伺服器溝通。其他指令都在本機檔案或資料目錄上運作（[本機指令](#本機指令)）。
 
 旗標可以放在位置參數之前或之後，例如 `lcm run web-deploy --wait`。
 
@@ -41,6 +41,8 @@ bin/lcm token create --name cli > token && chmod 600 token
 |---|---|
 | `lcm serve [flags]` | 執行 HTTP 伺服器。[operations.md](operations.md#設定) 的每個設定都有意義相同的旗標；`lcm serve -h` 會列出。旗標優先於對應的環境變數。 |
 | `lcm admin set-password [--username admin] [--data-dir dir]` | 建立 admin 使用者或變更其密碼。在終端機上會提示輸入兩次且不回顯（至少 8 個字元）；stdin 是管線時讀取一行。 |
+| `lcm admin backups [--data-dir dir] [--secrets-dir dir]` | 列出 `<data dir>/backups` 與 `LCM_SELF_BACKUP_COPY_DIR` 中 LCM 自己的備份：ID、時間（UTC）、大小，以及 `verified`；檔案不再與 manifest 相符時則是 `DAMAGED` 與原因。它只讀取檔案。 |
+| `lcm admin restore <backup-id\|path> [--data-dir dir] [--secrets-dir dir]` | 在 LCM 停止時，用備份的資料庫與機密取代現有的；以 root 或 `lcm` 帳號執行。伺服器執行中時會拒絕，會驗證 manifest，把目前的資料移到 `<data dir>/pre-restore-<時間>`，並印出如何復原（[operations.md](operations.md#還原)）。 |
 | `lcm token create --name <name> [--scope admin\|ingest] [--data-dir dir]` | 建立 API token，並只在標準輸出印出一次。預設範圍是 `admin`；`ingest` token 只能呼叫 alert、heartbeat、webhook 與 security-event 端點（[api.md](api.md#驗證)）。 |
 | `lcm token list [--data-dir dir]` | 列出 token：ID、名稱、範圍、建立時間、最後使用時間、狀態（`active` 或 `revoked`）。 |
 | `lcm token revoke <id> [--data-dir dir]` | 撤銷 token。 |
@@ -129,6 +131,14 @@ sudo bin/lcm host allow <service> --port N [--runtime R]... [--input NAME=PATH].
 
 `--port`、`--instance`、`--publish`，或 `--external` 搭配 `--static`，必須擇一給定。
 
+### host journal
+
+```sh
+sudo bin/lcm host journal [--remove] <unit> [--check] [--config path]
+```
+
+把一個 system 單元列入 `host.json` 的 `components.journal`，讓控制台可以把它的 journal 當作[服務輸出](services.md#服務輸出)讀取；`--remove` 會移除。它會驗證整份設定、以原子方式重寫檔案，已安裝的 deploy helper 比此 build 舊時會拒絕執行（[host-components.md](host-components.md#journal-grants)）。`--check` 不改變任何東西，仍有待處理的變更時以 3 結束。
+
 ### host status
 
 `lcm host status` 比較已安裝的主機檔案與此 build（[operations.md](operations.md#元件狀態)）。任何使用者都能執行，且只讀取；渲染 ingress 站台需要 root。
@@ -146,7 +156,7 @@ sudo bin/lcm host allow <service> --port N [--runtime R]... [--input NAME=PATH].
 
 ### host join
 
-`lcm host join --server URL [--security]` 讓這台機器以[遠端機器](machines.md#遠端機器)的身分加入 LCM。它以 root 執行，執行檔來自加入指令下載並核對過的檔案；`lcm resource enroll` 會印出完整的指令。一次性代碼從標準輸入讀取（在終端機上輸入時不顯示），絕不經由參數傳入。它會安裝並啟動 `lcm-agent` 服務，等待第一份報告（[host join 做了什麼](install.md#host-join-做了什麼)）。`--security` 會一併安裝資安元件，以及 agent 給 collector 用的 relay socket。
+`lcm host join --server URL [--security]` 讓這台機器以[遠端機器](machines.md#遠端機器)的身分加入 LCM。它以 root 執行，執行檔來自加入指令下載並核對過的檔案；`lcm resource enroll` 會印出完整的指令。一次性代號從標準輸入讀取（在終端機上輸入時不顯示），絕不經由參數傳入。它會安裝並啟動 `lcm-agent` 服務，等待第一份報告（[host join 做了什麼](install.md#host-join-做了什麼)）。`--security` 會一併安裝資安元件，以及 agent 給 collector 用的 relay socket。
 
 ## lcm add
 
@@ -170,7 +180,7 @@ lcm add router gateway --connection home --address http://192.168.31.1 --with re
 | `--adapter`、`--unit`、`--scope`、`--container` | existing | `systemd` 或 `docker`，以及要控制的對象。 |
 | `--port`、`--check-url`、`--check-address`、`--route` | 服務 | 服務監聽的連接埠、要檢查的對象（預設檢查是 `http://127.0.0.1:<port>/`）與對外路徑。 |
 | `--watch-unit`、`--journal` | machine | 要監看的 unit（可重複）與 journal 收集，需要有 unit。 |
-| `--remote`、`--server-url` | machine | 透過 agent 回報的另一台 Linux 機器（[machines.md](machines.md#遠端機器)）。建立後，指令會建立加入代碼並印出要在那台機器上執行的 root 指令；加上 `--wait` 會等待它的 agent。`--server-url` 指定指令中的 LCM 位址。 |
+| `--remote`、`--server-url` | machine | 透過 agent 回報的另一台 Linux 機器（[machines.md](machines.md#遠端機器)）。建立後，指令會建立加入代號並印出要在那台機器上執行的 root 指令；加上 `--wait` 會等待它的 agent。`--server-url` 指定指令中的 LCM 位址。 |
 | `--connection`、`--address` | router | 主機連線的名稱（預設與資源同名），以及只用來產生連線檔案範例的位址。 |
 | `--with ITEM` | machine、router | 要開放的可選項目：`security` 與 `power`（machine；遠端機器只接受 `security`）、`reboot`（router）。可重複。 |
 | `--dry-run` | 全部 | 印出計畫後停止。計畫有問題時以 3 結束。 |
@@ -190,9 +200,8 @@ lcm add router gateway --connection home --address http://192.168.31.1 --with re
 | `lcm apply -f <file\|dir> [-f ...] [--dry-run]` | 套用 Resource、Policy 與 Module 文件。印出結果與每份文件的 diff，最後是摘要。`--dry-run` 驗證並顯示變更，但不套用。詳見 [policies.md](policies.md#policy-as-code)。 |
 | `lcm validate -f <file\|dir> [-f ...]` | 在伺服器上檢查文件，但不套用。 |
 | `lcm export [kind[/name]]` | 以 YAML 印出文件。`kind` 是 `resource`、`policy` 或 `module`；不給參數則印出全部。 |
-| `lcm convert -f <file\|dir> [-f ...]` | 印出已轉換成 `lcm/v2` 的 `lcm/v1` 文件。離線執行，不需要伺服器或 token。警告輸出到標準錯誤。見 [policies.md](policies.md#轉換-lcmv1-文件)。 |
 
-`apply` 對每份文件回報一個動作：`create`、`update`、`unchanged`、`skipped` 或 `failed`。有任何文件被略過或失敗時，`apply` 以 3 結束；有任何文件無效時，`validate` 以 3 結束；有任何文件無法轉換時，`convert` 以 3 結束。
+`apply` 對每份文件回報一個動作：`create`、`update`、`unchanged`、`skipped` 或 `failed`。有任何文件被略過或失敗時，`apply` 以 3 結束；有任何文件無效時，`validate` 以 3 結束。
 
 ### 讀取狀態
 
@@ -233,9 +242,9 @@ lcm add router gateway --connection home --address http://192.168.31.1 --with re
 | `retire`, `resume`, `unmanage <name>` | 全部 | 變更管理階段（[resources.md](resources.md#身分與階段)）。退役執行中的服務時，若其 runtime 能停止，會先停止它。 |
 | `rebind-identity <name>` | 機器 | 在機器的資料庫被還原到其他硬體後，接受機器目前回報的裝置身分作為預期身分。只有身分顯示為已變更時可用（[machines.md](machines.md#設備身分變更)）。 |
 | `impact <name>` | 全部 | 顯示相依於此資源，或經由它控制的資源。 |
-| `enroll <name>` | 遠端機器 | 建立一次性加入代碼，並印出要在機器上執行的 root 指令（[machines.md](machines.md#加入流程)）。`--security` 一併安裝資安元件；`--server-url` 指定指令中的 LCM 位址。`-o yaml` 印出完整回應。 |
+| `enroll <name>` | 遠端機器 | 建立一次性加入代號，並印出要在機器上執行的 root 指令（[machines.md](machines.md#加入流程)）。`--security` 一併安裝資安元件；`--server-url` 指定指令中的 LCM 位址。`-o yaml` 印出完整回應。 |
 | `agent <name>` | 遠端機器 | 顯示 agent：登記狀態、憑證、最後一次回報、版本、平台與已授予的項目。 |
-| `revoke-agent <name>` | 遠端機器 | 撤銷機器的憑證並取消尚未使用的代碼。需要 `--reason`（最多 200 個字元）與 `--confirm <name>`。 |
+| `revoke-agent <name>` | 遠端機器 | 撤銷機器的憑證並取消尚未使用的代號。需要 `--reason`（最多 200 個字元）與 `--confirm <name>`。 |
 
 ### 旗標
 
@@ -299,12 +308,12 @@ lcm add router gateway --connection home --address http://192.168.31.1 --with re
 | 指令 | 作用對象 |
 |---|---|
 | `admin set-password`, `token create\|list\|revoke` | 資料目錄中的資料庫。 |
+| `admin backups`, `admin restore` | 備份目錄與資料目錄的檔案；絕不經過 API，也絕不碰執行中的伺服器（[operations.md](operations.md#還原)）。 |
 | `storage-schema` | 執行檔，或加上 `--data-dir` 時為資料庫（唯讀）。 |
-| `convert` | 只處理輸入檔案。 |
 | `host ...` | 主機檔案與 `host.json`（[主機指令](#主機指令)）。 |
 | `agent run\|enroll\|status` | 遠端機器上 agent 的檔案（[Agent 指令](#agent-指令)）。 |
 
-`admin` 與 `token` 直接開啟資料庫，所以對資料目錄的本機檔案系統存取，就等於管理員存取。它們讀取與 `serve` 相同的 `LCM_*` 設定，遇到無效的值就會失敗。請以擁有資料目錄的帳號執行；資料目錄不是預設的 `./data` 時，加上 `--data-dir`：
+`admin set-password` 與 `token` 直接開啟資料庫，所以對資料目錄的本機檔案系統存取，就等於管理員存取。`admin restore` 會取代它，`admin backups` 只讀取檔案；下面關於結構的說明適用於前一組。它們讀取與 `serve` 相同的 `LCM_*` 設定，遇到無效的值就會失敗。請以擁有資料目錄的帳號執行；資料目錄不是預設的 `./data` 時，加上 `--data-dir`：
 
 ```sh
 sudo -u lcm /usr/local/bin/lcm admin set-password --data-dir /var/lib/lcm
@@ -322,7 +331,7 @@ sudo -u lcm /usr/local/bin/lcm admin set-password --data-dir /var/lib/lcm
 |---|---|
 | `lcm agent run` | 執行 agent。`lcm-agent` 服務以 `--config /etc/lcm-agent/agent.json` 執行它；憑證與 relay token 來自 systemd（`$CREDENTIALS_DIRECTORY`），relay socket 來自 `lcm-agent.socket`，狀態目錄來自 `$STATE_DIRECTORY`，沒有時用 `/var/lib/lcm-agent`。`--credential-file`、`--relay-token-file` 與 `--state-dir` 可以覆寫。systemd 沒有交出 socket 時，agent 自己建立 relay socket，但只會建在自己帳號擁有、群組與其他人無法存取的目錄。relay 無法啟動不會讓 agent 停止。 |
 | `lcm agent status [--state-dir D]` | 印出投遞狀態：最後一次回報、最後的錯誤、暫存與丟棄的報告數、下一次嘗試時間，以及 relay 的狀態（`listening`，或 `unavailable` 加上 `relayError`）。 |
-| `lcm agent enroll --server URL --config F --credential-file F --state-dir D [--security --relay-token-file F [--relay SOCKET]]` | 不需要 root、也不安裝任何東西，用從標準輸入讀取的代碼換取憑證，供測試機器或預覽環境使用。它以 0600 權限建立檔案，絕不覆寫既有檔案，最後印出使用這些檔案的 `lcm agent run` 指令。relay socket 預設為狀態目錄中的 `relay.sock`。 |
+| `lcm agent enroll --server URL --config F --credential-file F --state-dir D [--security --relay-token-file F [--relay SOCKET]]` | 不需要 root、也不安裝任何東西，用從標準輸入讀取的代號換取憑證，供測試機器或預覽環境使用。它以 0600 權限建立檔案，絕不覆寫既有檔案，最後印出使用這些檔案的 `lcm agent run` 指令。relay socket 預設為狀態目錄中的 `relay.sock`。 |
 
 另有三個進入點供主機元件使用，不是給互動使用：`lcm machine-helper` 與 `lcm deploy-helper` 從 root 擁有的 wrapper 讀取標準輸入上的單一請求（[host-components.md](host-components.md)），`lcm backup-worker <input> <output>` 是 deploy helper 為備份啟動的非特權程序。它們不接受其他參數。
 
@@ -333,6 +342,6 @@ sudo -u lcm /usr/local/bin/lcm admin set-password --data-dir /var/lib/lcm
 | `0` | 成功。 |
 | `1` | 伺服器或 runtime 錯誤，包含搭配 `--wait` 時失敗的 run 或動作，以及 `host apply` 發現需要手動處理的差異。 |
 | `2` | 用法錯誤。訊息後面接著用法說明。 |
-| `3` | 指令已執行，但文件無效或套用失敗（`apply`、`validate`、`convert`），或 `--check` 指令發現仍有變更待處理（`host apply`、`host upgrade`、`host allow`、`host ingress revert`、`host security`）。 |
+| `3` | 指令已執行，但文件無效或套用失敗（`apply`、`validate`），或 `--check` 指令發現仍有變更待處理（`host apply`、`host upgrade`、`host allow`、`host ingress revert`、`host security`）。 |
 
 表格是沒有顏色的純對齊欄位，時間以本地時間顯示。錯誤以 `lcm: <message>` 輸出到標準錯誤。

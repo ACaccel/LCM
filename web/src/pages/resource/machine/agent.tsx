@@ -12,9 +12,10 @@ import { Time } from "../../../components/time";
 import { useToast } from "../../../components/toast";
 import { ErrorBox } from "../../../components/ui";
 import { useTick } from "../../../hooks";
-import { formatDateTime, formatTime } from "../../../lib/format";
+import { formatAbsolute, formatFull } from "../../../lib/time";
 import { machineFresh } from "../../../lib/machine";
 import { s } from "../../../strings";
+import { Banner } from "../../../components/banner";
 import { CommandLine, itemName } from "../grants";
 
 /** Issues a new join code for a remote machine; an open code of the machine stops working. */
@@ -63,10 +64,10 @@ export function JoinCommand({ enrollment }: { enrollment: EnrollmentCreated }) {
       <p>{s.agent.join.runAs}</p>
       <CommandLine text={enrollment.command} />
       {expired ? (
-        <p className="banner warn">{s.agent.join.expired}</p>
+        <Banner tone="warn">{s.agent.join.expired}</Banner>
       ) : (
-        <p className="meta" title={formatDateTime(enrollment.enrollment.expiresAt)}>
-          {s.agent.join.expires(formatTime(enrollment.enrollment.expiresAt), Math.ceil(left / 60_000))}
+        <p className="meta" title={formatFull(enrollment.enrollment.expiresAt)}>
+          {s.agent.join.expires(formatAbsolute(enrollment.enrollment.expiresAt), Math.ceil(left / 60_000))}
         </p>
       )}
     </div>
@@ -160,7 +161,7 @@ export function AgentCard({ detail, selector }: { detail: ResourceDetail; select
       {agent && view && (
         <>
           {(view.help || agent.state === "revoked") && (
-            <div className="rd-li muted small">{agent.state === "revoked" ? s.agent.revokedAt(formatDateTime(agent.credential?.revokedAt), agent.credential?.revokeReason ?? "") : view.help}</div>
+            <div className="rd-li muted small">{agent.state === "revoked" ? s.agent.revokedAt(formatAbsolute(agent.credential?.revokedAt), agent.credential?.revokeReason ?? "") : view.help}</div>
           )}
           {mismatch && (
             <div className="rd-li">
@@ -177,7 +178,7 @@ export function AgentCard({ detail, selector }: { detail: ResourceDetail; select
           )}
           <SettingRow
               label={s.agent.enroll.label}
-              value={agent.state === "pending" && agent.enrollment ? s.agent.enroll.open(formatTime(agent.enrollment.expiresAt)) : connected ? <span className="muted">{s.rd.agent.joinBlocked}</span> : s.agent.enroll.help}
+              value={agent.state === "pending" && agent.enrollment ? s.agent.enroll.open(formatAbsolute(agent.enrollment.expiresAt)) : connected ? <span className="muted">{s.rd.agent.joinBlocked}</span> : s.agent.enroll.help}
               action={
                 <button type="button" className="btn small" disabled={connected} title={connected ? s.rd.agent.joinBlocked : undefined} onClick={() => setDialog("enroll")}>
                   {s.rd.agent.enrollAsk}
@@ -187,7 +188,7 @@ export function AgentCard({ detail, selector }: { detail: ResourceDetail; select
           {(agent.state === "active" || agent.state === "pending") && (
             <SettingRow
               label={s.agent.revoke.label}
-              value={agent.credential?.createdAt ? s.rd.agent.issuedAt(formatDateTime(agent.credential.createdAt)) : s.agent.revoke.valid}
+              value={agent.credential?.createdAt ? s.rd.agent.issuedAt(formatAbsolute(agent.credential.createdAt)) : s.agent.revoke.valid}
               action={
                 <button type="button" className="btn small danger" onClick={() => setDialog("revoke")}>
                   {s.rd.agent.revokeAsk}

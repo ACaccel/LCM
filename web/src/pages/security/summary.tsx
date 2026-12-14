@@ -31,9 +31,9 @@ export function summarizeMonitor(status: SecurityStatus, host: HostStatus | unde
   return { tone: bad.length > 0 ? "bad" : warn.length > 0 ? "warn" : "ok", problems: [...bad, ...warn] };
 }
 
-/** The pending security items of the attention list, for one machine or all. */
-export function pendingIncidents(items: readonly AttentionItem[] | undefined, machineId: string): AttentionItem[] {
-  return (items ?? []).filter((item) => item.kind === "security" && (!machineId || item.machineId === machineId));
+/** The pending security items of the attention list, for one machine or all; `service` narrows them to the ones that name that service. */
+export function pendingIncidents(items: readonly AttentionItem[] | undefined, machineId: string, service?: string): AttentionItem[] {
+  return (items ?? []).filter((item) => item.kind === "security" && (!machineId || item.machineId === machineId) && (service === undefined || item.subject === service));
 }
 
 /** The scope of notifications in a few words, or that they are off. */

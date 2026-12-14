@@ -14,7 +14,7 @@ import { TimelineEvents } from "../components/timeline-list";
 import { ErrorBox, Spinner } from "../components/ui";
 import { foldTimeline, groupStoriesByDay, runIdOf } from "../lib/fold";
 import type { FoldedGroup } from "../lib/fold";
-import { formatDateTime, formatTime } from "../lib/format";
+import { formatAbsolute, formatClock, formatFull } from "../lib/time";
 import { translate } from "../lib/messages";
 import { dayLabel, flattenTimeline } from "../lib/timeline";
 import { s } from "../strings";
@@ -78,7 +78,7 @@ function ActivityDrawer({ group, onClose, onPrevious, onNext }: { group: FoldedG
     <Drawer
       title={group.title}
       status={<Result group={group} />}
-      subtitle={[formatDateTime(newest.time), s.timeline.kindNames[kind] ?? kind].join(" · ")}
+      subtitle={[formatAbsolute(newest.time), s.timeline.kindNames[kind] ?? kind].join(" · ")}
       onClose={onClose}
       onPrevious={onPrevious}
       onNext={onNext}
@@ -146,8 +146,8 @@ function Row({ group, selected, onOpen }: { group: FoldedGroup; selected: boolea
   };
   return (
     <li className={selected ? "hist-li sel" : "hist-li"} onClick={click}>
-      <time className="hist-t" dateTime={group.time} title={formatDateTime(group.time)}>
-        {formatTime(group.time)}
+      <time className="hist-t" dateTime={group.time} title={formatFull(group.time)}>
+        {formatClock(group.time)}
       </time>
       <span className="ui-tag">{s.timeline.kindNames[kind] ?? kind}</span>
       <div className="hist-what">

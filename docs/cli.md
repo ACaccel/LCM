@@ -8,7 +8,7 @@ Server settings are environment variables, listed in [operations.md](operations.
 
 ## Connection and authentication
 
-The client commands `add`, `apply`, `export`, `validate`, `get`, `resource`, `policy`, `source` and `run` talk to a running server over the API. Every other command works on local files or on the data directory ([Local commands](#local-commands)).
+The client commands `add`, `apply`, `export`, `validate`, `get`, `resource`, `policy` and `run` talk to a running server over the API. Every other command works on local files or on the data directory ([Local commands](#local-commands)).
 
 Flags may stand before or after positional arguments, as in `lcm run web-deploy --wait`.
 
@@ -41,6 +41,8 @@ Server errors are printed as one line. A validation failure (422) lists each iss
 |---|---|
 | `lcm serve [flags]` | Run the HTTP server. Every setting of [operations.md](operations.md#configuration) has a flag of the same meaning; `lcm serve -h` lists them. A flag overrides its environment variable. |
 | `lcm admin set-password [--username admin] [--data-dir dir]` | Create the admin user or change its password. On a terminal it prompts twice without echo (minimum 8 characters); when stdin is piped it reads one line. |
+| `lcm admin backups [--data-dir dir] [--secrets-dir dir]` | List LCM's own backups in `<data dir>/backups` and in `LCM_SELF_BACKUP_COPY_DIR`: ID, time (UTC), size and `verified`, or `DAMAGED` with the reason when a file no longer matches its manifest. It reads files only. |
+| `lcm admin restore <backup-id\|path> [--data-dir dir] [--secrets-dir dir]` | Replace the database and secrets with those of a backup, with LCM stopped; run as root or as the `lcm` account. It refuses while a server runs, verifies the manifest, sets the current data aside in `<data dir>/pre-restore-<time>` and prints how to undo ([operations.md](operations.md#restore)). |
 | `lcm token create --name <name> [--scope admin\|ingest] [--data-dir dir]` | Create an API token and print it once on standard output. The default scope is `admin`; `ingest` tokens may only call the alert, heartbeat, webhook and security-event endpoints ([api.md](api.md#authentication)). |
 | `lcm token list [--data-dir dir]` | List tokens: ID, name, scope, created, last used, status (`active` or `revoked`). |
 | `lcm token revoke <id> [--data-dir dir]` | Revoke a token. |
@@ -129,6 +131,14 @@ Adds or updates a service in the deploy allowlist of `host.json` and creates its
 
 One of `--port`, `--instance`, `--publish`, or `--external` with `--static` is required.
 
+### host journal
+
+```sh
+sudo bin/lcm host journal [--remove] <unit> [--check] [--config path]
+```
+
+Lists a system unit in `components.journal` of `host.json`, so the console can read its journal as [service output](services.md#service-output); `--remove` takes it out. It validates the whole configuration, rewrites the file atomically and refuses while the installed deploy helper is older than this build ([host-components.md](host-components.md#journal-grants)). `--check` changes nothing and exits 3 while a change is pending.
+
 ### host status
 
 `lcm host status` compares the installed host files with this build ([operations.md](operations.md#component-status)). It runs as any user and only reads; rendering the ingress site needs root.
@@ -190,9 +200,8 @@ lcm add router gateway --connection home --address http://192.168.31.1 --with re
 | `lcm apply -f <file\|dir> [-f ...] [--dry-run]` | Apply Resource, Policy and Module documents. Prints the result and a diff per document, then a summary. `--dry-run` validates and shows the changes without applying them. See [policies.md](policies.md#policy-as-code). |
 | `lcm validate -f <file\|dir> [-f ...]` | Check documents on the server without applying them. |
 | `lcm export [kind[/name]]` | Print documents as YAML. `kind` is `resource`, `policy` or `module`; without an argument, everything. |
-| `lcm convert -f <file\|dir> [-f ...]` | Print `lcm/v1` documents converted to `lcm/v2`. Runs offline, needs no server or token. Warnings go to standard error. See [policies.md](policies.md#converting-lcmv1-documents). |
 
-`apply` reports one action per document: `create`, `update`, `unchanged`, `skipped` or `failed`. `apply` exits 3 when any document was skipped or failed, `validate` when any document is invalid, and `convert` when any document could not be converted.
+`apply` reports one action per document: `create`, `update`, `unchanged`, `skipped` or `failed`. `apply` exits 3 when any document was skipped or failed, and `validate` when any document is invalid.
 
 ### Reading state
 
@@ -299,12 +308,12 @@ These commands do not use the API:
 | Command | Works on |
 |---|---|
 | `admin set-password`, `token create\|list\|revoke` | The database in the data directory. |
+| `admin backups`, `admin restore` | The backup directories and the data directory's files; never the API and never the running server ([operations.md](operations.md#restore)). |
 | `storage-schema` | The binary, or with `--data-dir` the database (read only). |
-| `convert` | Input files only. |
 | `host ...` | Host files and `host.json` ([Host commands](#host-commands)). |
 | `agent run\|enroll\|status` | The agent's files on a remote machine ([Agent commands](#agent-commands)). |
 
-`admin` and `token` open the database directly, so local filesystem access to the data directory is administrator access. They read the same `LCM_*` configuration as `serve` and fail on an invalid value. Run them as the account that owns the data directory, with `--data-dir` when it is not the default `./data`:
+`admin set-password` and `token` open the database directly, so local filesystem access to the data directory is administrator access. `admin restore` replaces it and `admin backups` only reads files; the notes below about the schema apply to the first group. They read the same `LCM_*` configuration as `serve` and fail on an invalid value. Run them as the account that owns the data directory, with `--data-dir` when it is not the default `./data`:
 
 ```sh
 sudo -u lcm /usr/local/bin/lcm admin set-password --data-dir /var/lib/lcm
@@ -333,6 +342,6 @@ Three more entry points exist for the host components and are not for interactiv
 | `0` | Success. |
 | `1` | Server or runtime error, including a failed run or action with `--wait`, and `host apply` finding differences that need manual action. |
 | `2` | Usage error. The message is followed by the usage text. |
-| `3` | The command ran but documents were invalid or failed to apply (`apply`, `validate`, `convert`), or a `--check` command found changes pending (`host apply`, `host upgrade`, `host allow`, `host ingress revert`, `host security`). |
+| `3` | The command ran but documents were invalid or failed to apply (`apply`, `validate`), or a `--check` command found changes pending (`host apply`, `host upgrade`, `host allow`, `host ingress revert`, `host security`). |
 
 Tables are plain aligned columns without colour, and times are shown in local time. Errors go to standard error as `lcm: <message>`.

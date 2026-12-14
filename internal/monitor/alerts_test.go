@@ -40,7 +40,7 @@ func TestIngestAlerts(t *testing.T) {
 		t.Fatalf("api alerts = %+v, %v", api, err)
 	}
 	unmapped, _ := h.m.FiringAlerts(h.ctx, "")
-	all, _ := h.m.AllFiringAlerts(h.ctx)
+	all, _ := h.m.ListAlerts(h.ctx, AlertsFiring, "")
 	if len(unmapped) != 1 || len(all) != 2 {
 		t.Fatalf("unmapped %d, all %d", len(unmapped), len(all))
 	}
@@ -82,9 +82,6 @@ func TestIngestAlertErrors(t *testing.T) {
 	}
 	if _, err := h.m.IngestAlert(h.ctx, alert.SourceGeneric, []byte(`nope`)); !errors.Is(err, alert.ErrInvalidPayload) {
 		t.Errorf("invalid payload error = %v", err)
-	}
-	if sigs, err := h.m.IngestAlert(h.ctx, alert.SourceUptimeKuma, readFixture(t, "uptimekuma_test.json")); err != nil || sigs != nil {
-		t.Errorf("test notification = %+v, %v", sigs, err)
 	}
 	if h.count("monitor_alerts") != 0 {
 		t.Error("rejected payloads stored alerts")

@@ -11,7 +11,7 @@ import { Fold } from "../../components/fold";
 import { StatusBadge } from "../../components/status-badge";
 import { Time } from "../../components/time";
 import { ErrorBox, Spinner } from "../../components/ui";
-import { formatDateTime } from "../../lib/format";
+import { formatAbsolute } from "../../lib/time";
 import { translate } from "../../lib/messages";
 import { sec, secLabels } from "../../strings";
 import { DEFAULT_GRACE_SECONDS, IncidentBadge, incidentStatus, tierText } from "./incident-status";
@@ -154,13 +154,13 @@ function LoadedDrawer({ incident, history, grace, openedAt, onClose }: { inciden
             <dt>{sec.drawer.facts.source}</dt>
             <dd>{secLabels.source[incident.source]}</dd>
             <dt>{sec.drawer.facts.first}</dt>
-            <dd>{formatDateTime(incident.openedAt)}</dd>
+            <dd>{formatAbsolute(incident.openedAt)}</dd>
             <dt>{sec.drawer.facts.last}</dt>
-            <dd>{formatDateTime(incident.observedAt)}</dd>
+            <dd>{formatAbsolute(incident.observedAt)}</dd>
             {incident.endedAt && (
               <>
                 <dt>{sec.drawer.facts.ended}</dt>
-                <dd>{formatDateTime(incident.endedAt)}</dd>
+                <dd>{formatAbsolute(incident.endedAt)}</dd>
               </>
             )}
             {DELIVERY_PROBLEMS.has(incident.delivery) && (
@@ -188,7 +188,7 @@ function LoadedDrawer({ incident, history, grace, openedAt, onClose }: { inciden
                     </span>
                   </div>
                   {item.reason && <p>{item.reason}</p>}
-                  {item.silenceUntil && <p className="muted small">{sec.drawer.silenceUntil(formatDateTime(item.silenceUntil))}</p>}
+                  {item.silenceUntil && <p className="muted small">{sec.drawer.silenceUntil(formatAbsolute(item.silenceUntil))}</p>}
                 </li>
               ))}
             </ol>
@@ -213,7 +213,7 @@ function LoadedDrawer({ incident, history, grace, openedAt, onClose }: { inciden
               <code>{incident.fingerprint}</code>
             </dd>
             <dt>{sec.drawer.updated}</dt>
-            <dd>{formatDateTime(incident.updatedAt)}</dd>
+            <dd>{formatAbsolute(incident.updatedAt)}</dd>
           </dl>
         </Fold>
       </div>
@@ -273,7 +273,7 @@ function HandlingForm({ incident, form }: { incident: Incident; form: Handling }
     });
   }
   const o = sec.drawer.options;
-  const done = form.saved && (form.saved.action === "silence" ? sec.drawer.saved.silence(formatDateTime(form.saved.silenceUntil ?? "")) : sec.drawer.saved[form.saved.action]);
+  const done = form.saved && (form.saved.action === "silence" ? sec.drawer.saved.silence(formatAbsolute(form.saved.silenceUntil ?? "")) : sec.drawer.saved[form.saved.action]);
   return (
     <form id={HANDLING_FORM} onSubmit={submit}>
       <section>
@@ -350,7 +350,7 @@ function HandlingForm({ incident, form }: { incident: Incident; form: Handling }
         <MutationError error={form.mutation.error} />
         {form.saved && done && (
           <p className="sec-saved" role="status">
-            <StatusBadge outcome="succeeded" label={done} /> <span className="muted small">{sec.drawer.savedAt(formatDateTime(form.saved.at))}</span>
+            <StatusBadge outcome="succeeded" label={done} /> <span className="muted small">{sec.drawer.savedAt(formatAbsolute(form.saved.at))}</span>
           </p>
         )}
       </section>

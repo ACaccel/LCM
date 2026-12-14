@@ -160,3 +160,17 @@
   padding: 9px 14px;
   border-top: 1px solid var(--border);
 }
+
+/* Secrets: where each is used, and the link that creates one from a form field. */
+.secret-refs {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.secret-link {
+  align-self: flex-start;
+  font-size: var(--fs-small);
+}

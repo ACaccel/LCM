@@ -15,7 +15,8 @@ import { Facts } from "../../../components/layout-blocks";
 import { Stat } from "../../../components/stat";
 import { ErrorBox, Spinner } from "../../../components/ui";
 import { useNow } from "../../../hooks";
-import { formatBytes, formatDateTime } from "../../../lib/format";
+import { formatBytes } from "../../../lib/format";
+import { formatAbsolute } from "../../../lib/time";
 import { coverageView, isRemote, machineFresh, thresholdOf, usedPercent } from "../../../lib/machine";
 import type { Observed } from "../../../lib/machine";
 import { translate } from "../../../lib/messages";
@@ -39,7 +40,12 @@ export function limitsOf(resource: Observed): UsageLimits {
   return { cpu: thresholdOf(resource, "cpuPercent"), memory: thresholdOf(resource, "memoryPercent"), disk: thresholdOf(resource, "diskPercent") };
 }
 
-const availableIn = (snapshot: MachineSnapshot, source: string) => snapshot.coverage[source]?.state === "available";
+/**
+ * Whether a data source answered. The server keys single sources by name (`cpu`, `memory`) and sources
+ * with targets as `kind:target` (`filesystem:/`, `unit:cron.service`, `psi:cpu`); a kind counts as
+ * available when at least one of its targets answered.
+ */
+const availableIn = (snapshot: MachineSnapshot, kind: string) => Object.entries(snapshot.coverage).some(([key, value]) => (key === kind || key.startsWith(`${kind}:`)) && value.state === "available");
 
 /** What stays behind "more details": swap, inodes, boot identity, units, interfaces and pressure. */
 export function SnapshotDetails({ snapshot, limits }: { snapshot: MachineSnapshot; limits: UsageLimits }) {
@@ -66,7 +72,7 @@ export function SnapshotDetails({ snapshot, limits }: { snapshot: MachineSnapsho
               {s.machine.inodes} <code>{fs.path}</code>
             </>
           ),
-          value: availableIn(snapshot, "filesystems") ? <UsageBar value={usedPercent(fs.inodes, fs.freeInodes)} label={`${s.machine.inodes} ${fs.path}`} threshold={limits.disk} /> : s.machine.unknown,
+          value: availableIn(snapshot, "filesystem") ? <UsageBar value={usedPercent(fs.inodes, fs.freeInodes)} label={`${s.machine.inodes} ${fs.path}`} threshold={limits.disk} /> : s.machine.unknown,
         })),
         { key: "boot", label: s.machine.bootId, value: <code>{snapshot.bootId || s.machine.unknown}</code> },
         { key: "units", label: s.machine.units, value: listed(snapshot.units) },
@@ -80,22 +86,19 @@ export function SnapshotDetails({ snapshot, limits }: { snapshot: MachineSnapsho
 /** Whether each data source of the machine answered; optional sources are marked. */
 export function machineCoverageRows(resource: Observed): CoverageRow[] {
   const status = resource.machine?.status;
+  // The sources every observation reports stay listed as unknown until one arrives; the rest are the ones the server
+  // reported, one per filesystem, unit, interface and pressure resource it watches.
   const coverage = {
-    probe: undefined,
     identity: undefined,
     cpu: undefined,
     memory: undefined,
-    filesystems: undefined,
-    units: undefined,
-    interfaces: undefined,
-    psi: undefined,
     ...status?.snapshot?.coverage,
     journal: status?.journal,
   };
   return Object.entries(coverage).map(([key, value]) => ({
     key,
     label: coverageSource(key),
-    optional: ["interfaces", "psi", "journal"].includes(key),
+    optional: ["interface", "psi", "journal"].includes(key.split(":")[0] ?? key),
     view: coverageView(value),
     available: value?.state === "available",
     reason: value?.reason ? (s.observation.reasons[value.reason] ?? value.reason) : "",
@@ -137,7 +140,7 @@ function pct(v: number | null | undefined): number | null {
 function UsageStats({ snapshot, limits }: { snapshot: MachineSnapshot; limits: UsageLimits }) {
   const cpu = availableIn(snapshot, "cpu") ? pct(snapshot.cpuPercent) : null;
   const memory = availableIn(snapshot, "memory") ? usedPercent(snapshot.memoryTotal, snapshot.memoryAvailable) : null;
-  const disks = availableIn(snapshot, "filesystems")
+  const disks = availableIn(snapshot, "filesystem")
     ? (snapshot.filesystems ?? []).flatMap((fs) => {
         const used = usedPercent(fs.total, fs.available);
         return used === null ? [] : [{ fs, used }];
@@ -244,8 +247,8 @@ function SystemCard({ snapshot }: { snapshot: MachineSnapshot }) {
   const rows = [
     ...(snapshot.os ? [{ label: s.machine.os, value: snapshot.init ? `${snapshot.os}${s.punct.list}${snapshot.init}` : snapshot.os }] : []),
     ...(snapshot.cpuCount > 0 ? [{ label: s.rd.machine.hardware, value: s.rd.machine.hardwareValue(snapshot.cpuCount, formatBytes(snapshot.memoryTotal)) }] : []),
-    ...(snapshot.uptimeSeconds > 0 ? [{ label: s.rd.machine.boot, value: formatDateTime(new Date(boot).toISOString()) }] : []),
-    { label: s.machine.observed, value: formatDateTime(snapshot.observedAt) },
+    ...(snapshot.uptimeSeconds > 0 ? [{ label: s.rd.machine.boot, value: formatAbsolute(new Date(boot).toISOString()) }] : []),
+    { label: s.machine.observed, value: formatAbsolute(snapshot.observedAt) },
   ];
   return (
     <Card title={s.rd.machine.system}>

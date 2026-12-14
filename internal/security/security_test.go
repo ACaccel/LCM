@@ -310,7 +310,7 @@ func TestTypedTrafficIsQueryableAndNeverChangesIncidentLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, err := f.m.TrafficHistory(f.ctx, 0, 10)
+	rows, err := trafficRows(f, TrafficFilter{})
 	if err != nil || len(rows) != 1 || rows[0].Requests != 12 || rows[0].RequestTimeSumMs != 120 {
 		t.Fatalf("typed readback after restart: %+v %v", rows, err)
 	}
@@ -329,7 +329,7 @@ func TestTypedTrafficIsQueryableAndNeverChangesIncidentLifecycle(t *testing.T) {
 	if err = f.m.Prune(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	rows, err = f.m.TrafficHistory(f.ctx, 0, 10)
+	rows, err = trafficRows(f, TrafficFilter{})
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("traffic retention: %+v %v", rows, err)
 	}

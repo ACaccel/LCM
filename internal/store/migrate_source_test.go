@@ -263,7 +263,7 @@ func TestMigrateEnvOptions(t *testing.T) {
 }
 
 // A database still at lcm/v1 is converted by migration 14 with the source
-// as it was, then by migration 15.
+// as it was, then by migration 15. Its Git ownership row is not copied.
 func TestSourceMigrationFromV1(t *testing.T) {
 	e := newSourceEnv(t)
 	db := legacyDB(t, 13)
@@ -279,7 +279,7 @@ func TestSourceMigrationFromV1(t *testing.T) {
 		t.Fatal(err)
 	}
 	docs := documents(t, db)
-	if len(docs) != 2 {
+	if len(docs) != 1 {
 		t.Fatalf("documents = %v", docs)
 	}
 	for k, d := range docs {

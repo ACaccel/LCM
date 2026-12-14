@@ -8,7 +8,7 @@ What exists today is in the [README status](../README.md#status). Current behavi
 
 ## Near term: host platform follow-ups
 
-- **Multi-instance display.** An instance column in `lcm get`, instances and a paused marker in the console checks tab, and a plan that lists the instances kept stopped.
+- **Multi-instance display.** An instance column in `lcm get`, and a paused marker on the checks of a stopped instance in the console checks tab.
 - **Backup worker account.** For MongoDB-source backups only, run the backup worker under an account other than the service's own. Today the service account can read the connection string in `backup.env` while the tool runs.
 - **Services with their own root helper.** First design and confirm an adapter and a unified operation protocol for service-owned helpers. Then move such services under LCM management.
 
@@ -16,97 +16,42 @@ What exists today is in the [README status](../README.md#status). Current behavi
 
 ### Advanced guardrails, approvals and controlled recovery
 
-Beyond the existing time windows, add durable cooldown, action budgets, stability judgement and circuit breakers. Machine maintenance already has its own required gate; a complete generic approval center is delivered separately from it.
-
-- Approval nodes, an API and a console flow cover approve, reject, timeout, restart recovery and operator audit.
-- An approval binds to the exact request that was reviewed. Preconditions are re-checked before execution. An approval must not bypass locks, guardrails or operation-source limits.
-- Examples to complete: "stable anomaly, bounded software restarts, verification with a new health result, stop and notify when the limit is exceeded", and the closed loop observe, decide, execute, verify. They do not authorize automatic reboot of a whole machine.
-- Acceptance: boundary tests with a fake clock, approval resume and expiry, and an end-to-end scenario in which a failure stops the action.
+The `restart-on-down` template limits restarts with a cooldown kept in policy state, and the time-window node guards deployments. Still missing are guard nodes for action budgets, stability judgement and circuit breakers, and a generic approval flow (approve, reject, timeout, restart recovery, operator audit). An approval binds to the exact request that was reviewed, re-checks preconditions before execution and never bypasses locks or guardrails. Automatic reboot of a whole machine stays out of scope.
 
 ### Decision replay and policy testing
 
-Persist trigger data, required read results, time inputs, state snapshots, decisions, guardrail results and operation requests. Re-run a chosen policy version on the recorded inputs, replace writes with simulated or recorded results, and compare old and new decisions.
-
-- Deliver `lcm replay`, `*.test.yaml` scenarios, an `lcm test` usable in CI, and replay results in the console.
-- Previewing a policy against live state is defined separately from replaying history. The existing action dry-run and engine interruption recovery are neither replay nor simulation.
-- Delivered after operation side effects and the recording contract are stable.
-- Acceptance: fixed inputs reproduce decisions, missing data gives an explicit result, and tests and replay cannot send real writes.
+Persist trigger data, read results, state snapshots and decisions so a chosen policy version can be re-run on recorded inputs with writes simulated, and old and new decisions compared. Deliver `lcm replay`, `*.test.yaml` scenarios and an `lcm test` usable in CI after operation side effects and the recording contract are stable. Fixed inputs must reproduce decisions, and tests must not send real writes.
 
 ## Later: more targets and resource collaboration
 
 ### Remote machines: control and agent follow-ups
 
-Remote Linux machines report through an agent today, observation only ([machines.md](machines.md#remote-machines)). Next:
+Remote Linux machines report through an agent today, observation only ([machines.md](machines.md#remote-machines)). Open:
 
-- **Console.** Add a remote machine in the wizard with its join command, an agent card on the machine page (state, last report, version, revoke, new code), and a machine selector on the security and machine pages.
-- **Control.** Maintenance and power for remote machines need a channel the machine's administrator grants in the join command, with the same durable operations, receipts, unknown outcomes and identity checks as the local machine. An agent that stops reporting is not "off", and whole-machine power stays a direct administrator request.
-- **Agent upgrades and other platforms.** Today the agent is upgraded by revoking and joining again, and only the server's own platform is served; `linux-arm64` and an upgrade path that keeps the credential are open.
+- **Control.** Maintenance and power need a channel the machine's administrator grants in the join command, with the same durable operations, receipts, unknown outcomes and identity checks as the local machine. An agent that stops reporting is not "off", and whole-machine power stays a direct administrator request.
+- **Agent upgrades and platforms.** The agent is upgraded by revoking and joining again, and the server serves only its own platform's binary, so a machine of another architecture cannot join. An upgrade path that keeps the credential is open.
 - **Security on remote machines.** Incidents from native machine observations, operator controls through the component's helper, and traffic without an LCM nginx site.
-- **Control dependencies.** Identify the control host and required dependencies such as gateway or storage, so a remote channel cannot bypass same-machine safeguards. A remote Machine does not automatically become a deployable Service host; where software runs is designed separately.
+- **Control dependencies.** Identify the control host and required dependencies such as gateway or storage, so a remote channel cannot bypass same-machine safeguards. Where software runs on a remote machine is designed separately.
 
 ### Deeper machine monitoring and external observation
 
-The local machine type offers limited state and events and a short history. Further work is evaluated on demand:
-
-- **lm-sensors and smartmontools collectors** for temperature, fans and disk health. Verify hardware, driver and permissions first. No auto-probing, driver changes, self-tests or waking sleeping disks.
-- **Netdata or Prometheus.** A Netdata dashboard link or connector, or node_exporter with Prometheus for long-term metrics, chosen to fit the existing environment. LCM does not rebuild a monitoring platform. The Prometheus check queries an API and is separate from an exporter's `/metrics`.
-- **Logs and high-frequency metrics.** Full log search, longer retention, high-frequency metrics and centralized journals belong to dedicated tools. A new LCM integration needs its own contract for source verification, redaction, capacity and alert reliability.
-- **External monitor.** An independent monitor detects an offline LCM or workstation, because a process on the same host cannot alert in real time while the host shuts down. Reliable notification, replay and durable subscriptions need a separate design; the current SSE stream is not a reliable queue.
+Evaluated on demand: lm-sensors and smartmontools collectors for temperature and disk health (no auto-probing or self-tests), a Netdata or Prometheus connector for long-term metrics (LCM does not rebuild a monitoring platform), and an independent monitor that notices an offline LCM or workstation. Full log search and high-frequency metrics belong to dedicated tools.
 
 ### Resource model follow-ups
 
-The unified model and relations exist. The rest is evaluated on actual need:
+Evaluated on actual need:
 
-- **Cross-resource maintenance orchestration.** Order stop and recovery by relations, with explicit failure stop points. Retire, unmanage, stop executing and actual destruction remain different operations.
+- **Cross-resource maintenance orchestration.** Order stop and recovery by relations, with explicit failure stop points.
 - **Group actions beyond services.** Each type first needs repeatable, verifiable operation semantics. Whole-machine power and router reboot stay direct-administrator-only.
-- **New types.** Each is delivered separately on the same document, phase, health and operation contract, without a parallel model.
-
-### Cloud VMs, remote software and other resources
-
-- **Cloud VMs.** Pick a provider by real need and adopt existing VMs first. Confirm account and region scope, stable identity, async tasks, permissions and completion evidence. Create and delete, quota, cost and snapshot restore are scoped separately.
-- **Remote software services.** After remote machine control is stable, define where status, checks, source checkout, build, install, backup and jobs run. Unsupported remote capabilities are refused, never silently run locally.
-- **Independent power channel.** BMC/Redfish or an independent Wake-on-LAN sender needs hardware, network, permission and real off/on evidence. A sent wake packet is not proof of boot. Do not assume the current workstation has these.
-- **Databases.** Add a type only when dedicated maintenance and data-recovery semantics are needed. Clarify instance versus logical database, backup consistency, restore target and overwrite protection.
-- **Storage and backup targets.** Distinguish volume, NAS, snapshot and backup. Define consistency, retention cleanup and safe deletion.
-- **Network devices.** Xiaomi router observation and controlled reboot exist. Other brands, config backup, push and verify, and recovery channels are still to be evaluated. Changes must not cut the controller off; mark such paths with a `controlPath` relation.
-- **Certificates.** Integrate with an existing CA or provider for expiry, renewal, publishing and reload verification. LCM does not build a CA.
-- **Scheduled jobs and resource groups.** First judge whether policies, run-job and labels are enough. Add a type only when an independent identity and lifecycle are really needed.
+- **New types.** Network devices of other brands, databases, storage and backup targets, certificates and an independent power channel (BMC, Wake-on-LAN). Each is delivered separately on the same document, phase, health and operation contract.
 
 ### Not scheduled
 
-Non-systemd Linux control, other operating systems, sleep and hibernate, RTC, OS install and update, provisioning, forced power operations, RBAC and HA each need separate requirements and acceptance. Multi-user authorization, controller ownership, fencing, data storage and the failure model cannot be assumed from the current single-process architecture.
-
-## Later: operations decisions and config collaboration
-
-### SLOs and error budgets
-
-Support availability and latency targets, rolling-window error budgets, console presentation and policy conditions, for example pausing a deployment when the budget is low. First define the computation semantics for missing or stale data and for maintenance periods.
-
-Reuse existing checks and external metric sources; do not grow into a full metrics database or dashboard platform. Acceptance covers window computation and policy behavior when data is insufficient.
+Non-systemd Linux control, other operating systems, sleep and hibernate, RTC, OS install and update, provisioning, forced power operations, RBAC and HA each need separate requirements and acceptance. Multi-user authorization, controller ownership, fencing and the failure model cannot be assumed from the current single-process architecture.
 
 ## Optional: MCP and AI management
 
-Off by default. MCP and AI management must never become a dependency of ordinary machine management or deterministic policy execution.
-
-### Governed MCP tools
-
-First provide read-only, structured, redacted tools to query machines and resources, the timeline, decisions and runs, with complete read-only permission and per-actor activity records. Future write tools must use the same operation, approval, guardrail and audit paths; they cannot become another control channel.
-
-Acceptance: out-of-scope calls are refused, secrets are excluded, operator attribution and operation limits hold. An MCP client cannot get secrets, change permissions or edit the audit log.
-
-### Supervised AI executor
-
-Model execution stays an independent, replaceable worker that supports remote or local providers. It starts in supervised mode, can be fully disabled, and is bounded per round and per day. An AI failure or exhausted quota does not affect ordinary policies.
-
-Conversation is console-first; messaging integrations are added on demand. AI cannot change its own permissions, guardrails, budget or audit, and cannot run irreversible actions. The manual restriction on whole-machine power stays unless redesigned separately.
-
-### Investigation, reporting and proposals
-
-Provide incident investigation with evidence, daily summaries, and operation and policy proposals. New policies are validated and tested first. Once replay exists, attach a decision comparison over a configurable history range before review. If `ai.analyze` becomes part of policies, its output must match a schema and allowed options and still go through ordinary guardrails.
-
-Telemetry text is untrusted input. A session that has read raw logs or alerts needs manual approval for its writes, and scenarios that need only structured data do not receive extra raw text. Redacted model input and output are stored for replay; comparing new models or prompts is run separately and its usage counted.
-
-Writable AI proposals depend on approval, reliable operations, permissions and audit. Policy proposals with replay evidence additionally depend on decision records and simulation. Cross-system delegation and A2A are research candidates until a concrete interoperability need appears.
+Off by default and never a dependency of ordinary management or policy execution. A first step would be read-only, redacted MCP tools with per-actor records; any AI actor stays reserved as an actor kind and goes through the same operation, approval, guardrail and audit paths.
 
 ## Technical debt
 
@@ -118,15 +63,3 @@ Behavior-neutral; handle as needed:
 ## Evaluated, not planned
 
 - **Full privilege isolation of document commands.** The `lcm` account's sudo scope consists only of fixed operations, with no arbitrary root. A separate execution account and a reworked self-deploy would cost a lot for little gain. What a document writer can reach is described in [architecture.md](architecture.md#security-model).
-
-## Requirements to clarify
-
-These are historical requirements to be checked, not confirmed defects, and not prerequisites for other work:
-
-- Module deletion, and the version and redeploy semantics when a Module changes for deployed dependent policies.
-- Trigger state cleanup after a policy is disabled, undeployed, deleted or changed while offline.
-- Permission and execution boundaries of the trigger Git runner and other command execution paths.
-- A policy-level failure handler, and differences between the originally planned and the current behavior of target and label selection.
-- Optional Prometheus metrics exposure, evaluated separately from the current Prometheus health check.
-
-After a gap is confirmed, create a task with acceptance criteria; close those already satisfied.

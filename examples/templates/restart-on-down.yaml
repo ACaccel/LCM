@@ -1,7 +1,12 @@
 # Restart a service when its health turns down and report whether it came
-# back. This simple version has no rate limit: a service that keeps going
-# down is restarted every time; guard nodes for that (stability, budget,
-# circuit breaker) are not built yet.
+# back. A service that goes down again within params.cooldown of the last
+# restart is not restarted: the policy gives up and notifies, so a failing
+# service is not restarted forever. The time of the last restart lives in
+# this policy's state, so instantiate one policy per service.
+#
+# Every outcome ends in a notification: to the Discord webhook that
+# notifySecret names, or through the system notification channels (the
+# destinations of the LCM server configuration) while it is empty.
 #
 # The trigger takes its values when the template is instantiated; every
 # other node reads params.*.
@@ -13,6 +18,7 @@ spec:
   params:
     resource: my-service
     healthTimeout: 5m
+    cooldown: 15m
     notifySecret: ""
   nodes:
     - id: down
@@ -21,7 +27,21 @@ spec:
         kinds: [health.changed]
         resources: ["{{ params.resource }}"]
         statuses: [down]
-      next: { out: [restart] }
+      next: { out: [last_restart] }
+
+    - id: last_restart
+      type: state.get
+      props: { key: lastRestartMs, default: 0 }
+      next: { out: [may_restart], error: [failed] }
+    - id: may_restart
+      type: flow.if
+      props:
+        condition: 'nodes.last_restart.value == 0 || date(trigger.time).UnixMilli() - nodes.last_restart.value >= duration(params.cooldown).Milliseconds()'
+      next: { true: [remember], false: [gave_up], error: [failed] }
+    - id: remember
+      type: state.set
+      props: { key: lastRestartMs, value: "{{ date(trigger.time).UnixMilli() }}" }
+      next: { out: [restart], error: [failed] }
 
     - id: restart
       type: lifecycle.restart
@@ -36,29 +56,43 @@ spec:
         inputs:
           svc: "{{ resource[params.resource] }}"
           since: "{{ nodes.restart.startedMs + nodes.restart.durationMs }}"
-      next: { out: [recovered], timeout: [still_down] }
+      next: { out: [recovered], timeout: [still_down], error: [failed] }
 
     - id: recovered
       type: notify
       props:
-        target: discord
-        optional: true
+        target: "{{ params.notifySecret == '' ? 'system' : 'discord' }}"
         urlSecret: "{{ params.notifySecret }}"
         title: "{{ params.resource }}"
         message: "The service went down, was restarted and is healthy again."
     - id: still_down
       type: notify
       props:
-        target: discord
-        optional: true
+        target: "{{ params.notifySecret == '' ? 'system' : 'discord' }}"
         urlSecret: "{{ params.notifySecret }}"
         title: "{{ params.resource }}"
         message: "The service went down and is still not healthy after a restart."
+    - id: gave_up
+      type: notify
+      props:
+        target: "{{ params.notifySecret == '' ? 'system' : 'discord' }}"
+        urlSecret: "{{ params.notifySecret }}"
+        title: "{{ params.resource }}"
+        message: "The service went down again within {{ params.cooldown }} of the last restart. It is not restarted again; check it by hand."
     - id: restart_failed
       type: notify
       props:
-        target: discord
-        optional: true
+        target: "{{ params.notifySecret == '' ? 'system' : 'discord' }}"
         urlSecret: "{{ params.notifySecret }}"
         title: "{{ params.resource }}"
         message: "The service went down and the restart failed: {{ nodes.restart.message }}"
+    # Any other step failing (a condition that cannot be evaluated) stops
+    # the run; say so.
+    - id: failed
+      type: notify
+      props:
+        target: "{{ params.notifySecret == '' ? 'system' : 'discord' }}"
+        urlSecret: "{{ params.notifySecret }}"
+        title: "{{ params.resource }}"
+        message: "A step of the policy failed unexpectedly and the run stopped. Open the run in the console."
+        status: failed

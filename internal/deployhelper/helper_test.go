@@ -49,6 +49,8 @@ type env struct {
 	// restart after a failure.
 	activeState string
 	stopStuck   bool
+	// journal, when set, answers journalctl with its output and exit status.
+	journal func(c execx.Cmd) (string, int)
 	// workerWrap, when set, runs in place of the backup worker: it gets the
 	// worker's mode and a function that runs the real one.
 	workerWrap func(mode string, run func() (string, int)) (string, int)
@@ -216,6 +218,11 @@ func (e *env) handle(c execx.Cmd) (execx.Result, error) {
 		return result(migrate(c.Argv[i+1:]))
 	}
 	switch c.Argv[0] {
+	case journalctl:
+		if e.journal == nil {
+			return result(noEntries+"\n", 0)
+		}
+		return result(e.journal(c))
 	case hostsetup.Nginx:
 		return result("nginx: [emerg] test failure\n", e.nginxTest)
 	case systemdAnalyze:

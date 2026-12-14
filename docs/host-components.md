@@ -142,6 +142,22 @@ A granted group must be a dedicated, dynamically allocated system group (`groupa
 - A service removed from `services` is reported by `apply` when the account (or build account) `apply` created for it still exists (comment `LCM service <name>` or `LCM build <name>`). A root-owned `/opt/<name>/releases` of another deploy tool is not reported.
 - Its account, directories, releases and unit are kept. Its stored route options (`/var/lib/lcm-ingress/routes/<name>.json`) are removed so that a service granted again starts without them. LCM also removes the options of a service it unmanages, through the helper, while the service is still granted.
 
+### Journal grants
+
+The deploy helper's `output` operation reads the journal for the console's [service output](services.md#service-output). It only reads, changes nothing and is not recorded in the ledger.
+
+- For a managed service it reads the units the helper wrote for that service (all instances together unless one is named). The service's `services.<name>` entry is the grant.
+- For a plain systemd unit LCM does not deploy, `components.journal` in `host.json` lists the system units that may be read, at most 32, each a unit name such as `app.service`, `app.socket`, `app.timer` or `app.target`. `lcm.service` and units starting with `lcm-` are refused. The list needs `components.deploy`.
+- Add or remove a unit with `lcm host journal`, never by hand:
+
+```sh
+sudo bin/lcm host journal app.service [--check]
+sudo bin/lcm host journal --remove app.service [--check]
+```
+
+  It validates the whole configuration, rewrites `host.json` atomically keeping everything else, and refuses while the installed helper is older than this build (run `sudo bin/lcm host apply` first). `--check` changes nothing and exits 3 while a change is pending.
+- The helper runs `journalctl -u <unit> -n N -o short-iso --no-pager` from `/` with a fixed environment and 30 seconds, with nothing from the request but the unit and the line count. It removes control characters, cuts long lines and the total, and never writes the text to its own logs. There is no general journal rule for `lcm`.
+
 ### Build
 
 `build` copies the checkout without its `.git` directory. Builds get the commit as `LCM_COMMIT` and must not rely on git metadata. The checkout's `HEAD` must be the requested commit, read from `.git` without running git as root.

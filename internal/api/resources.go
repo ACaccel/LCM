@@ -1119,6 +1119,10 @@ type backupDTO struct {
 	PrunedAt       *time.Time           `json:"prunedAt"`
 	// Restorable: the set exists and can be the target of a restore.
 	Restorable bool `json:"restorable"`
+	// CopyState is the outcome of the second copy of a self backup: empty
+	// when none was configured, copied or failed.
+	CopyState string `json:"copyState"`
+	CopyError string `json:"copyError"`
 }
 
 func toBackupDTO(b catalog.BackupRecord) backupDTO {
@@ -1130,7 +1134,35 @@ func toBackupDTO(b catalog.BackupRecord) backupDTO {
 		ID: b.ID, Resource: b.Resource, Kind: b.Kind, BackupID: b.BackupID, StartedAt: b.StartedAt, FinishedAt: optTime(b.FinishedAt),
 		Outcome: b.Outcome, Size: b.Size, Sources: sources, ManifestSHA256: b.ManifestSHA256, Skipped: b.Skipped,
 		Actor: toActorDTO(b.Actor), RunID: b.RunID, Error: b.Error, PrunedAt: optTime(b.PrunedAt), Restorable: b.Restorable(),
+		CopyState: b.CopyState, CopyError: b.CopyError,
 	}
+}
+
+// selfBackupsLimit is how many records of LCM's own backups the console
+// lists: more than the longest retention keeps on disk (366 days).
+const selfBackupsLimit = 400
+
+type selfBackupsDTO struct {
+	// Enabled is false when LCM_SELF_BACKUP_KEEP turned the backups off.
+	Enabled bool `json:"enabled"`
+	// CopyDir is the second location, empty when none is configured.
+	CopyDir string      `json:"copyDir"`
+	Items   []backupDTO `json:"items"`
+}
+
+// handleSelfBackups lists the backups of LCM's own database and secrets,
+// newest first, with the state of their second copy.
+func (s *Server) handleSelfBackups(w http.ResponseWriter, r *http.Request) {
+	recs, err := s.catalog.SelfBackups(r.Context(), selfBackupsLimit)
+	if err != nil {
+		s.fail(w, r, err, nil)
+		return
+	}
+	out := selfBackupsDTO{Enabled: s.selfBackup, CopyDir: s.selfBackupCopy, Items: make([]backupDTO, 0, len(recs))}
+	for _, b := range recs {
+		out.Items = append(out.Items, toBackupDTO(b))
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) listTimeline(w http.ResponseWriter, r *http.Request, name string) {

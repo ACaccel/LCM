@@ -518,10 +518,33 @@ Checks apply to every resource type with the same rules. LCM polls every check i
 
 ### Alerts from other monitors
 
-`POST /api/v1/hooks/alerts/{source}` accepts Alertmanager, Uptime Kuma, Gatus and a generic JSON format (the payloads are parsed in `internal/monitor/alert`). Use an `ingest` token for these senders.
+`POST /api/v1/hooks/alerts/{source}` accepts Alertmanager and a generic JSON format (the payloads are parsed in `internal/monitor/alert`). Use an `ingest` token for these senders.
 
 - The alert's resource comes from the first alert label listed in `LCM_ALERT_RESOURCE_LABELS` (default `lcm_resource`, `resource`, `lcm_service`, `service`). Any resource type can receive alerts.
 - Firing alerts show on the resource and become `alert` signals that policies can react to.
+
+## Service output
+
+The console can show the last lines a local service printed itself, for finding out why a check fails. It is read on demand, never followed, and holds nothing but the text.
+
+| Runtime | Source | Read with |
+|---|---|---|
+| `systemd`, `user` scope | `journal` | `journalctl --user -u <unit> -n N -o short-iso --no-pager` as the `lcm` account |
+| `systemd`, `system` scope | `journal` | The deploy helper, for a unit listed in `components.journal` |
+| `docker` | `docker` | `docker logs --tail N --timestamps <container>` |
+| `compose` | `compose` | `docker compose -p <project> -f <file> logs --no-color --tail N --timestamps` |
+| `managed` with a process | `journal` | The deploy helper, for the service's units (every instance together unless one is named) |
+| `command`, `external`, static content | none | Refused: LCM has no output of its own to read |
+
+- `GET /api/v1/resources/{resource}/output?lines=N[&instance=NAME]` ([api.md](api.md#resources-and-operations)) needs an admin token. `lines` is 1 to 500 (default 200). The answer is `source`, `lines` and `truncated`; a line has the source's own timestamp where the source writes one.
+- The answer is bounded: a line is cut at 2000 bytes, all lines together at 96 KiB (the oldest lines go first) and a read runs for at most 30 seconds. Control characters and escape sequences are removed. `truncated` says that anything was cut or left out. There is no follow mode and no time-range search.
+- The text is the service's own and is shown unfiltered; it may hold secrets. LCM does not store it and does not write it to its logs, errors or audit entries. The audit log records `service.output` with who read which resource, how many lines were asked for and returned, and the source.
+- The names given to the commands come only from the validated runtime configuration; a document cannot add arguments.
+- Docker and the user-scope journal need no grant beyond what the resource already has: the `lcm` account in the `docker` group, or the user's own units ([resources.md](resources.md#management-items), item `output`).
+- A system-scope unit LCM does not deploy needs a root grant, because a plain journal read is not allowed for `lcm`. `sudo bin/lcm host journal <unit>` lists the unit in `components.journal` ([host-components.md](host-components.md#journal-grants)). Without it the read answers 409 with that command, and the resource's *Config* tab shows the item *Read service output* as waiting with the same command.
+- A managed service needs nothing more than its `run` grant.
+
+The console shows the block on the *Records* tab of a service and links to it from the failing checks of the overview ([console.md](console.md#records-tab)). When a check fails, read the output first, then see [operations.md](operations.md#troubleshooting).
 
 ## Timeline
 

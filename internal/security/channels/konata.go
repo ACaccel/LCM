@@ -29,6 +29,14 @@ func (k *konata) Send(ctx context.Context, i security.Incident) error {
 	if i.State == "resolved" || i.State == "ended" {
 		status = "succeeded"
 	}
+	if i.IsSystem() {
+		// A system notice has no machine or incident state to show.
+		_, err := notify.SendKonata(ctx, k.deps.notify(), k.deps.Clock, k.url, k.tokenSecret, i.ID, notify.KonataMessage{
+			Title:   "LCM: " + security.Title(i.Source, i.Fingerprint, i.Service, i.Severity, i.Summary).Message,
+			Summary: i.Summary, Status: status, OccurredAt: i.ObservedAt,
+		})
+		return err
+	}
 	_, err := notify.SendKonata(ctx, k.deps.notify(), k.deps.Clock, k.url, k.tokenSecret, i.ID, notify.KonataMessage{
 		Title:   "LCM security: " + security.Title(i.Source, i.Fingerprint, i.Service, i.Severity, i.Summary).Message,
 		Summary: i.State + " | Machine " + i.MachineID + " | " + i.Service + " | " + i.Summary,

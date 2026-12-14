@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PolicySummary, RunNode, RunSummary } from "../api/types";
 import { s } from "../strings";
-import { byAttention, firstWaitingNode, notificationText, policyStanding, policyTargets, splitSteps, stepState, triggerText, triggeredBy, triggersText, whenLabel } from "./automation";
+import { activeRunCounts, byAttention, firstWaitingNode, notificationText, policyStanding, policyTargets, splitSteps, stepState, triggerText, triggeredBy, triggersText, whenLabel } from "./automation";
 
 describe("trigger text", () => {
   it("says in plain words what starts a policy", () => {
@@ -114,5 +114,16 @@ describe("waiting step", () => {
   it("shows a waiting step as not started and a retrying one as running", () => {
     expect(stepState("suspended")).toBe("pending");
     expect(stepState("retrying")).toBe("running");
+  });
+});
+
+describe("activeRunCounts", () => {
+  it("counts executing runs as running and every other open run as waiting", () => {
+    expect(activeRunCounts(3, [{ status: "running" }, { status: "suspended" }, { status: "queued" }])).toEqual({ running: 1, waiting: 2 });
+  });
+
+  it("counts open runs beyond the loaded page as waiting and never goes negative", () => {
+    expect(activeRunCounts(60, [{ status: "running" }])).toEqual({ running: 1, waiting: 59 });
+    expect(activeRunCounts(0, [{ status: "running" }])).toEqual({ running: 1, waiting: 0 });
   });
 });

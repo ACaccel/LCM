@@ -397,3 +397,9 @@ button.sec-fold-line:hover {
 .sec-side .sec-tech {
   grid-template-columns: minmax(0, 1fr);
 }
+
+/* The counters of the notification queue sit side by side; a failed or dropped one is a coloured badge. */
+.sec-queue-item {
+  display: inline-block;
+  margin-right: var(--space-3);
+}

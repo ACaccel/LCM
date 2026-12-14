@@ -196,6 +196,29 @@ func (s *Service) Login(ctx context.Context, username, password string, details 
 	return token, expires, user, nil
 }
 
+// CheckPassword reports whether password is the current password of the user
+// with the given id, without opening a session. Sensitive actions use it to
+// ask a logged-in user for the password again. It changes nothing; counting
+// failures is the caller's job. A mismatch is (false, nil).
+func (s *Service) CheckPassword(ctx context.Context, userID int64, password string) (bool, error) {
+	var hash string
+	err := s.db.Reader().QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = ?`, userID).Scan(&hash)
+	known := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, fmt.Errorf("auth: look up user: %w", err)
+	}
+	if !known {
+		if hash, err = s.dummy(); err != nil {
+			return false, err
+		}
+	}
+	ok, err := VerifyPassword(password, hash)
+	if err != nil {
+		return false, fmt.Errorf("auth: verify password: %w", err)
+	}
+	return known && ok, nil
+}
+
 // Session resolves a session token to its user.
 func (s *Service) Session(ctx context.Context, token string) (User, error) {
 	u, _, err := s.SessionExpiry(ctx, token)

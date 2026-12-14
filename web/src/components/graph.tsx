@@ -7,12 +7,13 @@ import {
   Position as HandlePosition,
   ReactFlow,
   ReactFlowProvider,
+  useNodesInitialized,
   useReactFlow,
 } from "@xyflow/react";
 import { applyNodeChanges } from "@xyflow/react";
 import type { Connection, Edge, Node, NodeChange, NodeProps } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent } from "react";
 import type { NodeStatus, NodeType } from "../api/types";
 import { nodeStatusView } from "../lib/status";
@@ -146,6 +147,28 @@ function GraphInner(props: GraphProps) {
   const { model, schemas, positions, selected, onSelect, issuesByNode, statusById, takenEdges } = props;
   const editable = !!props.onMove;
   const rf = useReactFlow();
+  const wrap = useRef<HTMLDivElement>(null);
+  const moved = useRef(false);
+  const measured = useNodesInitialized();
+  const fitMinZoom = props.fitMinZoom ?? FIT_MIN_ZOOM;
+
+  // The built-in `fitView` runs once, on the first frame, when the canvas may still be laid out at another size
+  // or show fewer nodes than the document has. Fit again whenever the nodes become measured or the canvas is
+  // resized, until the user pans or zooms (a user gesture carries an event; a fit does not).
+  const fit = useCallback(() => {
+    if (!moved.current) void rf.fitView({ padding: 0.15, minZoom: fitMinZoom, maxZoom: 1 });
+  }, [rf, fitMinZoom]);
+  const nodeCount = props.model.nodes.length;
+  useEffect(() => {
+    if (measured) fit();
+  }, [measured, nodeCount, fit]);
+  useEffect(() => {
+    const el = wrap.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => fit());
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [fit]);
 
   const derived = useMemo<GraphNode[]>(
     () =>
@@ -245,7 +268,7 @@ function GraphInner(props: GraphProps) {
 
   const many = model.nodes.length > 60;
   return (
-    <div className="graph-wrap" onDragOver={onDragOver} onDrop={onDrop}>
+    <div className="graph-wrap" ref={wrap} onDragOver={onDragOver} onDrop={onDrop}>
       <ReactFlow<GraphNode>
         nodes={nodes}
         edges={edges}
@@ -253,6 +276,9 @@ function GraphInner(props: GraphProps) {
         onNodesChange={onNodesChange}
         onNodeDragStop={commitDrag}
         onConnect={onConnect}
+        onMoveStart={(event) => {
+          if (event) moved.current = true;
+        }}
         onNodeClick={(_, n) => onSelect?.(n.id)}
         onPaneClick={() => onSelect?.(null)}
         onDelete={({ nodes: ns, edges: es }) =>
@@ -267,8 +293,8 @@ function GraphInner(props: GraphProps) {
         elementsSelectable
         onlyRenderVisibleElements={many}
         fitView
-        fitViewOptions={{ padding: 0.15, minZoom: props.fitMinZoom ?? FIT_MIN_ZOOM, maxZoom: 1 }}
-        minZoom={Math.min(0.25, props.fitMinZoom ?? 0.25)}
+        fitViewOptions={{ padding: 0.15, minZoom: fitMinZoom, maxZoom: 1 }}
+        minZoom={Math.min(0.25, fitMinZoom)}
         maxZoom={2}
         colorMode="dark"
         ariaLabelConfig={canvasAriaLabels}

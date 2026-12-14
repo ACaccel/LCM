@@ -2,7 +2,7 @@ export { CategoryAxis, TimeAxis, ValueAxis } from "./axes";
 export { useChartScale } from "./context";
 export type { ChartScale } from "./context";
 export { ChartFrame } from "./frame";
-export { fmtBytes, fmtCelsius, fmtCount, fmtMs, fmtPercent, fmtRate } from "./format";
+export { MIN_LATENCY_RANGE_MS, fmtBytes, fmtCelsius, fmtCount, fmtMs, fmtPercent, fmtRate } from "./format";
 export { ChartKey } from "./legend";
 export { TimeSeriesChart } from "./time-series";
 export type { ThresholdSpec, TimeSeriesSpec } from "./time-series";

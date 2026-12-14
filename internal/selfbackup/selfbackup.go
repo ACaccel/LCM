@@ -8,9 +8,11 @@
 // Layout of <dir>/<id>/ (mode 0700, id is the UTC time and eight hex
 // digits): lcm.db, secrets/<name> (mode 0600) and manifest.json with the
 // size and SHA-256 of every file. A backup is written to <id>.tmp and
-// renamed when complete. There is no restore operation: a running server
-// cannot replace its own database; docs/operations.md describes the manual
-// procedure.
+// renamed when complete. A running server cannot replace its own database,
+// so restoring is the offline command lcm admin restore (restore.go).
+//
+// With CopyDir set, each backup is copied there as well (copy.go) and the
+// outcome is kept on the backup's record.
 package selfbackup
 
 import (
@@ -61,6 +63,7 @@ var idPattern = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}$`)
 type Recorder interface {
 	AddBackup(ctx context.Context, r catalog.BackupRecord) (int64, error)
 	MarkBackupsPruned(ctx context.Context, name string, ids []string) error
+	SetBackupCopy(ctx context.Context, id int64, state, copyErr string) error
 	LastSelfBackup(ctx context.Context, name string) (time.Time, error)
 }
 
@@ -73,6 +76,11 @@ type Config struct {
 	Dir string
 	// SecretsDir holds the secret files to copy; it may not exist.
 	SecretsDir string
+	// CopyDir, when not empty, is an absolute directory that receives a
+	// copy of every backup and keeps the same number of days. It must
+	// exist when a backup is made; it is never created, because a missing
+	// mount point would otherwise be filled on the wrong disk.
+	CopyDir string
 	// Keep is how many UTC days keep their newest backup.
 	Keep int
 	// MinInterval is the shortest time between two backups; Run does
@@ -98,6 +106,8 @@ func New(cfg Config) (*Backuper, error) {
 		return nil, fmt.Errorf("selfbackup: Dir %q must be a clean absolute path", cfg.Dir)
 	case cfg.Keep < 1:
 		return nil, errors.New("selfbackup: Keep must be at least 1")
+	case cfg.CopyDir != "" && (!filepath.IsAbs(cfg.CopyDir) || filepath.Clean(cfg.CopyDir) != cfg.CopyDir):
+		return nil, fmt.Errorf("selfbackup: CopyDir %q must be a clean absolute path", cfg.CopyDir)
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = clock.Real()
@@ -128,6 +138,11 @@ type Result struct {
 	Size           int64
 	ManifestSHA256 string
 	Pruned         []string
+	// RecordID is the row of the backup's record.
+	RecordID int64
+	// CopyErr is why the second copy failed; nil when it was made or none
+	// is configured. A failed copy does not fail the backup.
+	CopyErr error
 }
 
 // ErrTooSoon is returned by Run when the last backup is younger than
@@ -151,6 +166,13 @@ func (b *Backuper) Run(ctx context.Context) (Result, error) {
 	}
 	res, err := b.backup(ctx, now)
 	outcome, details := audit.OutcomeOK, map[string]any{"backupId": res.BackupID, "size": res.Size}
+	if err == nil && b.cfg.CopyDir != "" {
+		b.finishCopy(ctx, &res)
+		details["copy"] = "copied"
+		if res.CopyErr != nil {
+			details["copy"], details["copyError"] = "failed", res.CopyErr.Error()
+		}
+	}
 	if err != nil {
 		outcome, details["error"] = audit.OutcomeError, err.Error()
 		rec := catalog.BackupRecord{Resource: Resource, Kind: catalog.BackupKindSelf, StartedAt: now, Outcome: catalog.OutcomeFailed,
@@ -170,6 +192,22 @@ func (b *Backuper) Run(ctx context.Context) (Result, error) {
 		b.cfg.Log.Warn("prune self backups failed", "error", err)
 	}
 	return res, nil
+}
+
+// finishCopy makes the second copy of the backup res and records how it went.
+func (b *Backuper) finishCopy(ctx context.Context, res *Result) {
+	if b.cfg.CopyDir == "" {
+		return
+	}
+	res.CopyErr = b.copyBackup(res.BackupID)
+	state, msg := catalog.CopyCopied, ""
+	if res.CopyErr != nil {
+		state, msg = catalog.CopyFailed, res.CopyErr.Error()
+		b.cfg.Log.Warn("copy self backup failed", "backup", res.BackupID, "dir", b.cfg.CopyDir, "error", res.CopyErr)
+	}
+	if err := b.cfg.Recorder.SetBackupCopy(ctx, res.RecordID, state, msg); err != nil {
+		b.cfg.Log.Error("record self backup copy failed", "error", err)
+	}
 }
 
 var systemActor = auth.Actor{Kind: auth.KindSystem, ID: "lcm", Name: "lcm"}
@@ -264,7 +302,7 @@ func (b *Backuper) backup(ctx context.Context, now time.Time) (res Result, err e
 		Size: res.Size, ManifestSHA256: res.ManifestSHA256, Actor: systemActor,
 		Sources: []model.BackupSource{{Type: model.BackupSQLite, Path: dbName}, {Type: model.BackupFiles, Path: secretsName}},
 	}
-	if _, err := b.cfg.Recorder.AddBackup(ctx, rec); err != nil {
+	if res.RecordID, err = b.cfg.Recorder.AddBackup(ctx, rec); err != nil {
 		return res, fmt.Errorf("the backup %s was made, but recording it failed: %w", id, err)
 	}
 	return res, nil
@@ -369,11 +407,24 @@ func (b *Backuper) copySecrets(tmp string) ([]manifestFile, error) {
 	return files, nil
 }
 
-// prune keeps the newest backup of each of the last Keep days, and always
+// prune applies the retention to the backup directory and marks what it
+// removed as pruned on the records.
+func (b *Backuper) prune(ctx context.Context) ([]string, error) {
+	removed, err := pruneDir(b.cfg.Dir, b.cfg.Keep)
+	if err != nil {
+		return removed, err
+	}
+	if err := b.cfg.Recorder.MarkBackupsPruned(ctx, Resource, removed); err != nil {
+		return removed, err
+	}
+	return removed, nil
+}
+
+// pruneDir keeps the newest backup of each of the last keep days, and always
 // the newest. Directories that are not backups are left alone, apart from
 // the leftovers of backups that did not finish.
-func (b *Backuper) prune(ctx context.Context) ([]string, error) {
-	entries, err := os.ReadDir(b.cfg.Dir)
+func pruneDir(dir string, keep int) ([]string, error) {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -384,35 +435,32 @@ func (b *Backuper) prune(ctx context.Context) ([]string, error) {
 		case e.IsDir() && idPattern.MatchString(name):
 			ids = append(ids, name)
 		case e.IsDir() && strings.HasSuffix(name, tmpSuffix) && idPattern.MatchString(strings.TrimSuffix(name, tmpSuffix)):
-			if err := os.RemoveAll(filepath.Join(b.cfg.Dir, name)); err != nil {
+			if err := os.RemoveAll(filepath.Join(dir, name)); err != nil {
 				return nil, err
 			}
 		}
 	}
 	slices.Sort(ids)
 	slices.Reverse(ids) // newest first: the names start with the UTC time
-	keep, days := map[string]bool{}, map[string]bool{}
+	kept, days := map[string]bool{}, map[string]bool{}
 	for i, id := range ids {
 		day := id[:8]
-		if i == 0 || (!days[day] && len(days) < b.cfg.Keep) {
-			keep[id] = true
+		if i == 0 || (!days[day] && len(days) < keep) {
+			kept[id] = true
 		}
-		if keep[id] {
+		if kept[id] {
 			days[day] = true
 		}
 	}
 	var removed []string
 	for _, id := range ids {
-		if keep[id] {
+		if kept[id] {
 			continue
 		}
-		if err := os.RemoveAll(filepath.Join(b.cfg.Dir, id)); err != nil {
+		if err := os.RemoveAll(filepath.Join(dir, id)); err != nil {
 			return removed, err
 		}
 		removed = append(removed, id)
-	}
-	if err := b.cfg.Recorder.MarkBackupsPruned(ctx, Resource, removed); err != nil {
-		return removed, err
 	}
 	return removed, nil
 }

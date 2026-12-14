@@ -2,6 +2,7 @@ package security
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -89,13 +90,9 @@ func TestFilteredTrafficQueriesCompleteWindowsAndCursor(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rows, err := f.m.TrafficFiltered(f.ctx, TrafficFilter{}, 0, 1)
-	if err != nil || len(rows) != 1 || rows[0].Requests != 30 {
-		t.Fatalf("first page: %+v %v", rows, err)
-	}
-	rows, err = f.m.TrafficFiltered(f.ctx, TrafficFilter{}, rows[0].ID, 1)
-	if err != nil || len(rows) != 1 || rows[0].Requests != 20 {
-		t.Fatalf("second page: %+v %v", rows, err)
+	rows, err := trafficRows(f, TrafficFilter{})
+	if err != nil || len(rows) != 3 || rows[0].Requests != 30 || rows[1].Requests != 20 {
+		t.Fatalf("newest first: %+v %v", rows, err)
 	}
 	for name, test := range map[string]struct {
 		filter TrafficFilter
@@ -108,7 +105,7 @@ func TestFilteredTrafficQueriesCompleteWindowsAndCursor(t *testing.T) {
 		"literal machine":        {TrafficFilter{MachineID: "machine-a' OR 1=1--"}, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := f.m.TrafficFiltered(f.ctx, test.filter, 0, 50)
+			got, err := trafficRows(f, test.filter)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -150,16 +147,40 @@ func TestFilteredQueriesRejectInvalidInput(t *testing.T) {
 		if _, err := f.m.ListFiltered(f.ctx, IncidentFilter{}, query.before, query.limit); err == nil {
 			t.Fatalf("accepted incident page %+v", query)
 		}
-		if _, err := f.m.TrafficFiltered(f.ctx, TrafficFilter{}, query.before, query.limit); err == nil {
-			t.Fatalf("accepted traffic page %+v", query)
-		}
 	}
 	for _, filter := range []TrafficFilter{{Category: "raw"}, {Service: "UPPER"}, {From: now, To: now.Add(-time.Second)}} {
-		if _, err := f.m.TrafficFiltered(f.ctx, filter, 0, 5); err == nil {
+		if _, err := f.m.TrafficSeries(f.ctx, filter, 60); err == nil {
 			t.Fatalf("accepted traffic filter %+v", filter)
 		}
 	}
 	if _, err := f.m.IncidentByID(f.ctx, ""); err == nil {
 		t.Fatal("accepted empty incident id")
 	}
+}
+
+// trafficRows reads the stored traffic windows that match filter, newest
+// receipt first, straight from the table.
+func trafficRows(f *fixture, filter TrafficFilter) ([]TrafficRecord, error) {
+	if err := filter.validate(); err != nil {
+		return nil, err
+	}
+	where, args := trafficFilterSQL(filter)
+	rows, err := f.cfg.DB.Reader().QueryContext(f.ctx, `SELECT id,body FROM security_traffic WHERE `+strings.Join(where, " AND ")+` ORDER BY id DESC`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []TrafficRecord{}
+	for rows.Next() {
+		var record TrafficRecord
+		var body string
+		if err := rows.Scan(&record.ID, &body); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(body), &record.Traffic); err != nil {
+			return nil, err
+		}
+		out = append(out, record)
+	}
+	return out, rows.Err()
 }

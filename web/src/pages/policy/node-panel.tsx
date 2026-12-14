@@ -8,6 +8,7 @@ import type { MappedIssue } from "../../policy/issues";
 import type { ModelNode, PolicyModel } from "../../policy/model";
 import { formatAny, parseAny } from "../../policy/values";
 import { s } from "../../strings";
+import { Banner } from "../../components/banner";
 
 type Apply = (edit: (text: string) => string) => void;
 
@@ -69,6 +70,7 @@ export function NodePanel({
   apply,
   onRename,
   onDelete,
+  secretNames,
 }: {
   node: ModelNode;
   schema: NodeType | undefined;
@@ -77,6 +79,8 @@ export function NodePanel({
   apply: Apply;
   onRename: (from: string, to: string) => void;
   onDelete: () => void;
+  /** The names of the secrets that exist, offered by props that name one. */
+  secretNames?: readonly string[];
 }) {
   const [renameError, setRenameError] = useState("");
   const rename = (to: string) => {
@@ -100,10 +104,10 @@ export function NodePanel({
         </button>
       </div>
       {issues.length > 0 && (
-        <div className="banner error" role="alert">
+        <Banner tone="bad">
           {s.editor.nodeIssues}
           <IssueList issues={issues.map((m) => m.issue)} />
-        </div>
+        </Banner>
       )}
       <div className="field">
         <label htmlFor="np-id">{s.editor.nodeId}</label>
@@ -118,10 +122,10 @@ export function NodePanel({
       </div>
       <h3 className="node-prop-heading">{s.editor.props}</h3>
       {docs ? (
-        <PropsForm schema={docs} value={node.props} issues={issues} idPrefix={`np-${node.index}`} onChange={(next) => apply((t) => setProps(t, node.id, next))} />
+        <PropsForm schema={docs} value={node.props} issues={issues} idPrefix={`np-${node.index}`} secretNames={secretNames} onChange={(next) => apply((t) => setProps(t, node.id, next))} />
       ) : (
         <>
-          <div className="banner warn">{s.editor.unknownType}</div>
+          <Banner tone="warn">{s.editor.unknownType}</Banner>
           <RawProps node={node} apply={apply} />
         </>
       )}
@@ -174,10 +178,10 @@ export function PolicySettings({ model, spec, apply, issues }: { model: PolicyMo
         <dd>{model.name}</dd>
       </dl>
       {issues.length > 0 && (
-        <div className="banner error" role="alert">
+        <Banner tone="bad">
           {s.editor.docIssues}
           <IssueList issues={issues.map((m) => m.issue)} />
-        </div>
+        </Banner>
       )}
       <div className="row top">
         <div className="field fill">

@@ -110,6 +110,26 @@
   font-size: 12px;
 }
 
+/* A component's health word: text without a dot, coloured only when it is ok, a warning or a problem. */
+.health-word {
+  font-weight: 600;
+  font-size: 13px;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.health-word.ok {
+  color: var(--ok);
+}
+
+.health-word.warn {
+  color: var(--warn);
+}
+
+.health-word.bad {
+  color: var(--bad);
+}
+
 .status-pill {
   padding: 2px 10px;
   border-radius: 12px;
@@ -444,6 +464,16 @@
   margin: 0;
 }
 
+.ui-banner ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+/* Inside a stack the gap spaces the banner already. */
+.stack > .ui-banner {
+  margin-bottom: 0;
+}
+
 .ui-banner-acts {
   display: flex;
   gap: var(--space-2);
@@ -458,6 +488,11 @@
 .ui-banner.warn {
   background: var(--warn-bg);
   border-color: rgb(227 163 44 / 0.4);
+}
+
+.ui-banner.ok {
+  background: var(--ok-bg);
+  border-color: rgb(63 185 80 / 0.4);
 }
 
 .ui-banner.info {

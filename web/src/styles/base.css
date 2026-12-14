@@ -395,34 +395,6 @@ input[type="checkbox"] {
   font-size: 12px;
 }
 
-.banner {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 8px 12px;
-  font-size: 13px;
-  background: var(--surface);
-}
-
-.banner.error {
-  border-color: color-mix(in srgb, var(--bad) 60%, var(--border));
-  background: color-mix(in srgb, var(--bad) 9%, var(--surface));
-}
-
-.banner.warn {
-  border-color: color-mix(in srgb, var(--warn) 60%, var(--border));
-  background: color-mix(in srgb, var(--warn) 9%, var(--surface));
-}
-
-.banner.ok {
-  border-color: color-mix(in srgb, var(--ok) 60%, var(--border));
-  background: color-mix(in srgb, var(--ok) 9%, var(--surface));
-}
-
-.banner ul {
-  margin: 4px 0 0;
-  padding-left: 18px;
-}
-
 .empty {
   color: var(--muted);
   padding: 24px 0;

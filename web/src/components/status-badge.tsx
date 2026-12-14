@@ -43,3 +43,16 @@ export function StatusBadge({ label, pill, title, ...source }: StatusBadgeProps)
     </span>
   );
 }
+
+/**
+ * The health word of a component (a protection, an installed helper file): a different kind of label from the
+ * five states of an object, so it has no dot. It is plain text; only a problem, a warning and a working
+ * component take a colour, every other word stays neutral.
+ */
+export function HealthWord({ tone, label, title }: { tone: StatusTone; label: ReactNode; title?: string }) {
+  return (
+    <span className={`health-word ${tone}`} title={title}>
+      {label}
+    </span>
+  );
+}

@@ -22,12 +22,13 @@ const usage = `Usage: lcm <command> [flags]
 Commands:
   serve                       Run the HTTP server
   admin set-password          Create the admin user or change its password
+  admin backups               List LCM's own backups and whether they verify
+  admin restore <id|path>     Restore LCM's database and secrets from a backup (server stopped)
   token create --name <name>  Create an API token (shown once)
   token list                  List API tokens
   token revoke <id>           Revoke an API token
   version                     Print version information
   storage-schema [--data-dir] Print the supported storage version (or the database's)
-  convert -f <file|dir>       Print lcm/v1 documents converted to lcm/v2 (offline)
   host init --operator <user> [--deploy] [--backup-dir D] [--runtime N=D]
                               Write the host configuration /etc/lcm/host.json (root)
   host apply [--check]        Install or converge LCM's host components (root)
@@ -40,6 +41,9 @@ Commands:
                               --instance NAME[:PORT] (instead of --port),
                               --instance-group NAME=GROUP, --group G,
                               --after UNIT, --wants UNIT (repeatable)
+  host journal [--remove] <unit> [--check]
+                              Let the console read the recent journal lines of a
+                              system unit LCM does not deploy (root)
   host status                 Compare installed host files with this build
   host cert issue             Obtain the ingress domain's first certificate (root)
   host ingress revert         Remove the ingress site, enable the adopted one (root; --check)
@@ -145,8 +149,6 @@ func (a *app) dispatch(ctx context.Context, args []string) error {
 		return a.storageSchema(ctx, rest)
 	case "serve":
 		return a.serve(ctx, rest)
-	case "convert":
-		return a.convert(ctx, rest)
 	case "admin":
 		return a.admin(ctx, rest)
 	case "token":

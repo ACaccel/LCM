@@ -8,7 +8,7 @@ import { Card } from "../../components/card";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import { Fold } from "../../components/fold";
 import { SettingRow } from "../../components/setting-row";
-import { StatusBadge } from "../../components/status-badge";
+import { HealthWord, StatusBadge } from "../../components/status-badge";
 import { Time } from "../../components/time";
 import { Field } from "../../components/ui";
 import { s, sec, secLabels } from "../../strings";
@@ -78,7 +78,7 @@ export function CollectionBanner({ host }: { host: HostStatus }) {
 /** A protection component: what it does, whether it works, and its settings. */
 function Protection({ title, about, conclusion, children }: { title: string; about: string; conclusion: Conclusion; children: ReactNode }) {
   return (
-    <Card title={title} right={<StatusBadge tone={conclusion.tone} label={conclusion.word} />} flush>
+    <Card title={title} right={<HealthWord tone={conclusion.tone} label={conclusion.word} />} flush>
       <p className="muted small sec-pad sec-about">{about}</p>
       {conclusion.help && <p className="muted small sec-pad">{conclusion.help}</p>}
       {children}

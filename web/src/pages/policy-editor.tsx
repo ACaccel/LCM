@@ -3,7 +3,7 @@ import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { ApiError, client, isApiError, unwrap, yamlBody } from "../api/client";
-import { modulesQuery, nodeTypesQuery, policyQuery, policyVersionQuery, qk, runQuery } from "../api/queries";
+import { modulesQuery, nodeTypesQuery, policyQuery, policyVersionQuery, qk, runQuery, secretsQuery } from "../api/queries";
 import type { Issue, PolicyDetail, ValidationResult } from "../api/types";
 import { Banner } from "../components/banner";
 import { ConfirmDialog } from "../components/confirm-dialog";
@@ -155,6 +155,7 @@ function EditorBody({ name, init }: { name: string; init: Init }) {
   const types = useQuery(nodeTypesQuery());
   // Warm the module list so module nodes validate without a later request.
   useQuery(modulesQuery());
+  const secrets = useQuery(secretsQuery());
   const detail = useQuery({ ...policyQuery(name), retry: false });
   const pause = usePolicyPause();
 
@@ -426,6 +427,7 @@ function EditorBody({ name, init }: { name: string; init: Init }) {
                   apply={apply}
                   onRename={(from, to) => setSelected((cur) => (cur === from ? to : cur))}
                   onDelete={() => deleteElements([selectedNode.id], [])}
+                  secretNames={secrets.data?.filter((x) => x.state !== "missing").map((x) => x.name)}
                 />
               </>
             ) : model ? (

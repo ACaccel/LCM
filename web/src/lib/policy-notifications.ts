@@ -5,12 +5,14 @@ type PolicyNode = components["schemas"]["PolicyNode"];
 
 /** Where a notify step sends its message; never the URL itself, which can hold a token. */
 export interface NotifyDestination {
-  /** The step's `target`: discord, konata, webhook, ntfy; "" when it is computed at run time. */
+  /** The step's `target`: discord, konata, webhook, ntfy, system; "" when it is computed at run time. */
   target: string;
   /** The name of the secret that holds the URL, "" when the step names none. */
   secret: string;
   /** Whether the step has any destination at all; an `optional` step without one sends nothing. */
   configured: boolean;
+  /** Whether a target chosen at run time can be the system channels, as the built-in templates do when no destination is given. */
+  systemFallback: boolean;
 }
 
 /** What makes a notify step run: the node that feeds it and through which output port. */
@@ -55,14 +57,20 @@ function propText(value: unknown, params: Record<string, unknown>): string | nul
   return value.includes("{{") ? null : value;
 }
 
+/** Whether a target expression can evaluate to `system`: it names the literal in a template. */
+function computesSystemTarget(value: unknown): boolean {
+  return typeof value === "string" && value.includes("{{") && /['"]system['"]/.test(value);
+}
+
 function destinationOf(node: PolicyNode, params: Record<string, unknown>): NotifyDestination {
   const props = node.props ?? {};
   const target = propText(props["target"], params) ?? "";
   const url = propText(props["url"], params);
   const secret = propText(props["urlSecret"], params);
   // Computed values cannot be read, so the step counts as configured: it may well send.
-  const configured = url === null || secret === null || url !== "" || secret !== "";
-  return { target, secret: secret ?? "", configured };
+  // The system target has no address of its own: it sends through the channels of the server configuration.
+  const configured = target === "system" || url === null || secret === null || url !== "" || secret !== "";
+  return { target, secret: secret ?? "", configured, systemFallback: target === "" && computesSystemTarget(props["target"]) };
 }
 
 /** The notify steps of a policy with where they send and what feeds them; empty when it has none. */
@@ -88,4 +96,4 @@ export function policyNotifications(document: PolicyDocument): PolicyNotificatio
 }
 
 /** A destination as one key, so steps that send to the same place fold into one entry. */
-export const destinationKey = (destination: NotifyDestination): string => `${destination.target}|${destination.secret}|${destination.configured ? "1" : "0"}`;
+export const destinationKey = (destination: NotifyDestination): string => `${destination.target}|${destination.secret}|${destination.configured ? "1" : "0"}|${destination.systemFallback ? "1" : "0"}`;

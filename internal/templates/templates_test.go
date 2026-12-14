@@ -5,7 +5,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/ACaccel/lcm/internal/expr"
 	"github.com/ACaccel/lcm/internal/model"
 	"github.com/ACaccel/lcm/internal/templates"
 )
@@ -123,13 +125,13 @@ func TestCertExpiryWatchesTLSChecksOfOneResource(t *testing.T) {
 		!slices.Equal(toStrings(trig.Props["resources"]), []string{"site"}) || !slices.Equal(toStrings(trig.Props["statuses"]), []string{"down"}) {
 		t.Errorf("trigger = %+v", trig)
 	}
-	// Notifications are off unless a secret is named.
+	// Without a secret the message goes to the system notification channels.
 	if pol.Spec.Params["notifySecret"] != "" {
 		t.Errorf("params = %v", pol.Spec.Params)
 	}
 	for _, n := range pol.Spec.Nodes {
-		if n.Type == "notify" && n.Props["optional"] != true {
-			t.Errorf("notify node %s is not optional", n.ID)
+		if n.Type == "notify" && !strings.Contains(n.Props["target"].(string), "'system'") {
+			t.Errorf("notify node %s does not fall back to the system target: %v", n.ID, n.Props["target"])
 		}
 	}
 }
@@ -246,6 +248,161 @@ func TestEveryParameterIsUsed(t *testing.T) {
 			}
 			if !p.Required && p.RequiredIf == "" && p.Default == nil {
 				t.Errorf("%s.%s: optional parameter has no default", tpl.ID, p.Name)
+			}
+		}
+	}
+}
+
+// restart-on-down restarts at most once per cooldown: a failure inside it
+// takes the gave_up branch, which notifies.
+func TestRestartOnDownGate(t *testing.T) {
+	tpl, ok := templates.Get("restart-on-down")
+	if !ok {
+		t.Fatal("restart-on-down missing")
+	}
+	out, err := tpl.Render("r", map[string]any{"resource": "web", "cooldown": "10m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pol, err := model.DecodePolicy(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes := map[string]model.Node{}
+	for _, n := range pol.Spec.Nodes {
+		nodes[n.ID] = n
+	}
+	gate, ok := nodes["may_restart"]
+	if !ok {
+		t.Fatal("may_restart node missing")
+	}
+	if got := gate.Next["false"]; !slices.Equal(got, []string{"gave_up"}) {
+		t.Fatalf("false port = %v, want gave_up", got)
+	}
+	if _, ok := nodes["gave_up"]; !ok || nodes["gave_up"].Type != "notify" {
+		t.Fatal("gave_up must be a notify node")
+	}
+	cond, err := expr.Compile(gate.Props["condition"].(string), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name string
+		last int64
+		want bool
+	}{
+		{"never restarted", 0, true},
+		{"inside the cooldown", at.Add(-9 * time.Minute).UnixMilli(), false},
+		{"after the cooldown", at.Add(-11 * time.Minute).UnixMilli(), true},
+	} {
+		env := expr.NewEnv(expr.Base{
+			Trigger: map[string]any{"time": at.Format(time.RFC3339Nano)},
+			Nodes:   map[string]any{"last_restart": map[string]any{"value": c.last}},
+			Params:  pol.Spec.Params,
+		}, nil)
+		got, err := cond.Eval(env)
+		if err != nil || got != c.want {
+			t.Errorf("%s: condition = %v, %v; want %v", c.name, got, err, c.want)
+		}
+	}
+}
+
+// failurePorts are the output ports, by node type, that report a problem
+// besides the implicit error port every node has.
+var failurePorts = map[string][]string{
+	"wait.until":   {"timeout"},
+	"ci.status":    {"failure", "pending"},
+	"guard.window": {"blocked"},
+}
+
+// checkFailurePathsNotify fails for every failure port of a policy that is
+// unwired or whose path ends without a notify step. A step that cannot fail
+// quietly is the point: whoever owns the policy hears about every failure.
+func checkFailurePathsNotify(t *testing.T, pol *model.Policy) {
+	t.Helper()
+	nodes := map[string]model.Node{}
+	for _, n := range pol.Spec.Nodes {
+		nodes[n.ID] = n
+	}
+	reachesNotify := func(start string) bool {
+		seen := map[string]bool{}
+		queue := []string{start}
+		for len(queue) > 0 {
+			id := queue[0]
+			queue = queue[1:]
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			n := nodes[id]
+			if n.Type == "notify" {
+				return true
+			}
+			for _, next := range n.Next {
+				queue = append(queue, next...)
+			}
+		}
+		return false
+	}
+	for _, n := range pol.Spec.Nodes {
+		if strings.HasPrefix(n.Type, "trigger.") || n.Type == "notify" {
+			continue
+		}
+		for _, port := range append([]string{"error"}, failurePorts[n.Type]...) {
+			targets := n.Next[port]
+			if len(targets) == 0 {
+				t.Errorf("node %s (%s): port %s is not wired to a notify step", n.ID, n.Type, port)
+				continue
+			}
+			for _, target := range targets {
+				if !reachesNotify(target) {
+					t.Errorf("node %s (%s): port %s leads to %s, which never reaches a notify step", n.ID, n.Type, port, target)
+				}
+			}
+		}
+	}
+}
+
+func TestEveryFailurePathOfATemplateNotifies(t *testing.T) {
+	for _, tpl := range templates.List() {
+		t.Run(tpl.ID, func(t *testing.T) {
+			out, err := tpl.Render("web-"+tpl.ID, minimal(tpl.ID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			pol, err := model.DecodePolicy(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkFailurePathsNotify(t, pol)
+		})
+	}
+}
+
+// TestNotifyTargetFallsBackToTheSystemChannels checks the expression every
+// template notify step uses to pick its target: the configured destination
+// when there is one, the system target otherwise.
+func TestNotifyTargetFallsBackToTheSystemChannels(t *testing.T) {
+	tpl, _ := templates.Get("restart-on-down")
+	for _, tc := range []struct{ secret, want string }{{"", "system"}, {"ops", "discord"}} {
+		out, err := tpl.Render("r", map[string]any{"resource": "web", "notifySecret": tc.secret})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pol, _ := model.DecodePolicy(out)
+		for _, n := range pol.Spec.Nodes {
+			if n.Type != "notify" {
+				continue
+			}
+			target := n.Props["target"].(string)
+			ev, err := expr.ParseTemplate(target, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := ev.Eval(expr.NewEnv(expr.Base{Params: pol.Spec.Params}, nil))
+			if err != nil || got != tc.want {
+				t.Errorf("secret %q, node %s: target = %v, %v; want %s", tc.secret, n.ID, got, err, tc.want)
 			}
 		}
 	}

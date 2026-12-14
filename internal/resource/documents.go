@@ -27,16 +27,6 @@ func (s *Store) Put(ctx context.Context, data []byte, expected int) (PutResult, 
 	return s.put(ctx, doc, expected, 0)
 }
 
-// PutDocument saves a decoded document like Put. The document is encoded
-// and decoded again, so it is normalized and validated the same way.
-func (s *Store) PutDocument(ctx context.Context, doc *model.Resource, expected int) (PutResult, error) {
-	b, err := model.Encode(doc)
-	if err != nil {
-		return PutResult{}, err
-	}
-	return s.Put(ctx, b, expected)
-}
-
 // Restore saves an old version of a resource's document as a new version.
 // expected is the current version, as for Put.
 func (s *Store) Restore(ctx context.Context, ref string, version, expected int) (PutResult, error) {

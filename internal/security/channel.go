@@ -50,14 +50,20 @@ func validateChannels(channels []Channel) error {
 	return nil
 }
 
-// sendAll sends the incident to every channel concurrently, so one slow
-// destination does not delay the others. The error names the failing kinds
-// and nothing else.
+// sendAll sends the incident to every configured channel.
 func (m *Manager) sendAll(ctx context.Context, i Incident) error {
+	return SendAll(ctx, m.cfg.Channels, i)
+}
+
+// SendAll sends the incident to every channel concurrently, so one slow
+// destination does not delay the others. The error names the failing kinds
+// and nothing else. System notifications use it too: they travel through the
+// same channels as security incidents.
+func SendAll(ctx context.Context, channels []Channel, i Incident) error {
 	var mu sync.Mutex
 	var failed []string
 	var wg sync.WaitGroup
-	for _, c := range m.cfg.Channels {
+	for _, c := range channels {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

@@ -1,6 +1,6 @@
 import type { RunNode } from "../api/types";
 import { niceScale } from "../components/chart/scale";
-import { formatDuration } from "../lib/format";
+import { formatAxisDuration, formatSpan } from "../lib/time";
 import { buildGantt } from "../lib/gantt";
 import { nodeStatusView } from "../lib/status";
 import { s } from "../strings";
@@ -23,14 +23,14 @@ export function RunGantt({ nodes, selected, onSelect, now }: { nodes: readonly R
         <span className="gantt-axis">
           {axis.ticks.map((t) => (
             <span key={t} style={{ left: pct(t) }}>
-              {formatDuration(t)}
+              {formatAxisDuration(t)}
             </span>
           ))}
         </span>
       </div>
       {rows.map((r) => {
         const view = nodeStatusView(r.status);
-        const duration = formatDuration(r.end - r.start);
+        const duration = formatSpan(r.end - r.start);
         return (
           <button key={r.id} type="button" className="gantt-row gantt-cols" aria-pressed={selected === r.id} aria-label={[r.id, view.label, duration].join(s.punct.comma)} onClick={() => onSelect(r.id)}>
             <span className="gantt-name" title={r.id}>

@@ -271,16 +271,9 @@ type DayOutcome struct {
 	Failed    int
 }
 
-// RunOutcomesByDay counts the outcomes of finished runs per policy and day
-// for the days that start at `starts` (ascending; the last day ends at
-// `end`). The result maps a policy name to one DayOutcome per day, so the
-// caller decides what a day is (its own time zone). Runs that are queued,
-// running, suspended, cancelled or dropped have no outcome and are not
-// counted.
-func (e *Engine) RunOutcomesByDay(ctx context.Context, starts []time.Time, end time.Time) (map[string][]DayOutcome, error) {
-	if len(starts) == 0 {
-		return map[string][]DayOutcome{}, nil
-	}
+// runOutcomesQuery builds the statement of RunOutcomesByDay. It filters by
+// status and creation time, which the runs_outcomes index serves.
+func runOutcomesQuery(starts []time.Time, end time.Time) (string, []any) {
 	// The day index is the position of the last start that is not after the
 	// run's creation time.
 	var day strings.Builder
@@ -296,6 +289,20 @@ func (e *Engine) RunOutcomesByDay(ctx context.Context, starts []time.Time, end t
 FROM runs
 WHERE status IN ('succeeded', 'failed', 'interrupted') AND created_at >= ? AND created_at < ?
 GROUP BY policy, day, status = 'succeeded'`
+	return query, args
+}
+
+// RunOutcomesByDay counts the outcomes of finished runs per policy and day
+// for the days that start at `starts` (ascending; the last day ends at
+// `end`). The result maps a policy name to one DayOutcome per day, so the
+// caller decides what a day is (its own time zone). Runs that are queued,
+// running, suspended, cancelled or dropped have no outcome and are not
+// counted.
+func (e *Engine) RunOutcomesByDay(ctx context.Context, starts []time.Time, end time.Time) (map[string][]DayOutcome, error) {
+	if len(starts) == 0 {
+		return map[string][]DayOutcome{}, nil
+	}
+	query, args := runOutcomesQuery(starts, end)
 	rows, err := e.db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("engine: run outcomes by day: %w", err)
