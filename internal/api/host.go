@@ -33,6 +33,9 @@ type hostComponentDTO struct {
 	Name  string        `json:"name"`
 	State string        `json:"state"`
 	Files []hostFileDTO `json:"files"`
+	// Journal lists the units whose journal the deploy helper may read
+	// (components.journal); only the deploy component carries it.
+	Journal []string `json:"journal,omitempty"`
 }
 
 type hostComponentsDTO struct {
@@ -74,7 +77,7 @@ func (s *Server) handleHostComponents(w http.ResponseWriter, r *http.Request) {
 func hostComponentsBody(list []hostsetup.ComponentStatus, now time.Time) hostComponentsDTO {
 	out := hostComponentsDTO{Items: make([]hostComponentDTO, 0, len(list)), CheckedAt: now.UTC()}
 	for _, c := range list {
-		d := hostComponentDTO{Name: c.Name, State: hostState(c.State), Files: make([]hostFileDTO, 0, len(c.Files))}
+		d := hostComponentDTO{Name: c.Name, State: hostState(c.State), Files: make([]hostFileDTO, 0, len(c.Files)), Journal: c.Journal}
 		for _, f := range c.Files {
 			d.Files = append(d.Files, hostFileDTO{
 				Path: f.Path, State: hostState(f.State),

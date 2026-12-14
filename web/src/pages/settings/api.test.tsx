@@ -44,6 +44,13 @@ describe("API and integrations", () => {
     expect(screen.queryByText(s.hostDrift.command)).toBeNull();
   });
 
+  it("shows the units of the deploy helper's service output as a count with their names", async () => {
+    install([component({ name: "deploy", journal: ["app.service", "db.socket"] }), component({ name: "core" })], []);
+    show(<ApiPanel />);
+    expect(await screen.findByText(s.settings.host.journal(2, ["app.service", "db.socket"].join(s.punct.list)))).toBeTruthy();
+    expect(screen.getAllByText(/app\.service/)).toHaveLength(1);
+  });
+
   it("shows no banner when everything matches", async () => {
     install([component()], []);
     show(<ApiPanel />);

@@ -156,7 +156,7 @@ func TestSeedRenderPolicy(t *testing.T) {
 	for k, v := range deployPolicyParams {
 		params[k] = v
 	}
-	params["notifyUrl"], params["notifyTokenSecret"] = url, secret
+	params["notifyTarget"], params["notifyUrl"], params["notifyTokenSecret"] = "konata", url, secret
 	want, err := tpl.Render("lcm-auto-deploy", params)
 	if err != nil {
 		t.Fatal(err)
@@ -225,7 +225,7 @@ func TestSeedRenderRepository(t *testing.T) {
 			t.Fatalf("exit %d\n%s", code, out)
 		}
 		pol := read(policy)
-		for _, want := range []string{"        repo: https://github.com/fork-owner/my-lcm.git\n", "    ciRepo: fork-owner/my-lcm\n", "    notifyUrl: http://127.0.0.1:4100/n/x\n", "    notifyTokenSecret: relay-key\n"} {
+		for _, want := range []string{"        repo: https://github.com/fork-owner/my-lcm.git\n", "    ciRepo: fork-owner/my-lcm\n", "    notifyTarget: konata\n", "    notifyUrl: http://127.0.0.1:4100/n/x\n", "    notifyTokenSecret: relay-key\n"} {
 			if !strings.Contains(pol, want) {
 				t.Errorf("policy lacks %q", want)
 			}

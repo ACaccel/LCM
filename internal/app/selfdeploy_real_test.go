@@ -420,10 +420,13 @@ func (e *selfEnv) serviceDoc() string {
 		e.t.Fatal("deploy/lcm-self.service.yaml no longer has the expected build step")
 	}
 	doc = build.ReplaceAllLiteralString(doc, "    build: mkdir -p bin && cp \"$(cat binary)\" bin/lcm\n")
-	testMode := fmt.Sprintf("LCM_SELF_INSTALL_TEST_ROOT=%s LCM_SELF_INSTALL_TEST_UNIT=%s LCM_SELF_INSTALL_TEST_HEALTH=%s LCM_SELF_INSTALL_TEST_WAIT=20 %s",
+	testMode := fmt.Sprintf("env LCM_SELF_INSTALL_TEST_ROOT=%s LCM_SELF_INSTALL_TEST_UNIT=%s LCM_SELF_INSTALL_TEST_HEALTH=%s LCM_SELF_INSTALL_TEST_WAIT=20 %s",
 		e.root, e.unit, e.url("/health"), e.root+"/usr/local/libexec/lcm/self-install")
 	return e.replace("deploy/lcm-self.service.yaml", doc,
 		"/var/lib/lcm", e.root+"/var/lib/lcm",
+		// The schema guard of the install step must compare with the binary
+		// of this test's prefix, not with an lcm installed on the machine.
+		"/usr/local/bin/lcm storage-schema", e.root+"/usr/local/bin/lcm storage-schema",
 		"url: https://github.com/ACaccel/LCM.git", "url: "+e.origin,
 		"sudo -n /usr/local/libexec/lcm/self-install", testMode,
 		"systemctl is-active --quiet lcm.service", "systemctl --user is-active --quiet "+e.unit,
@@ -478,6 +481,7 @@ func (e *selfEnv) firstDeploy() {
 	policy := e.replace("deploy/lcm-auto-deploy.yaml", string(readDeploy(e.t, "lcm-auto-deploy.yaml")),
 		"repo: https://github.com/ACaccel/LCM.git", "repo: "+e.origin,
 		"requireCI: true", "requireCI: false",
+		"notifyTarget: system", "notifyTarget: konata",
 		`notifyUrl: ""`, "notifyUrl: "+e.relay.URL+"/notifications/lcm-deploy",
 		`notifyTokenSecret: ""`, "notifyTokenSecret: konata-notify-key",
 		"healthTimeout: 3m", "healthTimeout: 90s")
@@ -540,10 +544,10 @@ func node(v engine.RunView, id string) engine.NodeView {
 	return engine.NodeView{}
 }
 
-func (e *selfEnv) expectNodes(v engine.RunView, done []string, notDone []string) {
+func (e *selfEnv) expectNodes(v engine.RunView, want engine.RunStatus, done []string, notDone []string) {
 	e.t.Helper()
-	if v.Status != engine.RunSucceeded {
-		e.t.Fatalf("run %s = %s (%s)", v.ID, v.Status, v.Error)
+	if v.Status != want {
+		e.t.Fatalf("run %s = %s (%s), want %s", v.ID, v.Status, v.Error, want)
 	}
 	for _, id := range done {
 		if n := node(v, id); n.Status != engine.NodeCompleted || n.Error != "" {
@@ -564,7 +568,7 @@ func (e *selfEnv) installed(suffix string) []byte {
 func (e *selfEnv) goodUpdate(t *testing.T) {
 	pid := e.mainPID()
 	view := e.release("B", 4*time.Minute)
-	e.expectNodes(view, []string{"deploy", "healthy", "done"}, []string{"rollback"})
+	e.expectNodes(view, engine.RunSucceeded, []string{"deploy", "healthy", "done"}, []string{"rollback"})
 	if n := node(view, "healthy"); n.Port != "out" {
 		t.Errorf("health wait ended on port %q", n.Port)
 	}
@@ -589,7 +593,8 @@ func (e *selfEnv) goodUpdate(t *testing.T) {
 
 func (e *selfEnv) brokenUpdate(t *testing.T) {
 	view := e.release("bad", 8*time.Minute)
-	e.expectNodes(view, []string{"deploy", "healthy", "rollback", "rolled_back"}, []string{"done", "rollback_failed"})
+	// A rollback is a handled failure that ends the run failed through flow.fail.
+	e.expectNodes(view, engine.RunFailed, []string{"deploy", "healthy", "rollback", "rolled_back"}, []string{"done", "rollback_failed"})
 	if n := node(view, "healthy"); n.Port != "timeout" {
 		t.Errorf("health wait ended on port %q, want timeout", n.Port)
 	}

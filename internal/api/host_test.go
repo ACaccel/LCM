@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -24,6 +25,9 @@ func TestHostComponents(t *testing.T) {
 		{Name: hostsetup.ComponentSecurity, State: hostsetup.StateUpToDate, Files: []hostsetup.FileStatus{
 			{Path: hostsetup.SecurityHelper, State: hostsetup.StateUpToDate, Installed: fullSum, Embedded: fullSum},
 		}},
+		{Name: hostsetup.ComponentDeploy, State: hostsetup.StateUpToDate, Files: []hostsetup.FileStatus{
+			{Path: hostsetup.DeployHelper, State: hostsetup.StateUpToDate},
+		}, Journal: []string{"app.service", "db.socket"}},
 	}
 	x := newSiteWith(t, []app.Option{app.WithHostStatus(func() ([]hostsetup.ComponentStatus, error) {
 		calls++
@@ -35,12 +39,16 @@ func TestHostComponents(t *testing.T) {
 		Items []struct {
 			Name, State string
 			Files       []struct{ Path, State, Installed, Embedded, Detail string }
+			Journal     []string
 		}
 		CheckedAt time.Time
 	}
 	r.decode(&body)
-	if len(body.Items) != 3 || body.Items[0].State != "outdated" || body.Items[1].State != "not_installed" || body.Items[2].State != "up_to_date" {
+	if len(body.Items) != 4 || body.Items[0].State != "outdated" || body.Items[1].State != "not_installed" || body.Items[2].State != "up_to_date" {
 		t.Fatalf("items = %s", r)
+	}
+	if !slices.Equal(body.Items[3].Journal, []string{"app.service", "db.socket"}) || body.Items[0].Journal != nil {
+		t.Errorf("journal units = %v (core %v)", body.Items[3].Journal, body.Items[0].Journal)
 	}
 	if f := body.Items[0].Files[0]; f.Installed != fullSum[:12] || f.Embedded != "fedcba987654" || f.Path != hostsetup.Unit {
 		t.Errorf("digests are not shortened: %+v", f)

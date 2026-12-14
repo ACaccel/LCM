@@ -42,6 +42,7 @@ Opt-in end-to-end scenarios (a real throwaway user-scope systemd unit, git repos
 | `internal/expr/` | Expression and `{{ }}` template compiler over expr-lang, with static reference extraction |
 | `internal/node/` | Node SDK: `Spec[P]` (including `ResourceProp`, the prop naming the resource a node acts on), registry, props schema reflection and validation, `RunContext` |
 | `internal/nodes/core/` | Built-in flow, data and module nodes |
+| `internal/nodes/lcm/` | `lcm.backup`, the node that takes LCM's own backup |
 | `internal/nodes/lifecycle/` | `lifecycle.*` nodes (prop `resource`, `acknowledgeImpact`) over the catalog manager |
 | `internal/nodes/{flow,guard,network,notify,stateful}/` | Waiting and polling, time windows, HTTP and CI requests, notifications, state and lock nodes |
 | `internal/engine/` | Compiler, scheduler, run state, checkpoints, recovery, concurrency modes, observers, static resource targets of a plan; semantics in `doc.go`; `enginetest/` harness |
@@ -64,7 +65,7 @@ Opt-in end-to-end scenarios (a real throwaway user-scope systemd unit, git repos
 | `internal/maintenance/` | Common local write gate held across resource/service/document writes and persisted across machine maintenance; shared by all components in the controller |
 | `internal/trigger/` | `trigger.*` nodes and the manager running signal, git, cron and webhook watchers |
 | `internal/onboard/` | Planning for `lcm add` and the console's add wizard: a draft becomes the Resource document, the management items it asks for, the comparison with what the host grants and the root command that closes the difference; reads and renders only |
-| `internal/selfbackup/` | Backups of LCM's own database and secret files, written by the server without privileges |
+| `internal/selfbackup/` | Backups of LCM's own database and secret files, written by the server without privileges when the `lcm.backup` node (`internal/nodes/lcm`) runs; the default policy `deploy/lcm-backup.yaml` is deployed once at server start (`internal/app/backuppolicy.go`) |
 | `internal/retention/` | Cross-component retention as bounded SQL batches: document versions and their references, finished operations, failed-login audit entries |
 | `internal/state/`, `internal/lock/` | Per-policy key-value state and the `state` expression variable; durable named locks with expiry |
 | `internal/secret/`, `internal/message/` | Secret resolution from files and environment (`Resolver`) and the write side the console uses (`Store`: atomic 0600 files, names only), values never logged; `Message` (code, params, English text) for server text that clients translate |

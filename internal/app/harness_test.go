@@ -47,6 +47,8 @@ type harness struct {
 	ctx context.Context
 	// commit is the build the Apps report as their own.
 	commit string
+	// backupPolicy is the option reopen repeats.
+	backupPolicy bool
 }
 
 type testOpts struct {
@@ -63,6 +65,9 @@ type testOpts struct {
 	// agentExecutable is the file served as the agent binary; empty
 	// serves the test binary itself.
 	agentExecutable string
+	// backupPolicy lets the server deploy the default backup policy, which
+	// the other tests keep out of their policy lists.
+	backupPolicy bool
 }
 
 func newHarness(t *testing.T, mod ...func(*testOpts)) *harness {
@@ -72,7 +77,8 @@ func newHarness(t *testing.T, mod ...func(*testOpts)) *harness {
 		f(&o)
 	}
 	h := &harness{t: t, dir: o.dir, clk: o.clk, runner: o.runner, events: enginetest.NewRecorder(), commit: o.commit,
-		ctx: auth.WithActor(context.Background(), auth.CLI)}
+		backupPolicy: o.backupPolicy,
+		ctx:          auth.WithActor(context.Background(), auth.CLI)}
 	h.app = h.open(o)
 	return h
 }
@@ -90,11 +96,15 @@ func (h *harness) open(o testOpts) *app.App {
 	}
 	// Keep-alives would leave connection goroutines behind for goleak.
 	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
-	a, err := app.New(h.ctx, cfg,
+	opts := []app.Option{app.WithoutBackupPolicy()}
+	if o.backupPolicy {
+		opts = nil
+	}
+	a, err := app.New(h.ctx, cfg, append(opts,
 		app.WithMachineObserver(o.machineObserver), app.WithMachinePower(o.machinePower), app.WithHostStatus(o.hostStatus),
 		app.WithDeployHelper(o.deployHelper), app.WithRestoreSettle(-1), app.WithCommit(o.commit), app.WithAgentExecutable(o.agentExecutable),
 		app.WithClock(o.clk), app.WithRunner(o.runner), app.WithHTTPClient(client), app.WithRouterHTTPClient(client),
-		app.WithLogger(testLogger(h.t)), app.WithObservers(h.events), app.WithGitRunner(o.git), app.WithConnectionsTrust(trustTestFile))
+		app.WithLogger(testLogger(h.t)), app.WithObservers(h.events), app.WithGitRunner(o.git), app.WithConnectionsTrust(trustTestFile))...)
 	if err != nil {
 		h.t.Fatalf("app.New: %v", err)
 	}
@@ -120,7 +130,7 @@ func (h *harness) reopen(clk *clock.Fake) {
 	}
 	h.clk = clk
 	h.events = enginetest.NewRecorder()
-	h.app = h.open(testOpts{dir: h.dir, clk: clk, runner: h.runner, commit: h.commit})
+	h.app = h.open(testOpts{dir: h.dir, clk: clk, runner: h.runner, commit: h.commit, backupPolicy: h.backupPolicy})
 }
 
 // run starts App.Run and returns a function that stops it and returns its error.

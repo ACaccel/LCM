@@ -84,8 +84,8 @@ The retention jobs run every `LCM_PRUNE_INTERVAL` (see [Resource use](#resource-
 | `LCM_VERSION_RETENTION_KEEP` / `--version-retention-keep` | `50` | Versions kept per Resource, Policy and Module document. Older versions are deleted unless still in use: the current or deployed version, a version a stored run uses |
 | `LCM_OPERATION_RETENTION` / `--operation-retention` | `2160h` | How long finished machine/router operations, security host operations and notification test episodes are kept after their last update, and the routine security entries in the audit log (collection, intake and pruning, from this host and from remote machines). Unresolved, running and indeterminate ones are kept until they finish |
 | `LCM_FAILED_LOGIN_RETENTION_KEEP` / `--failed-login-retention-keep` | `10000` | Failed-login audit entries kept, oldest removed first. Every other audit entry is kept forever, except the routine security entries (see `LCM_OPERATION_RETENTION`) |
-| `LCM_SELF_BACKUP_KEEP` / `--self-backup-keep` | `7` | Days of backups of LCM's own database and secrets kept in `<data dir>/backups`, one per day (0 to 366); `0` turns them off ([Backup and restore](#backup-and-restore)) |
-| `LCM_SELF_BACKUP_COPY_DIR` / `--self-backup-copy-dir` | empty | Absolute directory, typically a mounted external or network disk, that receives a second copy of every self backup; empty means none. It may be missing at startup (a mount may come later) but not be `<data dir>/backups` or inside it, and a copy into a missing or unwritable directory fails and is reported ([Second copy](#second-copy)). Used only while `LCM_SELF_BACKUP_KEEP` is above 0 |
+| `LCM_SELF_BACKUP_KEEP` / `--self-backup-keep` | `7` | Days of backups of LCM's own database and secrets kept in the backup directory, one per day (0 to 366); `0` turns them off: the default backup policy is not deployed and the `lcm.backup` node refuses ([Self backups](#self-backups)) |
+| `LCM_SELF_BACKUP_DIR` / `--self-backup-dir` | `<data dir>/backups` | Absolute directory that holds the self backups, typically a mounted external or network disk ([Backup location](#backup-location)). When set, LCM never creates it: it must exist and be writable by the `lcm` account when a backup is made, or the backup fails and says so. It may not be the data directory or contain it, be inside the secrets directory or a system directory such as `/etc` or `/usr`. Used only while `LCM_SELF_BACKUP_KEEP` is above 0 |
 
 ### Components
 
@@ -111,35 +111,29 @@ The retention jobs run every `LCM_PRUNE_INTERVAL` (see [Resource use](#resource-
 
 The pinned machine and deploy helpers have no embedded version. Status checks only their owner and mode and shows their digest, and `host apply` replaces them with the reviewed build it runs from.
 
+The `deploy` component also lists the units of `components.journal`, the system units whose journal the console may show as service output ([host-components.md](host-components.md#journal-grants)); the list is read from `host.json` and is empty when that file is missing or not trusted.
+
 LCM never changes root files itself. When a self-deployed commit changes a host file, `lcm host status` shows `outdated`. Review the change, then run `make build && sudo bin/lcm host apply` in the updated reviewed checkout ([install.md](install.md#rerun-and-check)). The security component upgrades the same way ([host-components.md](host-components.md#security-component)). The console shows the same comparison on the *Config* tab of the local machine, with a notice on its other tabs ([Console](console.md#config-tab)).
 
 The upgrade command installs only the binary. When the build also changes embedded host files (for example the `self-install` script), `core` shows `outdated` until `sudo bin/lcm host apply` installs them.
 
 ## System notifications
 
-LCM reports its own failures without any policy. Four kinds exist, each on by default and switchable ([Console](console.md#notifications), `GET`/`PUT /system-notifications` in [api.md](api.md#system-notifications)):
-
-| Kind | Reported when | Not reported when |
-|---|---|---|
-| Failed runs (`run`) | A policy run ended `failed` or `interrupted` | A notify step of the run sent a message, through any target. Dry runs are ignored |
-| Health changes (`health`) | A service or machine turns `down`, and when it is no longer down | A deployed, unpaused policy has a `trigger.signal` that matches the resource's `down` change ([policies.md](policies.md#resources-in-policies)). Recovery is reported only after a reported outage. Routers are not covered |
-| Failed backups (`backup`) | A service backup or LCM's own backup failed, once per run of failures | A policy run started the backup: that run's notify steps or the failed-run notice report it |
-| Self-deploy failures (`deploy`) | LCM's deployment of itself failed or was rolled back | The `lcm-auto-deploy` run reported it. LCM waits up to an hour for that run to end |
+LCM sends nothing on its own. Everything a policy covers (failed runs, health changes, deployments, backups, including the backup of LCM itself) is reported by that policy through a notify step ([policies.md](policies.md#notifications-from-policies)); security incidents are reported by the security component ([security.md](security.md#notification-channels)). What the server does is carry the messages that policies address to its channels with the notify node's `system` target ([Console](console.md#notifications), `GET /system-notifications` in [api.md](api.md#system-notifications)).
 
 The channels are the ones of the [security notifications](security.md#notification-channels); there is no separate destination. Without a channel nothing is queued, and the console says so.
 
-- Each notice has a stable key (the run, the outage, the failure streak or the deployment), so a repeat sweep or a restart never sends it twice.
-- The summary is one sanitized line with the policy, resource and failed step. Addresses become `[address]`; errors, output and secrets are never included.
-- LCM looks for new events every 30 seconds and waits five seconds after an event, so a policy's own notify step reports first. The first start after an upgrade does not announce history.
-- Delivery follows the security queue rules: every channel receives each notice, a failure retries after 1 minute doubling to at most 64 minutes, and a notice that is still undelivered after seven days is given up. At most 500 notices wait; further ones are counted as dropped. Delivered and given-up notices are removed after 30 days.
-- Changing a switch needs a reason and is audited (`system.settings`). Turning a kind off sends one message to the channels first (`system.settings.notice`). Each delivery attempt is audited as `system.notify`.
-- A policy reaches the same channels with the notify node's `system` target ([policies.md](policies.md#notifications-from-policies)).
+- Each message has a stable key (the notify step's idempotency key), so a retried step or a restart never sends it twice.
+- The summary is one sanitized line. Addresses become `[address]`; errors, output and secrets are never included.
+- The queue is delivered every 30 seconds.
+- Delivery follows the security queue rules: every channel receives each message, a failure retries after 1 minute doubling to at most 64 minutes, and a message that is still undelivered after seven days is given up. At most 500 messages wait; further ones are counted as dropped. Delivered and given-up messages are removed after 30 days.
+- Each delivery attempt is audited as `system.notify`. There is nothing to switch: a policy that should stay quiet has no notify step, or a different destination.
 
-Webhook receivers get `type: "system.notice"` with the [webhook fields](security.md#webhook); `incident.source` is `lcm`, `incident.fingerprint` is `system:<code>` (`run.failed`, `run.interrupted`, `health.down`, `health.up`, `backup.failed`, `deploy.failed`, `deploy.reverted`, `policy`, `settings`) and `incident.service` names the policy or resource. Konata messages are titled `LCM: ...` and carry only the summary.
+Webhook receivers get `type: "system.notice"` with the [webhook fields](security.md#webhook); `incident.source` is `lcm`, `incident.fingerprint` is `system:policy` and `incident.service` names the policy. Konata messages are titled `LCM: ...` and carry only the summary.
 
 ### Heartbeat
 
-The notices above need LCM to be running. A heartbeat covers the opposite case: LCM pings an external monitor on a schedule, and the monitor alerts you when the pings stop (a dead-man switch).
+Messages need LCM to be running. A heartbeat covers the opposite case: LCM pings an external monitor on a schedule, and the monitor alerts you when the pings stop (a dead-man switch).
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -153,7 +147,7 @@ Set it up:
 1. In the monitor, create a push check and copy its ping URL. [Healthchecks.io](https://healthchecks.io): add a check with a period a little longer than the interval (for 5 minutes, a 10-minute period and 5-minute grace) and copy `https://hc-ping.com/<uuid>`. [Uptime Kuma](https://github.com/louislam/uptime-kuma): add a *Push* monitor whose heartbeat interval is a little longer than the interval and copy its push URL.
 2. Save the URL as an LCM secret ([Files, secrets and programs](#files-secrets-and-programs)).
 3. Set `LCM_HEARTBEAT_URL_SECRET` to the secret's name in `/etc/lcm/lcm.env`, then restart LCM.
-4. Check *Settings > Notifications*: the heartbeat should show *Sending* within one interval.
+4. Check the *Heartbeat* card under *Settings > Notifications*: it should show *Sending* within one interval.
 
 To remove it, delete the variable and restart LCM, then delete the secret and the check.
 
@@ -168,7 +162,7 @@ To remove it, delete the variable and restart LCM, then delete the secret and th
 | `secrets/` | Secret files, unless `LCM_SECRETS_DIR` moves them |
 | `calendars/` | Calendar files for `trigger.cron` |
 | `work/<name>` | Build checkout of each service with a source. Cloned again by the next deploy when deleted; backups and jobs run in it, so delete one only when its build output is disposable |
-| `backups/` (mode 0700) | LCM's own backups, one directory per backup with `lcm.db`, `secrets/` and `manifest.json` |
+| `backups/` (mode 0700) | LCM's own backups unless `LCM_SELF_BACKUP_DIR` names another directory: one directory per backup with `lcm.db`, `secrets/` and `manifest.json` |
 
 ## Backup and restore
 
@@ -176,25 +170,36 @@ This section covers LCM's own database and secrets. Backups of managed services 
 
 ### Self backups
 
-The server backs itself up once a day: the retention loop makes a backup when the last one is 23 hours old.
+LCM's own backup is taken by a policy, like any other automation: `lcm-backup` runs the `trigger.cron` schedule `0 3 * * *` (Asia/Taipei, a missed run is made once after downtime), the [`lcm.backup` node](policies.md#backup-of-lcm-itself) and, when that fails, a notify step with `target: system` followed by `flow.fail`. Nothing outside the policy engine schedules backups. The document is [`deploy/lcm-backup.yaml`](../deploy/lcm-backup.yaml); edit the schedule, notification target or retry in the console like any policy.
 
-- It uses `VACUUM INTO` to write a consistent copy of `lcm.db` while LCM runs. The readable secret files of the secrets directory are copied next to it, and `manifest.json` records the schema and every file's SHA-256.
-- It runs as the `lcm` account without privileges, so it also works without the deploy component.
-- Backups are in `<data dir>/backups/<id>/` (0700). The newest one of each of the last `LCM_SELF_BACKUP_KEEP` days is kept (default 7; `0` turns it off).
-- Each backup is a record of the resource `lcm` (`GET /api/v1/resources/lcm/backups`, kind `self`; `GET /api/v1/self-backups` lists them with the second copy). The console lists them under *Settings > Account and preferences* ([console.md](console.md#account-and-preferences)).
-- They sit on the same disk as the database, so they protect against a damaged or wrongly changed database, not against losing the disk. Set a [second copy](#second-copy) for that.
+The server deploys the policy once per database, at the start after backups are on (`LCM_SELF_BACKUP_KEEP` above 0): a new installation has it without a manual step and an upgraded one starts it at its first start. The deployment is audited as `policy.deploy` by the system actor `lcm`. A durable marker then records it, so a policy you pause or delete is never recreated, and a policy of that name that already exists is left unchanged.
+
+- A paused or deleted backup policy means no backups. No message is sent for that; the console lists *No successful backup of LCM's own database for more than 48 hours* under *Needs attention* once the last successful backup (or, if there never was one, the deployment of the default policy) is older than 48 hours ([console.md](console.md#home)). To start again, resume the policy or add an `lcm.backup` node to any policy.
+- `LCM_SELF_BACKUP_KEEP=0` turns the backups off: the policy is not deployed, and a policy that still has the node fails it with a message naming the setting. Setting it above 0 later deploys the policy at the next start, unless the marker says it was deployed before.
+- The backup uses `VACUUM INTO` to write a consistent copy of `lcm.db` while LCM runs. The readable secret files of the secrets directory are copied next to it, and `manifest.json` records the schema and every file's SHA-256.
+- It runs as the `lcm` account without privileges, so it also works without the deploy component. Two backups never run at the same time: a second run fails with a message saying one is running.
+- Backups are in `<backup dir>/<id>/` (0700), where the backup dir is `<data dir>/backups` unless [`LCM_SELF_BACKUP_DIR`](#backup-location) names another. The newest one of each of the last `LCM_SELF_BACKUP_KEEP` days is kept (default 7), so extra runs of the policy on one day replace each other.
+- Each backup is a record of the resource `lcm` (`GET /api/v1/resources/lcm/backups`, kind `self`; `GET /api/v1/self-backups` lists them with their directory and the policies that take them). The console lists them under *Settings > Account and preferences* ([console.md](console.md#account-and-preferences)).
+- By default they sit on the same disk as the database, so they protect against a damaged or wrongly changed database, not against losing the disk. Move them to another disk for that ([Backup location](#backup-location)).
+- A failed backup is recorded with its reason, audited as `lcm.backup`; the policy's notify step reports it to the channels of the server configuration, and `flow.fail` ends the run failed, so *Needs attention* lists the `lcm-backup` run with the reason like any failed policy ([console.md](console.md#needs-attention)). With no channel configured only the console shows it.
 - A secret that was rotated stays readable in copies made before the rotation, for up to `LCM_SELF_BACKUP_KEEP` days. After rotating one, delete the older backups (or wait) if the old value must not survive.
 - `lcm admin backups` lists the backups on the host with their size and whether every file still matches its manifest ([cli.md](cli.md#server-and-admin-commands)).
 
-### Second copy
+### Backup location
 
-`LCM_SELF_BACKUP_COPY_DIR` names an absolute directory, typically a mounted external or network disk, that receives a copy of every self backup.
+`LCM_SELF_BACKUP_DIR` (`--self-backup-dir`) names the one directory that holds the self backups. To keep them off the data disk, mount another disk and point the setting at a directory on it.
 
-- After each successful backup LCM copies the backup to `<copy dir>/<id>/`. The copy is written as `<id>.tmp`, compared with the manifest's SHA-256 values and only then renamed, so the directory never holds a half copy under a backup's name. The same number of days is kept there; leftovers of unfinished copies are removed and other entries are left alone.
-- The directory is not created. It must exist and be writable by the `lcm` account when the backup is made, so an unmounted mount point is never filled on the system disk. It does not have to exist when LCM starts, because a mount may come later; LCM only checks that the value is an absolute path outside `<data dir>/backups`.
-- A copy that cannot be made does not fail the backup. The record of the backup keeps `copyState` `failed` with `copyError`, the audit entry `lcm.backup` says so, the console shows *Copy failed* with the reason under *LCM's own backups*, and *Needs attention* lists it until a later backup is copied. A missed copy is not made up later: fix the directory and the next daily backup is copied, or copy the backup directory by hand, since a backup is a plain directory.
-- Backups made while the setting was empty stay without a copy (`copyState` empty, *Not set* in the console).
-- The copy holds the secrets too. LCM creates it with modes 0700 and 0600, which a disk that ignores modes (FAT, exFAT, some network shares) does not keep, so protect that disk like the data directory.
+1. Mount the disk persistently, for example with an `/etc/fstab` entry or a systemd mount unit, and create a directory on it that the `lcm` account owns: `sudo mkdir /mnt/backup/lcm && sudo chown lcm: /mnt/backup/lcm`.
+2. Set `LCM_SELF_BACKUP_DIR=/mnt/backup/lcm` in `/etc/lcm/lcm.env` and restart LCM. The setting is checked at start: it must be an absolute, clean path that is not the data directory, does not contain it and is not inside the secrets directory or a system directory.
+3. Order the unit after the mount, with a drop-in `RequiresMountsFor=/mnt/backup/lcm` for `lcm.service`, if the disk is not mounted when LCM starts. This is optional: the check below already protects the system disk.
+
+Rules of an explicit directory:
+
+- LCM never creates it and does not change its mode. When it is missing or not writable at backup time, for example because the disk is not mounted, the backup fails instead of filling the mount point on the system disk. The failure says that the directory does not exist or is not writable; the record of the backup carries it, the console shows it under *LCM's own backups*, *Needs attention* lists it and the policy's notify step announces it. The next scheduled backup succeeds once the directory is back; nothing is made up for the missed day.
+- Backup sets, file names, modes (0700 and 0600) and the retention are the same as in the data directory. Entries that are not backups are left alone, and leftovers of unfinished backups are removed.
+- Existing backups are not moved when the setting changes. Move the directories by hand (a backup is a plain directory) or leave the old ones in `<data dir>/backups`, which is no longer listed or pruned.
+- The backups hold the secrets too. A disk that ignores modes (FAT, exFAT, some network shares) does not keep 0700 and 0600, so protect it like the data directory.
+- `lcm admin backups` and `lcm admin restore` read the same setting from the environment or `--self-backup-dir`, so a restore finds the backups wherever they are ([Restore](#restore)).
 
 ### Manual backup
 
@@ -219,7 +224,7 @@ sudo -u lcm /usr/local/bin/lcm admin restore --data-dir /var/lib/lcm <backup-id|
 sudo systemctl start lcm.service
 ```
 
-`<backup-id|path>` is an ID from `lcm admin backups`, or the path of a backup directory, such as one in the second copy. The command:
+`<backup-id|path>` is an ID from `lcm admin backups`, or the path of a backup directory, such as one copied to another disk by hand. IDs are looked up in the backup directory. When `LCM_SELF_BACKUP_DIR` is set, add `--self-backup-dir /mnt/backup/lcm` to the command: `sudo` does not pass the environment of `lcm.env` on. The command:
 
 1. Refuses to run while a server holds the data directory (the lock file `controller.lock`).
 2. Checks every file of the backup against the size and SHA-256 in its manifest and refuses a backup of a newer storage schema than the binary supports.
@@ -232,16 +237,16 @@ Notes:
 - Run as root, the restored files belong to the owner of the data directory.
 - A backup without a `secrets/` directory leaves the current secrets as they are.
 - A backup of an older schema is migrated when the server starts. When the binary can open the restored database it adds the audit entry `lcm.restore`; otherwise the printed report is the only record.
-- `--data-dir` and `--secrets-dir` choose the directories. With an explicit `--data-dir`, `LCM_SECRETS_DIR` from the environment is ignored, so a restore into another directory never reaches the live secrets.
+- `--data-dir`, `--secrets-dir` and `--self-backup-dir` choose the directories. With an explicit `--data-dir`, `LCM_SECRETS_DIR` and `LCM_SELF_BACKUP_DIR` from the environment are ignored, so a restore into another directory never reaches the live secrets and looks for backup IDs in `<data dir>/backups`; name the backup directory with `--self-backup-dir` or give the path of the backup.
 - To undo, stop LCM and run the printed `mv` commands. The `pre-restore-<time>` directory holds database and secrets, so delete it once the restore is accepted.
 
 ### Restore drill
 
 Check that a backup restores without touching the live data. Do it after the first backup and after each upgrade; it works while LCM runs, because the lock belongs to the data directory.
 
-1. List the backups: `sudo -u lcm /usr/local/bin/lcm admin backups --data-dir /var/lib/lcm`. Every one should say `verified`; the second copy is listed too.
+1. List the backups: `sudo -u lcm /usr/local/bin/lcm admin backups --data-dir /var/lib/lcm` (add `--self-backup-dir <dir>` when `LCM_SELF_BACKUP_DIR` is set). Every one should say `verified`.
 2. Make an empty directory the `lcm` account owns: `sudo -u lcm mkdir /tmp/lcm-drill`.
-3. Restore the newest backup, or the one in the second copy, into it: `sudo -u lcm /usr/local/bin/lcm admin restore --data-dir /tmp/lcm-drill <backup-id|path>`.
+3. Restore the newest backup into it, naming the backup directory or the backup's path: `sudo -u lcm /usr/local/bin/lcm admin restore --data-dir /tmp/lcm-drill --self-backup-dir <backup dir> <backup-id>`. The drill never reaches the live secrets, because the environment's secrets directory is ignored.
 4. Check the result: `sudo -u lcm /usr/local/bin/lcm storage-schema --data-dir /tmp/lcm-drill` prints the schema, and `sudo -u lcm /usr/local/bin/lcm token list --data-dir /tmp/lcm-drill` shows the tokens of that moment.
 5. Delete the directory, which holds a copy of the secrets: `sudo rm -r /tmp/lcm-drill`.
 

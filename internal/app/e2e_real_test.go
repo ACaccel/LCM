@@ -323,7 +323,7 @@ func (e *realEnv) autoDeploy(t *testing.T) {
 	e.expectHealthyOn("0")
 	tpl, _ := templates.Get("auto-deploy")
 	doc, err := tpl.Render("e2e-auto-deploy", map[string]any{
-		"resource": "e2e-web", "repo": e.origin, "requireCI": false, "healthTimeout": "30s", "notifySecret": "e2e-hook",
+		"resource": "e2e-web", "repo": e.origin, "requireCI": false, "healthTimeout": "30s", "notifyTarget": "discord", "notifySecret": "e2e-hook",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -386,8 +386,10 @@ func (e *realEnv) autoDeploy(t *testing.T) {
 // expectRolledBack checks that a run ended on the rollback branch.
 func (e *realEnv) expectRolledBack(v engine.RunView, version string) {
 	e.t.Helper()
-	if v.Status != engine.RunSucceeded {
-		e.t.Fatalf("run for %s = %s (%s)", version, v.Status, v.Error)
+	// A rollback is a handled failure: the run notifies and then ends failed
+	// through flow.fail, so Home lists the policy.
+	if v.Status != engine.RunFailed || !strings.Contains(v.Error, "Rolled back") {
+		e.t.Fatalf("run for %s = %s (%s), want failed after the rollback", version, v.Status, v.Error)
 	}
 	if bad := completed(v, "announce", "rollback", "rolled_back"); len(bad) > 0 {
 		e.t.Fatalf("run for %s: nodes not completed: %v", version, bad)
@@ -436,7 +438,7 @@ spec:
 
 	tpl, _ := templates.Get("scheduled-backup")
 	body, err := tpl.Render("e2e-backup", map[string]any{
-		"resource": "e2e-db", "schedule": "* * * * *", "timezone": "UTC", "heartbeatCheck": "dump", "notifySecret": "e2e-hook",
+		"resource": "e2e-db", "schedule": "* * * * *", "timezone": "UTC", "heartbeatCheck": "dump", "notifyTarget": "discord", "notifySecret": "e2e-hook",
 	})
 	if err != nil {
 		t.Fatal(err)

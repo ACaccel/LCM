@@ -213,7 +213,8 @@ render_service() {
 # the configured repository and CI checks on its GitHub slug (off when the
 # repository is not on GitHub), and, when both LCM_SEED_NOTIFY_URL and
 # LCM_SEED_NOTIFY_TOKEN_SECRET are set, point its notifications at that
-# konata route. The tracked file stays unchanged.
+# konata route; without them failures go to the system notification channels.
+# The tracked file stays unchanged.
 render_policy() {
 	local src=$1 dest=$2 url=${LCM_SEED_NOTIFY_URL:-} secret=${LCM_SEED_NOTIFY_TOKEN_SECRET:-} text slug
 	local notify=1
@@ -234,6 +235,7 @@ render_policy() {
 		text=$(subst_line "$text" "    requireCI: true" "    requireCI: false") || exit 1
 	fi
 	if ((notify)); then
+		text=$(subst_line "$text" '    notifyTarget: system' '    notifyTarget: konata') || exit 1
 		text=$(subst_line "$text" '    notifyUrl: ""' "    notifyUrl: $url") || exit 1
 		text=$(subst_line "$text" '    notifyTokenSecret: ""' "    notifyTokenSecret: $secret") || exit 1
 	fi

@@ -969,10 +969,11 @@ paths:
       summary: Backups of LCM's own database
       description: |
         The records of LCM's own backups (kind `self`), newest first, including failed ones,
-        with whether the backups are on and where the second copy goes. `copyState` of a record
-        says whether its copy was made (`copied`), failed (`failed`, with `copyError`) or was
-        not configured (empty). Restoring is the offline command `lcm admin restore`, not an
-        API operation.
+        with whether the backups are on, the directory that holds them (`dir`), the policies
+        that take them (`policies`) and the data directory a restore replaces (`dataDir`). A
+        failed record says why in `error`, for example
+        that the directory is missing. Restoring is the offline command `lcm admin restore`, not
+        an API operation.
       responses:
         "200":
           description: Self backups.
@@ -3119,81 +3120,25 @@ paths:
       operationId: getSystemNotifications
       summary: getSystemNotifications
       description: >-
-        Admin-only. The switches of the four system notification kinds, the channels they use,
-        the bounded queue and the state of the outbound heartbeat. The ETag is the settings
-        version. It never carries a destination, address or credential.
+        Admin-only. The state of the messages policies send through the notify step's `system`
+        target (the channels, the bounded queue) and of the outbound heartbeat. LCM sends nothing
+        on its own, so there is nothing to switch. It never carries a destination, address or
+        credential.
       responses:
         '200':
           description: The current state.
-          headers:
-            ETag:
-              schema: { type: string }
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/SystemNotifications'
-        '400':
-          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '422':
-          $ref: '#/components/responses/Unprocessable'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
         '500':
           $ref: '#/components/responses/Internal'
         '503':
           $ref: '#/components/responses/Unavailable'
-    put:
-      tags:
-      - Monitoring
-      operationId: updateSystemNotifications
-      summary: updateSystemNotifications
-      description: >-
-        Admin-only. Switches kinds on or off; kinds left out keep their value. A reason is
-        required and recorded in the audit log, and turning a kind off is announced to the
-        channels.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SystemNotificationsUpdate'
-      responses:
-        '200':
-          description: The state after the change.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SystemNotifications'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '422':
-          $ref: '#/components/responses/Unprocessable'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '500':
-          $ref: '#/components/responses/Internal'
-        '503':
-          $ref: '#/components/responses/Unavailable'
-      parameters:
-      - name: If-Match
-        in: header
-        required: true
-        schema:
-          type: string
-          pattern: ^"[0-9]+"$
-        description: Strong quoted version; first version is "0".
   /security/test-notification:
     post:
       tags:
@@ -4039,20 +3984,11 @@ components:
             enum: [konata, webhook]
         maxSilenceSeconds:
           type: integer
-    SystemNotificationKind:
-      type: string
-      enum: [run, health, backup, deploy]
-      description: >-
-        `run`: a policy run failed or was interrupted and no notify step reported it. `health`:
-        a service or machine went down or recovered, unless a deployed policy triggers on that
-        health. `backup`: a service or self backup failed outside a policy run. `deploy`: the
-        self-deploy failed or was reverted and the policy did not report it.
     SystemNotifications:
       type: object
       additionalProperties: false
-      required: [version, configured, channels, kinds, policyLastSentAt, pending, expired, dropped, lastError, heartbeat]
+      required: [configured, channels, lastSentAt, pending, expired, dropped, lastError, heartbeat]
       properties:
-        version: { type: integer }
         configured:
           type: boolean
           description: Whether any notification channel is configured; without one nothing is queued.
@@ -4060,23 +3996,13 @@ components:
           type: array
           description: Kinds of the configured channels; destinations and credentials stay in host configuration.
           items: { type: string, enum: [konata, webhook] }
-        kinds:
-          type: array
-          items:
-            type: object
-            additionalProperties: false
-            required: [kind, enabled, lastSentAt]
-            properties:
-              kind: { $ref: '#/components/schemas/SystemNotificationKind' }
-              enabled: { type: boolean }
-              lastSentAt: { type: [string, 'null'], format: date-time }
-        policyLastSentAt:
+        lastSentAt:
           type: [string, 'null']
           format: date-time
           description: The last message a policy sent through the notify step's `system` target.
-        pending: { type: integer, description: Notices waiting for delivery. }
-        expired: { type: integer, description: Notices that could not be delivered within their lifetime. }
-        dropped: { type: integer, description: Notices discarded because the queue was full. }
+        pending: { type: integer, description: Messages waiting for delivery. }
+        expired: { type: integer, description: Messages that could not be delivered within their lifetime. }
+        dropped: { type: integer, description: Messages discarded because the queue was full. }
         lastError:
           type: string
           description: The last delivery failure, one sanitized line; empty when none.
@@ -4095,21 +4021,6 @@ components:
             lastFailure:
               type: string
               description: One line without the address.
-    SystemNotificationsUpdate:
-      type: object
-      additionalProperties: false
-      required: [kinds, reason]
-      properties:
-        kinds:
-          type: object
-          description: The switches to change, by kind.
-          additionalProperties: { type: boolean }
-          propertyNames: { $ref: '#/components/schemas/SystemNotificationKind' }
-        reason:
-          type: string
-          minLength: 1
-          maxLength: 500
-          description: Why the setting changes; recorded in the audit log.
     SecuritySettingsUpdate:
       type: object
       additionalProperties: false
@@ -5813,7 +5724,7 @@ components:
         argv: { type: array, items: { type: string }, description: "command: a program of the current release and its arguments." }
     Backup:
       type: object
-      required: [id, resource, kind, backupId, startedAt, finishedAt, outcome, size, sources, manifestSha256, skipped, actor, runId, error, prunedAt, restorable, copyState, copyError]
+      required: [id, resource, kind, backupId, startedAt, finishedAt, outcome, size, sources, manifestSha256, skipped, actor, runId, error, prunedAt, restorable]
       properties:
         id: { type: integer, format: int64 }
         resource: { type: string }
@@ -5836,17 +5747,23 @@ components:
         error: { type: string }
         prunedAt: { type: [string, "null"], format: date-time }
         restorable: { type: boolean }
-        copyState:
-          type: string
-          enum: ["", copied, failed]
-          description: The second copy of a self backup (`LCM_SELF_BACKUP_COPY_DIR`). Empty when none was configured at the time, and for other kinds of backup.
-        copyError: { type: string, description: Why the second copy failed; empty otherwise. }
     SelfBackups:
       type: object
-      required: [enabled, copyDir, items]
+      required: [enabled, dir, dataDir, policies, items]
       properties:
         enabled: { type: boolean, description: "False when `LCM_SELF_BACKUP_KEEP=0` turned the backups off." }
-        copyDir: { type: string, description: The configured second location; empty when none is set. }
+        dir: { type: string, description: "The directory that holds the backups: `LCM_SELF_BACKUP_DIR`, else `<data dir>/backups`." }
+        dataDir: { type: string, description: The data directory a restore replaces. }
+        policies:
+          type: array
+          description: The deployed policies that take the backups, that is, contain an `lcm.backup` node. Empty when none does, so no backup is taken.
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, paused]
+            properties:
+              name: { type: string }
+              paused: { type: boolean, description: A paused policy takes no backup. }
         items:
           type: array
           items: { $ref: "#/components/schemas/Backup" }
@@ -6727,15 +6644,15 @@ components:
           description: Unique and stable while the same condition lasts, so a client can remember a dismissal; a new failure gets a new id.
         kind:
           type: string
-          enum: [security, run, alert, backup]
+          enum: [security, run, alert, backupStale]
         ref:
           type: string
           description: |
             What the item is about: the incident id (security), the run id
-            (run), the alert fingerprint (alert) or the self backup id (backup).
+            (run) or the alert fingerprint (alert); empty for backupStale.
         subject:
           type: string
-          description: The service (security, may be empty), policy (run), resource (alert, may be empty) or `lcm` (backup).
+          description: The service (security, may be empty), policy (run), resource (alert, may be empty) or `lcm` (backupStale).
         severity: { type: string, enum: [critical, warning] }
         title: { $ref: "#/components/schemas/Message" }
         detail: { $ref: "#/components/schemas/Message" }
@@ -7307,6 +7224,10 @@ components:
         files:
           type: array
           items: { $ref: "#/components/schemas/HostFile" }
+        journal:
+          type: array
+          items: { type: string }
+          description: Units whose journal the deploy helper may read for the console (`components.journal` of `host.json`). Only the `deploy` component carries it, and only when it lists units and the host configuration is readable.
     OnboardingDraft:
       type: object
       additionalProperties: false

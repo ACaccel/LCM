@@ -639,6 +639,33 @@ func TestSystemTargetWithoutAChannelReportsThatNothingWasSent(t *testing.T) {
 	}
 }
 
+// A policy that chooses the system channels explicitly gets them even when its
+// destination expressions evaluate to nothing, as the templates' do.
+func TestSystemTargetSendsWithOptionalAndEmptyDestinationProps(t *testing.T) {
+	sys := &fakeSystem{configured: true}
+	x := systemEnv(t, sys)
+	x.h.Deploy(x.e, `apiVersion: lcm/v2
+kind: Policy
+metadata: { name: s }
+spec:
+  params: { to: system, hook: "" }
+  nodes:
+    - { id: start, type: trigger.manual, next: { out: [say] } }
+    - id: say
+      type: notify
+      props:
+        target: "{{ params.to }}"
+        optional: true
+        urlSecret: "{{ params.to == 'discord' ? params.hook : '' }}"
+        url: ""
+        message: hello
+`)
+	v := x.h.Wait(x.e, x.h.Start(x.e, "s", nil))
+	if v.Status != engine.RunSucceeded || len(sys.notices) != 1 || len(x.stub.requests()) != 0 {
+		t.Fatalf("status %s notices %v requests %v (%s)", v.Status, sys.notices, x.stub.requests(), v.Error)
+	}
+}
+
 func TestSystemTargetRefusesADestinationOfItsOwn(t *testing.T) {
 	sys := &fakeSystem{configured: true}
 	x := systemEnv(t, sys)

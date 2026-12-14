@@ -15,7 +15,7 @@ import { newRequestId } from "../../lib/request-id";
 import { s, sec, secLabels } from "../../strings";
 import { clearAttempt, readAttempt, saveAttempt } from "./attempts";
 import type { Attempt } from "./attempts";
-import { SystemNotificationsCard } from "../settings/system-notifications";
+import { HeartbeatCard } from "../settings/heartbeat";
 import { OtherNotifications } from "./other-notifications";
 import { MutationError, notificationChannelsGuide, severities } from "./shared";
 import "../../styles/security.css";
@@ -35,7 +35,7 @@ export function Notifications() {
           </div>
         )}
       </Async>
-      <SystemNotificationsCard />
+      <HeartbeatCard />
       <OtherNotifications />
     </div>
   );

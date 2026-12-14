@@ -43,7 +43,7 @@ LCM 以無特權的系統帳號 `lcm` 執行。標準安裝只授予該帳號一
 
 | 路徑 | 擁有者、權限 | 內容 |
 |---|---|---|
-| `/var/lib/lcm/` | `lcm` 0750 | 資料目錄（`lcm.db`、`secrets/`）、`work/`（建置用的 checkout；`work/lcm` 是 LCM 自己的，供 self-deploy 使用）、`cache/`（建置用的 Go 與 npm 快取） |
+| `/var/lib/lcm/` | `lcm` 0750 | 資料目錄（`lcm.db`、`secrets/`、存放 LCM 自己每日備份的 `backups/`，備份可以放在另一顆磁碟：[備份位置](operations.md#備份位置)）、`work/`（建置用的 checkout；`work/lcm` 是 LCM 自己的，供 self-deploy 使用）、`cache/`（建置用的 Go 與 npm 快取） |
 | `/etc/lcm/host.json` | root 0644 | `lcm host apply` 的[主機設定](#主機設定) |
 | `/etc/lcm/lcm.env` | root:`lcm` 0640 | 伺服器設定（[`deploy/lcm.env`](../../deploy/lcm.env)，見 [operations.md](operations.md#設定)）；只在不存在時才寫入 |
 | `/opt/lcm/toolchain/{go,node}` | root | self-deploy 用來建置的 Go 與 Node.js 工具鏈副本 |
@@ -154,7 +154,7 @@ sudo bin/lcm host init --operator alice --deploy \
 
    它會從主機設定（`LCM_HOST_CONFIG`，預設 `/etc/lcm/host.json`）讀取 `repository`，缺少或無效時會在變更任何東西之前停止。它會套用本機清單中選用的[僅監控服務](#僅監控服務)，套用 self-deploy 服務 [`deploy/lcm-self.service.yaml`](../../deploy/lcm-self.service.yaml)，在還沒有部署紀錄時記錄該儲存庫目前 `main` 的第一次部署（回復需要這筆紀錄），並套用 policy [`deploy/lcm-auto-deploy.yaml`](../../deploy/lcm-auto-deploy.yaml)。
 
-   兩份文件都以代入儲存庫後的渲染副本套用；追蹤中的檔案不會變動。除非你設定通知，否則這個 policy 不會傳送任何通知（見 [self-deploy 通知](#self-deploy-通知)）。`seed.sh` 可以重複執行；沒有變動的文件會維持不變。
+   兩份文件都以代入儲存庫後的渲染副本套用；追蹤中的檔案不會變動。除非你設定通知，否則這個 policy 不會傳送任何通知（見 [self-deploy 通知](#self-deploy-通知)）。`seed.sh` 可以重複執行；沒有變動的文件會維持不變。LCM 自己資料庫的備份不需要 seed 步驟：伺服器在第一次啟動時自行部署 policy `lcm-backup`（[operations.md](operations.md#自動備份)）。
 
 6. 用 `lcm apply -f workstation.yaml` 把這台主機註冊為機器（見 [machines.md](machines.md#註冊與設定)），並記下它的 immutable ID：`lcm get resources workstation -o json`，欄位 `id`。
 7. 對每個被管理的服務，以 root 授權並放好它的機密：
@@ -292,7 +292,7 @@ CI 閘門使用 GitHub API，所以需要位於 `https://github.com/OWNER/REPO` 
 
 ### Self-deploy 通知
 
-預設附帶的 policy 不傳送進度訊息：`notifyUrl` 與 `notifyTokenSecret` 是空的，公告與結果節點會略過。部署失敗、被擋下或被回復時，只要設定了任何管道，仍會經由[系統通知](operations.md#系統通知)的管道回報。若想讓每次部署收到一則訊息，請使用範本的通知（[policies.md](policies.md#範本)）。
+預設附帶的 policy 使用 `notifyTarget: system`：部署失敗、被擋下或被回復時，會經由伺服器設定中的通知管道回報（[security.md](security.md#通知管道)），且不傳送進度訊息。若想讓每次部署收到一則訊息，請依下文設定目的地（[policies.md](policies.md#範本)）。
 
 使用 Konata relay 時：
 
@@ -311,7 +311,7 @@ CI 閘門使用 GitHub API，所以需要位於 `https://github.com/OWNER/REPO` 
      LCM_SEED_NOTIFY_TOKEN_SECRET=<secret-name> deploy/seed.sh
    ```
 
-   `seed.sh` 會套用 policy 渲染後的副本，不會變動追蹤中的檔案。每次重新執行都要設定這兩個變數：沒有它們的重新執行，會再次套用不含通知的 policy。
+   `seed.sh` 會套用 `notifyTarget: konata` 的 policy 渲染後副本，不會變動追蹤中的檔案。每次重新執行都要設定這兩個變數：沒有它們的重新執行，會再次套用預設的 `notifyTarget: system` policy。
 
 使用 Discord 時，把 webhook URL 存成機密（同樣兩種方式），並在 policy 的 `spec.params` 中設定 `notifyTarget: discord` 與 `notifySecret: <secret-name>`。
 

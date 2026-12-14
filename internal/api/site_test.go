@@ -96,7 +96,7 @@ func newSiteWith(t *testing.T, extra []app.Option, configure ...func(*config.Con
 	}
 	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 	opts := append([]app.Option{
-		app.WithClock(x.clk), app.WithRunner(x.runner), app.WithHTTPClient(client), app.WithRouterHTTPClient(client), app.WithGitRunner(x.git),
+		app.WithoutBackupPolicy(), app.WithClock(x.clk), app.WithRunner(x.runner), app.WithHTTPClient(client), app.WithRouterHTTPClient(client), app.WithGitRunner(x.git),
 		// Test files belong to the test user, not root.
 		app.WithConnectionsTrust(func(string, os.FileInfo) error { return nil }),
 		// Never read the host configuration of the machine the tests run on.

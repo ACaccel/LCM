@@ -97,9 +97,9 @@ Resource、Policy 與 Module 文件（`lcm/v2`）以 YAML（`application/yaml`�
 | `/timeline` | 跨資源的時間軸。兩種時間軸都接受 `kinds` 與 `excludeKinds`（可重複或以逗號分隔）、`from` 與 `to`。 |
 | `/connections` | 主機連線，唯讀；絕不回傳位址或使用者名稱（[resources.md](resources.md#連線)）。 |
 | `/overview` | 一個回應就含主控台首頁所顯示的內容：各型別與健康的計數、需要注意的資源（最緊急的在前）、每個資源一天的每小時可用率與最新一筆時間軸紀錄、進行中的 run、自 `since`（預設 24 小時）以來的部署，以及正在觸發的 alert。 |
-| `/attention` | 跨元件、需要營運者處理事項的單一清單（[console.md](console.md#首頁)）。類型有 `security`、`run`、`alert` 與 `backup`（最新自身備份的第二份複製失敗）。 |
-| `/self-backups` | LCM 自己的備份，最新的在前，包含失敗的：`enabled`（`LCM_SELF_BACKUP_KEEP` 為 0 時是 false）、`copyDir`（`LCM_SELF_BACKUP_COPY_DIR`，沒設定時為空）與 `items`，也就是備份紀錄，帶有 `copyState`（`copied`、`failed`，或沒有設定第二份複製時為空）與 `copyError`。還原是指令 `lcm admin restore`（[operations.md](operations.md#還原)），不是 API 操作。 |
-| `/host/components` | 與執行中執行檔比較的主機元件檔案；唯讀（[operations.md](operations.md#元件狀態)）。 |
+| `/attention` | 跨元件、需要營運者處理事項的單一清單（[console.md](console.md#首頁)）。類型有 `security`、`run`（最近一次執行失敗的已部署 policy，包括 LCM 自身備份失敗）、`alert` 與 `backupStale`（備份已開啟，但超過 48 小時沒有成功的備份，備份 policy 被暫停或刪除時就會如此）。 |
+| `/self-backups` | LCM 自己的備份，最新的在前，包含失敗的：`enabled`（`LCM_SELF_BACKUP_KEEP` 為 0 時是 false）、`dir`（存放它們的目錄：`LCM_SELF_BACKUP_DIR`，否則是 `<data dir>/backups`）、`dataDir`、`policies`（已部署且含 `lcm.backup` 節點的 policy，各有 `paused`；空表示沒有任何東西在備份）與 `items`，也就是備份紀錄；失敗的紀錄在 `error` 說明原因。還原是指令 `lcm admin restore`（[operations.md](operations.md#還原)），不是 API 操作。 |
+| `/host/components` | 與執行中執行檔比較的主機元件檔案，以及 `deploy` 的 `components.journal` unit（`journal`）；唯讀（[operations.md](operations.md#元件狀態)）。 |
 | `/onboarding/plan` | `POST` 草稿，取得文件、驗證結果、每個管理項目的狀態，以及補齊其餘授權的 root 指令；不儲存任何東西（[resources.md](resources.md#加入資源)）。 |
 | `/resources/{resource}/grants` | 資源的管理項目與主機已開放的授權；唯讀（[resources.md](resources.md#主機授權)）。 |
 
@@ -177,9 +177,7 @@ Secret 是只寫的：沒有任何端點回傳值。三條路由都需要主控�
 密碼錯誤回應 403 `reauthentication_failed`；失敗依帳號計數，與登入失敗相同，次數過多回應 429。受保護的 secret 回應 403 `secret_protected`，只由伺服器環境提供的回應 409 `secret_environment`。規則、上限與稽核項目見 [operations.md](operations.md#管理-secret)。
 ## 系統通知
 
-`GET /system-notifications` 回傳四類（`run`、`health`、`backup`、`deploy`）的開關與各自上次送出的時間、管道種類、佇列計數（`pending`、`expired`、`dropped`、`lastError`）、`policyLastSentAt`，以及對外 `heartbeat` 的狀態。回應絕不含目的地或憑證。`ETag` 是設定版本。各類回報什麼見 [operations.md](operations.md#系統通知)。
-
-`PUT /system-notifications` 變更開關。它需要帶版本的 `If-Match`（不符回 409）、body `{"kinds": {"run": false}, "reason": "..."}`，並回傳新的狀態。未列出的類別維持原值；理由為 1 到 500 個可顯示字元，並寫入稽核。兩個路由都需要 `admin` token。
+`GET /system-notifications` 回傳管道種類、`configured`、policy 以 notify 節點 `system` 目標送出之訊息的佇列（`lastSentAt`、`pending`、`expired`、`dropped`、`lastError`），以及對外 `heartbeat` 的狀態。回應絕不含目的地或憑證，且需要 `admin` token。LCM 沒有自己的通知可以開關，所以這個路由是唯讀的；佇列如何運作見 [operations.md](operations.md#系統通知)。
 
 ## 入站端點
 

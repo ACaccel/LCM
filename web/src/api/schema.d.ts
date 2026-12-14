@@ -697,10 +697,11 @@ export interface paths {
         /**
          * Backups of LCM's own database
          * @description The records of LCM's own backups (kind `self`), newest first, including failed ones,
-         *     with whether the backups are on and where the second copy goes. `copyState` of a record
-         *     says whether its copy was made (`copied`), failed (`failed`, with `copyError`) or was
-         *     not configured (empty). Restoring is the offline command `lcm admin restore`, not an
-         *     API operation.
+         *     with whether the backups are on, the directory that holds them (`dir`), the policies
+         *     that take them (`policies`) and the data directory a restore replaces (`dataDir`). A
+         *     failed record says why in `error`, for example
+         *     that the directory is missing. Restoring is the offline command `lcm admin restore`, not
+         *     an API operation.
          */
         get: operations["listSelfBackups"];
         put?: never;
@@ -2162,14 +2163,10 @@ export interface paths {
         };
         /**
          * getSystemNotifications
-         * @description Admin-only. The switches of the four system notification kinds, the channels they use, the bounded queue and the state of the outbound heartbeat. The ETag is the settings version. It never carries a destination, address or credential.
+         * @description Admin-only. The state of the messages policies send through the notify step's `system` target (the channels, the bounded queue) and of the outbound heartbeat. LCM sends nothing on its own, so there is nothing to switch. It never carries a destination, address or credential.
          */
         get: operations["getSystemNotifications"];
-        /**
-         * updateSystemNotifications
-         * @description Admin-only. Switches kinds on or off; kinds left out keep their value. A reason is required and recorded in the audit log, and turning a kind off is announced to the channels.
-         */
-        put: operations["updateSystemNotifications"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -2473,33 +2470,21 @@ export interface components {
             notificationChannels: ("konata" | "webhook")[];
             maxSilenceSeconds: number;
         };
-        /**
-         * @description `run`: a policy run failed or was interrupted and no notify step reported it. `health`: a service or machine went down or recovered, unless a deployed policy triggers on that health. `backup`: a service or self backup failed outside a policy run. `deploy`: the self-deploy failed or was reverted and the policy did not report it.
-         * @enum {string}
-         */
-        SystemNotificationKind: "run" | "health" | "backup" | "deploy";
         SystemNotifications: {
-            version: number;
             /** @description Whether any notification channel is configured; without one nothing is queued. */
             configured: boolean;
             /** @description Kinds of the configured channels; destinations and credentials stay in host configuration. */
             channels: ("konata" | "webhook")[];
-            kinds: {
-                kind: components["schemas"]["SystemNotificationKind"];
-                enabled: boolean;
-                /** Format: date-time */
-                lastSentAt: string | null;
-            }[];
             /**
              * Format: date-time
              * @description The last message a policy sent through the notify step's `system` target.
              */
-            policyLastSentAt: string | null;
-            /** @description Notices waiting for delivery. */
+            lastSentAt: string | null;
+            /** @description Messages waiting for delivery. */
             pending: number;
-            /** @description Notices that could not be delivered within their lifetime. */
+            /** @description Messages that could not be delivered within their lifetime. */
             expired: number;
-            /** @description Notices discarded because the queue was full. */
+            /** @description Messages discarded because the queue was full. */
             dropped: number;
             /** @description The last delivery failure, one sanitized line; empty when none. */
             lastError: string;
@@ -2514,14 +2499,6 @@ export interface components {
                 /** @description One line without the address. */
                 lastFailure: string;
             };
-        };
-        SystemNotificationsUpdate: {
-            /** @description The switches to change, by kind. */
-            kinds: {
-                [key: string]: boolean;
-            };
-            /** @description Why the setting changes; recorded in the audit log. */
-            reason: string;
         };
         SecuritySettingsUpdate: {
             preset?: components["schemas"]["SecurityPreset"];
@@ -3544,19 +3521,20 @@ export interface components {
             /** Format: date-time */
             prunedAt: string | null;
             restorable: boolean;
-            /**
-             * @description The second copy of a self backup (`LCM_SELF_BACKUP_COPY_DIR`). Empty when none was configured at the time, and for other kinds of backup.
-             * @enum {string}
-             */
-            copyState: "" | "copied" | "failed";
-            /** @description Why the second copy failed; empty otherwise. */
-            copyError: string;
         };
         SelfBackups: {
             /** @description False when `LCM_SELF_BACKUP_KEEP=0` turned the backups off. */
             enabled: boolean;
-            /** @description The configured second location; empty when none is set. */
-            copyDir: string;
+            /** @description The directory that holds the backups: `LCM_SELF_BACKUP_DIR`, else `<data dir>/backups`. */
+            dir: string;
+            /** @description The data directory a restore replaces. */
+            dataDir: string;
+            /** @description The deployed policies that take the backups, that is, contain an `lcm.backup` node. Empty when none does, so no backup is taken. */
+            policies: {
+                name: string;
+                /** @description A paused policy takes no backup. */
+                paused: boolean;
+            }[];
             items: components["schemas"]["Backup"][];
         };
         BackupList: {
@@ -4205,13 +4183,13 @@ export interface components {
             /** @description Unique and stable while the same condition lasts, so a client can remember a dismissal; a new failure gets a new id. */
             id: string;
             /** @enum {string} */
-            kind: "security" | "run" | "alert" | "backup";
+            kind: "security" | "run" | "alert" | "backupStale";
             /**
              * @description What the item is about: the incident id (security), the run id
-             *     (run), the alert fingerprint (alert) or the self backup id (backup).
+             *     (run) or the alert fingerprint (alert); empty for backupStale.
              */
             ref: string;
-            /** @description The service (security, may be empty), policy (run), resource (alert, may be empty) or `lcm` (backup). */
+            /** @description The service (security, may be empty), policy (run), resource (alert, may be empty) or `lcm` (backupStale). */
             subject: string;
             /** @enum {string} */
             severity: "critical" | "warning";
@@ -4683,6 +4661,8 @@ export interface components {
             name: "core" | "machine-power" | "security" | "deploy" | "ingress";
             state: components["schemas"]["HostComponentState"];
             files: components["schemas"]["HostFile"][];
+            /** @description Units whose journal the deploy helper may read for the console (`components.journal` of `host.json`). Only the `deploy` component carries it, and only when it lists units and the host configuration is readable. */
+            journal?: string[];
         };
         /** @description What the operator fills in; fields that do not belong to the `kind` are ignored. */
         OnboardingDraft: {
@@ -8382,54 +8362,14 @@ export interface operations {
             /** @description The current state. */
             200: {
                 headers: {
-                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["SystemNotifications"];
                 };
             };
-            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            409: components["responses"]["Conflict"];
-            422: components["responses"]["Unprocessable"];
-            429: components["responses"]["TooManyRequests"];
-            500: components["responses"]["Internal"];
-            503: components["responses"]["Unavailable"];
-        };
-    };
-    updateSystemNotifications: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description Strong quoted version; first version is "0". */
-                "If-Match": string;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SystemNotificationsUpdate"];
-            };
-        };
-        responses: {
-            /** @description The state after the change. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SystemNotifications"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            409: components["responses"]["Conflict"];
-            422: components["responses"]["Unprocessable"];
-            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["Internal"];
             503: components["responses"]["Unavailable"];
         };

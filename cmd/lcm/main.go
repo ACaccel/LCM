@@ -108,6 +108,12 @@ type app struct {
 
 	// hostSetup, when set, replaces the real host of the host commands.
 	hostSetup func() (hostsetup.Host, error)
+
+	// euid and lchown, when set, replace os.Geteuid and os.Lchown where a
+	// command hands files back to another account, so tests can exercise
+	// the root path without being root.
+	euid   func() int
+	lchown func(path string, uid, gid int) error
 }
 
 func main() {

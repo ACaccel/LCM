@@ -59,6 +59,14 @@ spec:
 
 Module（`kind: Module`）是可重複使用的子圖，具有 `spec.params`（沒有 `default` 的參數為必填），並且剛好有一個 `module.input` 節點與至少一個 `module.output` 節點。Policy 以節點的形式引用它。
 
+### 失敗的執行與 `flow.fail`
+
+節點失敗且有 `error` 連線時，這個失敗就算已處理：執行會繼續，處理了所有失敗的執行最後是 `succeeded`。流程已經通知的失敗（`error` 路徑上有 notify 步驟），對營運者來說仍然是失敗，所以處理失敗的路徑要接上 `flow.fail` 節點。處理過失敗的執行走到 `flow.fail` 時仍會以 `failed` 結束；[首頁](console.md#待處理事項)會列出每個已部署、最近一次執行失敗的流程，所有流程因此遵守同一條規則，不必為某一種失敗另外處理。
+
+- `flow.fail` 只有一個 prop：`message`，必填的範本字串。它會被整理成最多 500 個字元的一行，記為執行的錯誤（`node <id> failed: <message>`），首頁以它作為該項目的詳細說明。
+- 它會立刻結束執行：仍在執行的節點會被取消，和任何未處理的失敗相同。它不會重試，也沒有輸出連接埠。請不要連它的 `error` 連線；錯誤一旦被處理，執行又會以 `succeeded` 結束。dry run 同樣以 `failed` 結束。
+- 把它放在回報失敗的步驟之後，讓 notify 步驟先執行。不算失敗的路徑（被時間窗擋下、CI 沒有通過的 commit、沒有事可做）不接它。
+
 ### 伺服器在哪裡解析資源
 
 當 `lifecycle.*` 節點的 `resource` prop 是字面值，或只用到 `params`（例如範本的 `{{ params.resource }}`，包含靜態的 module 參數）時，伺服器會解析它。目標取決於 trigger 事件的節點，會顯示為執行時才決定（[console.md](console.md#資源詳情)）。
@@ -87,7 +95,7 @@ Module（`kind: Module`）是可重複使用的子圖，具有 `spec.params`（�
 ```sh
 curl -H "Authorization: Bearer $LCM_TOKEN" localhost:7800/api/v1/templates          # parameters of each template
 curl -H "Authorization: Bearer $LCM_TOKEN" -X POST localhost:7800/api/v1/templates/restart-on-down/instantiate \
-     -d '{"name":"web-restart","params":{"resource":"web","notifySecret":"discord-ops"},"dryRun":true}'
+     -d '{"name":"web-restart","params":{"resource":"web","notifyTarget":"discord","notifySecret":"discord-ops"},"dryRun":true}'
 ```
 
 目標服務是參數 `resource`。結果是一般的 policy：它的參數放在 `spec.params`，節點讀取 `params.*`，因此之後要改參數就得編輯文件。Trigger 的 props 不能是運算式，所以 trigger 使用的內容（儲存庫、branch、排程、監看的服務）會在範本實例化時直接寫入 trigger。
@@ -100,6 +108,16 @@ curl -H "Authorization: Bearer $LCM_TOKEN" -X POST localhost:7800/api/v1/templat
 | `cert-expiry` | 資源的 `tls` 檢查轉為 `down`（憑證即將到期、驗證失敗或無法連線），然後通知。 |
 | `restart-on-down` | 健康狀態轉為 `down`，若冷卻時間內沒有重啟過就重新啟動，等待恢復，通知。冷卻時間內會通知流程已放棄。 |
 
+回報失敗的路徑都接上 `flow.fail`，所以執行在 notify 步驟之後以 `failed` 結束（[失敗的執行與 `flow.fail`](#失敗的執行與-flowfail)）：
+
+| 範本 | 以 `failed` 結束 | 以 `succeeded` 結束 |
+|---|---|---|
+| `auto-deploy` | 部署失敗或服務不健康而已回復、回復失敗、部署前備份失敗、部署需要營運者處理、無法檢查 CI、其他任何步驟失敗 | 部署成功且服務健康、CI 沒有通過或在 `ciWait` 後仍在等待的 commit、部署時段之外的 commit |
+| `restart-on-down` | 重新啟動後服務仍是 down、重新啟動失敗、因冷卻時間而沒有重新啟動、其他任何步驟失敗 | 服務已恢復 |
+| `scheduled-backup` | 備份失敗、heartbeat 沒有送達、其他任何步驟失敗 | 備份成功且已確認 |
+| `post-deploy-verify` | 服務已回復、回復失敗、其他任何步驟失敗 | 服務轉為 healthy |
+| `cert-expiry` | 某個步驟意外失敗 | 對失敗 `tls` 檢查的通知，資源的健康狀態本來就會顯示它 |
+
 需求與限制：
 
 - 目標服務至少需要一個 critical 健康檢查：服務只有在 `healthy` 且檢查結果比部署或重新啟動更新時，才算已恢復。
@@ -110,14 +128,15 @@ curl -H "Authorization: Bearer $LCM_TOKEN" -X POST localhost:7800/api/v1/templat
 
 ### 參數
 
-`notifySecret` 指向一個內含 Discord webhook URL 的 secret。留空時，失敗仍會經由[系統管道](#流程發出的通知)送出。secret 可在主控台或主機上建立（[operations.md](operations.md#管理-secret)）；範本對話框會建議現有的名稱。
+每個範本都以明確的參數 `notifyTarget` 詢問訊息送到哪裡：`system`（預設）是伺服器設定中的通知管道，`discord` 是 secret `notifySecret` 所指的 webhook，或 `none`。產生的 policy 在它的 notify 步驟中寫明這個選擇，沒有其他東西會改變它：`notifySecret` 留空時不送出任何訊息，`none` 也不送出。secret 可在主控台或主機上建立（[operations.md](operations.md#管理-secret)）；範本對話框會建議現有的名稱。
 
 | 參數 | 預設 | 說明 |
 |---|---|---|
 | `resource` | 必填 | Policy 作用的服務（`cert-expiry`：具有 `tls` 檢查的資源）。 |
 | `healthTimeout` | `5m` | 等待服務變為 healthy 的時間（`auto-deploy`、`post-deploy-verify`、`restart-on-down`）。 |
 | `cooldown` | `15m` | `restart-on-down`：兩次重啟之間的最短間隔。 |
-| `notifySecret` | 空 | 內含 Discord webhook URL 的 secret。留空則把失敗送到系統管道。 |
+| `notifyTarget` | `system` | `system`、`discord` 或 `none`（`auto-deploy` 另接受 `konata`）；不接受其他值。 |
+| `notifySecret` | 空 | 給 `discord` 使用：內含 webhook URL 的 secret。留空時不送出任何訊息。 |
 | `schedule` | `0 3 * * *` | `scheduled-backup`：五欄位的 cron 運算式。 |
 | `timezone` | `Asia/Taipei` | `auto-deploy` 與 `scheduled-backup`：時段或排程使用的 IANA 時區。這是範本的預設，不是通用的預設。 |
 | `heartbeatCheck` | 空 | `scheduled-backup`：備份指令回報的 heartbeat 檢查名稱。留空則略過確認；managed 服務的 typed 備份不需要它。 |
@@ -136,10 +155,9 @@ curl -H "Authorization: Bearer $LCM_TOKEN" -X POST localhost:7800/api/v1/templat
 | `ciWait` | `30m` | 放棄之前等待未完成檢查的時間。 |
 | `windows` | 任何時間 | `{days, start, end}` 的清單：days 為 `mon` 到 `sun`（省略時為每天）、`HH:MM`，end 最多到 `24:00`。end 早於 start 時，時段會延續到隔天。在範本實例化時檢查。 |
 | `backupBeforeDeploy` | `false` | 每次部署前先執行服務的備份。服務需要有 `backup` 區段（[services.md](services.md#備份與還原)）。備份失敗時，該 commit 不會部署，也不會回復任何東西；訊息會連同備份的錯誤說明這一點。 |
-| `notifyTarget` | `discord` | `discord` 或 `konata`；不接受其他值。 |
-| `notifyUrl`、`notifyTokenSecret` | 空 | 給 `konata` 使用：路由 URL，以及內含 relay 的 bearer key 的 secret。 |
+| `notifyUrl`、`notifyTokenSecret` | 空 | 給 `konata` 使用：路由 URL，以及內含 relay 的 bearer key 的 secret。`notifyUrl` 留空時不送出任何訊息。 |
 
-沒有設定目的地時（Discord 的 `notifySecret`、konata 的 `notifyUrl`），關於失敗、回復、被擋下的部署或被拒絕的備份的訊息會送到[系統管道](#流程發出的通知)；部署的進度訊息則不送出。
+關於失敗、回復、被擋下的部署或被拒絕的備份的訊息會送到所選的目的地。只有 `discord` 與 `konata` 還會收到部署的進度訊息；選 `system` 或 `none` 時不送出進度訊息。
 
 `auto-deploy` 在部署因 `deploy.needsUpgrade` 失敗後不會回復（[services.md](services.md#來源)），而是發出公告。開啟通知後，每次部署會發送一則訊息，並隨各階段完成而更新。
 
@@ -147,11 +165,29 @@ konata 通知 relay 可以取代 Discord：設定 `notifyTarget: konata`，把 `
 
 ### 流程發出的通知
 
-每個範本都把每一條失敗路徑接到 notify 步驟，包括其他每個節點的錯誤輸出。設定了目的地時，步驟送到該目的地；沒有時，步驟改用 notify 節點的 `system` 目標。
+Policy 回報發生在自己身上的事，而且只透過自己的 notify 步驟。伺服器不會代為送出：只有 notify 步驟執行了而且有目的地，才會有訊息。每個範本都把每一條失敗路徑（包括其他每個節點的錯誤輸出）接到 notify 步驟，並送到 policy 文件所寫的目的地（[參數](#參數)）。
 
-`system` 目標把標題與訊息送到伺服器設定中的通知管道，也就是[系統通知](operations.md#系統通知)與[資安通知](security.md#通知管道)使用的同一組。步驟本身沒有位址：部署 policy 時會拒絕 `url`、`urlSecret` 與 `payload`，`stateKey`、`stages`、`link` 與 `tokenSecret` 則被忽略。它的 key 是 run 加步驟，所以重試不會送兩次。文字會縮成一行已過濾的內容，位址換成 `[address]`。沒有任何管道時，步驟成功並回報 `sent: false`。
+因此下列情況不會產生任何訊息，只能在主控台看到（執行紀錄、流程頁面與活動紀錄）。失敗路徑沒有接 `flow.fail` 的流程，也不會列在首頁（[失敗的執行與 `flow.fail`](#失敗的執行與-flowfail)）：
 
-若 run 中有 notify 步驟已送出訊息，該 run 不會再被當成失敗 run 重複通知。在自己的 policy 中，失敗路徑若要送給收資安通知的人，又不想再存一份目的地，就使用 `system`。
+- 失敗路徑上沒有 notify 步驟的 policy 失敗時。
+- 在到達 notify 步驟之前就中斷的 run，例如因重新啟動而中斷。
+- 沒有健康 policy 的新服務：沒有任何東西監看它的健康，服務變成 down 只會在主控台看到。
+- 沒有目的地的 notify 步驟（沒有 `url` 或 `urlSecret`，或 secret 為空）：步驟成功並回報 `sent: false`，沒有其他東西代替它。
+
+唯一不需要位址的目的地是 notify 節點的 `system` 目標。它把標題與訊息送到伺服器設定中的通知管道，也就是[資安通知](security.md#通知管道)使用的同一組；伺服器如何排入佇列與投遞這些訊息，見 [operations.md](operations.md#系統通知)。
+
+policy 以 `target: system` 明確選用它。步驟本身沒有位址：部署 policy 時會拒絕 `url`、`urlSecret` 與 `payload`，`stateKey`、`stages`、`link` 與 `tokenSecret` 則被忽略。它的 key 是 run 加步驟，所以重試不會送兩次。文字會縮成一行已過濾的內容，位址換成 `[address]`。沒有任何管道時，步驟成功並回報 `sent: false`。
+
+## LCM 自身的備份
+
+`lcm.backup` 節點把 LCM 自己的資料庫與 secret 檔案備份一次，寫入自身備份目錄並套用保留規則（`LCM_SELF_BACKUP_KEEP`）。它沒有 props：備份放哪裡、保留多久是伺服器設定（[operations.md](operations.md#自動備份)）。dry run 不會備份。
+
+- 輸出：`backupId`、`size`（位元組）、`directory`（該備份的目錄）與 `pruned`（保留規則移除了幾份舊備份）。
+- 備份失敗時節點失敗，原因在 `error` 連接埠，例如以 `LCM_SELF_BACKUP_DIR` 指定的備份目錄不存在；`nodes.<id>.message` 含有原因。已有備份在進行時再執行會失敗，retry policy 會再試一次。
+- `LCM_SELF_BACKUP_KEEP=0` 時，節點會永久失敗，訊息指出該設定。
+- 每次備份都稽核為 `lcm.backup`，操作者是 policy run 的身分。
+
+預設的 `lcm-backup` policy（cron、`lcm.backup`，失敗時接 notify 步驟，再接 `flow.fail`）由伺服器部署一次，見 [operations.md](operations.md#自動備份)。它不是範本，因為範本指名一個服務資源，而這個 policy 不作用於任何資源。
 
 ## Policy-as-code
 

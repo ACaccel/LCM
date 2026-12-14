@@ -40,7 +40,7 @@ describe("policy notifications", () => {
         notifyUrl: "",
       }),
     ).steps;
-    expect(step?.destination).toEqual({ target: "discord", secret: "team-discord", configured: true, systemFallback: false });
+    expect(step?.destination).toEqual({ target: "discord", secret: "team-discord", configured: true });
   });
 
   it("reads an optional step without any destination as not configured", () => {
@@ -55,20 +55,37 @@ describe("policy notifications", () => {
 
   it("counts the system target as configured without an address", () => {
     const [step] = policyNotifications(doc([{ id: "n", type: "notify", props: { target: "system", title: "failed" } }])).steps;
-    expect(step?.destination).toEqual({ target: "system", secret: "", configured: true, systemFallback: false });
+    expect(step?.destination).toEqual({ target: "system", secret: "", configured: true });
   });
 
-  it("recognizes a target that falls back to the system channels", () => {
-    const [step] = policyNotifications(
-      doc([{ id: "n", type: "notify", props: { target: "{{ params.notifySecret == '' ? 'system' : 'discord' }}", urlSecret: "{{ params.notifySecret }}" } }], { notifySecret: "" }),
-    ).steps;
-    expect(step?.destination).toMatchObject({ target: "", systemFallback: true });
+  it("evaluates the destination expressions of the built-in templates", () => {
+    const props = {
+      target: "{{ params.notifyTarget == 'none' ? 'discord' : params.notifyTarget }}",
+      optional: true,
+      urlSecret: "{{ params.notifyTarget == 'discord' ? params.notifySecret : '' }}",
+      url: "{{ params.notifyTarget == 'konata' ? params.notifyUrl : '' }}",
+    };
+    const of = (params: Record<string, unknown>) => policyNotifications(doc([{ id: "n", type: "notify", props }], params)).steps[0]?.destination;
+    expect(of({ notifyTarget: "system" })).toEqual({ target: "system", secret: "", configured: true });
+    expect(of({ notifyTarget: "discord", notifySecret: "ops" })).toEqual({ target: "discord", secret: "ops", configured: true });
+    expect(of({ notifyTarget: "konata", notifyUrl: "http://127.0.0.1:4100/x" })).toEqual({ target: "konata", secret: "", configured: true });
+    // None and an empty secret send nowhere, and nothing takes the place of that.
+    expect(of({ notifyTarget: "none", notifySecret: "ops" })).toEqual({ target: "discord", secret: "", configured: false });
+    expect(of({ notifyTarget: "discord", notifySecret: "" })).toEqual({ target: "discord", secret: "", configured: false });
+  });
+
+  it("reads an expression it cannot evaluate as unknown, not as a destination", () => {
+    const dest = (props: Record<string, unknown>, params: Record<string, unknown> = {}) => policyNotifications(doc([{ id: "n", type: "notify", props }], params)).steps[0]?.destination;
+    expect(dest({ target: "discord", urlSecret: "{{ nodes.x.secret }}" })).toMatchObject({ secret: "", configured: true });
+    expect(dest({ target: "{{ params.a ? 'system' : 'discord' }}" })).toMatchObject({ target: "", configured: true });
+    expect(dest({ target: "{{ params.t == 'a' ? 'system' }}" }, { t: "a" })).toMatchObject({ target: "" });
+    expect(dest({ target: "{{ 1 + 1 }}" })).toMatchObject({ target: "" });
   });
 
   it("returns no steps for a policy without notify nodes and folds equal destinations", () => {
     expect(policyNotifications(doc([{ id: "a", type: "flow.if" }])).steps).toEqual([]);
     expect(isNotifyNode({ id: "x", type: "notify.other" })).toBe(true);
     expect(isNotifyNode({ id: "x", type: "notification" })).toBe(false);
-    expect(destinationKey({ target: "discord", secret: "a", configured: true, systemFallback: false })).toBe(destinationKey({ target: "discord", secret: "a", configured: true, systemFallback: false }));
+    expect(destinationKey({ target: "discord", secret: "a", configured: true })).toBe(destinationKey({ target: "discord", secret: "a", configured: true }));
   });
 });

@@ -2,6 +2,7 @@ package templates_test
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -125,14 +126,10 @@ func TestCertExpiryWatchesTLSChecksOfOneResource(t *testing.T) {
 		!slices.Equal(toStrings(trig.Props["resources"]), []string{"site"}) || !slices.Equal(toStrings(trig.Props["statuses"]), []string{"down"}) {
 		t.Errorf("trigger = %+v", trig)
 	}
-	// Without a secret the message goes to the system notification channels.
-	if pol.Spec.Params["notifySecret"] != "" {
+	// The default destination is the system notification channels, named in
+	// the document; no secret is set.
+	if pol.Spec.Params["notifyTarget"] != "system" || pol.Spec.Params["notifySecret"] != "" {
 		t.Errorf("params = %v", pol.Spec.Params)
-	}
-	for _, n := range pol.Spec.Nodes {
-		if n.Type == "notify" && !strings.Contains(n.Props["target"].(string), "'system'") {
-			t.Errorf("notify node %s does not fall back to the system target: %v", n.ID, n.Props["target"])
-		}
 	}
 }
 
@@ -202,7 +199,7 @@ func TestDescriptorGuidesTheForm(t *testing.T) {
 	for _, p := range tpl.Params {
 		byName[p.Name] = p
 	}
-	if p := byName["notifyTarget"]; !slices.Equal(p.Enum, []string{"discord", "konata"}) || p.Default != "discord" {
+	if p := byName["notifyTarget"]; !slices.Equal(p.Enum, []string{"system", "discord", "konata", "none"}) || p.Default != "system" {
 		t.Errorf("notifyTarget = %+v", p)
 	}
 	if p := byName["windows"]; p.Type != templates.TypeWindows {
@@ -346,7 +343,7 @@ func checkFailurePathsNotify(t *testing.T, pol *model.Policy) {
 		return false
 	}
 	for _, n := range pol.Spec.Nodes {
-		if strings.HasPrefix(n.Type, "trigger.") || n.Type == "notify" {
+		if strings.HasPrefix(n.Type, "trigger.") || n.Type == "notify" || n.Type == "flow.fail" {
 			continue
 		}
 		for _, port := range append([]string{"error"}, failurePorts[n.Type]...) {
@@ -380,30 +377,193 @@ func TestEveryFailurePathOfATemplateNotifies(t *testing.T) {
 	}
 }
 
-// TestNotifyTargetFallsBackToTheSystemChannels checks the expression every
-// template notify step uses to pick its target: the configured destination
-// when there is one, the system target otherwise.
-func TestNotifyTargetFallsBackToTheSystemChannels(t *testing.T) {
-	tpl, _ := templates.Get("restart-on-down")
-	for _, tc := range []struct{ secret, want string }{{"", "system"}, {"ops", "discord"}} {
-		out, err := tpl.Render("r", map[string]any{"resource": "web", "notifySecret": tc.secret})
-		if err != nil {
-			t.Fatal(err)
-		}
-		pol, _ := model.DecodePolicy(out)
-		for _, n := range pol.Spec.Nodes {
-			if n.Type != "notify" {
-				continue
-			}
-			target := n.Props["target"].(string)
-			ev, err := expr.ParseTemplate(target, nil)
+// failedNotifies are, per template, the notify steps that report a real
+// failure: each is followed by a flow.fail node, so the run ends failed and
+// Home lists the policy. The notify steps outside the lists report a state
+// that is not a failure of the policy (success, a deploy blocked by its time
+// window, a commit whose CI did not pass, a monitored condition) and the run
+// ends succeeded.
+var failedNotifies = map[string][]string{
+	"auto-deploy":        {"rolled_back", "rollback_failed", "backup_failed", "needs_upgrade", "ci_error", "step_failed"},
+	"restart-on-down":    {"still_down", "gave_up", "restart_failed", "failed"},
+	"scheduled-backup":   {"backup_failed", "heartbeat_missing", "failed"},
+	"post-deploy-verify": {"rolled_back", "rollback_failed", "failed"},
+	"cert-expiry":        {"failed"},
+}
+
+func TestFailureNotifiesEndInFlowFail(t *testing.T) {
+	for _, tpl := range templates.List() {
+		t.Run(tpl.ID, func(t *testing.T) {
+			out, err := tpl.Render("web-"+tpl.ID, minimal(tpl.ID))
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := ev.Eval(expr.NewEnv(expr.Base{Params: pol.Spec.Params}, nil))
-			if err != nil || got != tc.want {
-				t.Errorf("secret %q, node %s: target = %v, %v; want %s", tc.secret, n.ID, got, err, tc.want)
+			pol, err := model.DecodePolicy(out)
+			if err != nil {
+				t.Fatal(err)
 			}
+			nodes := map[string]model.Node{}
+			for _, n := range pol.Spec.Nodes {
+				nodes[n.ID] = n
+			}
+			want := map[string]bool{}
+			for _, id := range failedNotifies[tpl.ID] {
+				want[id] = true
+			}
+			for _, n := range pol.Spec.Nodes {
+				if n.Type != "notify" {
+					continue
+				}
+				var next []string
+				for _, targets := range n.Next {
+					next = append(next, targets...)
+				}
+				ends := len(next) == 1 && nodes[next[0]].Type == "flow.fail"
+				switch {
+				case want[n.ID] && !ends:
+					t.Errorf("notify %s reports a failure but does not continue to flow.fail", n.ID)
+				case !want[n.ID] && ends:
+					t.Errorf("notify %s ends in flow.fail but is not listed as a failure", n.ID)
+				}
+				delete(want, n.ID)
+			}
+			for id := range want {
+				t.Errorf("listed failure notify %s does not exist", id)
+			}
+			for _, n := range pol.Spec.Nodes {
+				if n.Type == "flow.fail" && (len(n.Next) != 0 || strings.TrimSpace(n.Props["message"].(string)) == "") {
+					t.Errorf("flow.fail %s needs a message and no edges", n.ID)
+				}
+			}
+		})
+	}
+}
+
+// destinationChoices are the explicit destinations a template offers, with the
+// parameters that select each one.
+var destinationChoices = []struct {
+	name   string
+	params map[string]any
+}{
+	{"system", map[string]any{"notifyTarget": "system"}},
+	{"webhook", map[string]any{"notifyTarget": "discord", "notifySecret": "ops"}},
+	{"none", map[string]any{"notifyTarget": "none"}},
+	{"webhook without a secret", map[string]any{"notifyTarget": "discord"}},
+}
+
+// notifyProps evaluates the destination props of one notify node of a
+// rendered policy the way the engine does.
+func notifyProps(t *testing.T, pol *model.Policy, n model.Node) (target, urlSecret, url string, optional bool) {
+	t.Helper()
+	eval := func(key string) string {
+		v, ok := n.Props[key]
+		if !ok {
+			return ""
+		}
+		text, isString := v.(string)
+		if !isString {
+			t.Fatalf("node %s: %s = %v is not a string", n.ID, key, v)
+		}
+		ev, err := expr.ParseTemplate(text, nil)
+		if err != nil {
+			t.Fatalf("node %s: %s: %v", n.ID, key, err)
+		}
+		got, err := ev.Eval(expr.NewEnv(expr.Base{Params: pol.Spec.Params}, nil))
+		if err != nil {
+			t.Fatalf("node %s: %s: %v", n.ID, key, err)
+		}
+		return fmt.Sprint(got)
+	}
+	optional, _ = n.Props["optional"].(bool)
+	return eval("target"), eval("urlSecret"), eval("url"), optional
+}
+
+// Every template renders with each destination choice, and what the document
+// says is what happens: the chosen channels, the named secret, or nothing.
+// An empty destination never turns into another one.
+func TestEveryTemplateRendersWithEachDestinationChoice(t *testing.T) {
+	for _, tpl := range templates.List() {
+		for _, choice := range destinationChoices {
+			t.Run(tpl.ID+"/"+choice.name, func(t *testing.T) {
+				params := map[string]any{}
+				for k, v := range minimal(tpl.ID) {
+					params[k] = v
+				}
+				for k, v := range choice.params {
+					params[k] = v
+				}
+				out, err := tpl.Render("r", params)
+				if err != nil {
+					t.Fatal(err)
+				}
+				pol, err := model.DecodePolicy(out)
+				if err != nil {
+					t.Fatal(err)
+				}
+				notifies := 0
+				for _, n := range pol.Spec.Nodes {
+					if n.Type != "notify" {
+						continue
+					}
+					notifies++
+					target, secretName, url, optional := notifyProps(t, pol, n)
+					progress := tpl.ID == "auto-deploy" && slices.Contains([]string{"announce", "deploying", "verifying", "rolling_back", "done"}, n.ID)
+					switch {
+					case choice.name == "system" && !progress:
+						if target != "system" || secretName != "" || url != "" {
+							t.Errorf("node %s: target %q secret %q url %q, want system with no address", n.ID, target, secretName, url)
+						}
+					case choice.name == "webhook":
+						if target != "discord" || secretName != "ops" {
+							t.Errorf("node %s: target %q secret %q, want discord with the named secret", n.ID, target, secretName)
+						}
+					default:
+						// None, an empty secret, and the progress messages of the system
+						// choice: no destination at all, and the step is optional so it succeeds.
+						if target == "system" || secretName != "" || url != "" || !optional {
+							t.Errorf("node %s: target %q secret %q url %q optional %v, want an optional step without a destination", n.ID, target, secretName, url, optional)
+						}
+					}
+				}
+				if notifies == 0 {
+					t.Error("the template has no notify step")
+				}
+			})
+		}
+	}
+}
+
+func TestAutoDeployRelaysTheKonataDestination(t *testing.T) {
+	tpl, _ := templates.Get("auto-deploy")
+	out, err := tpl.Render("r", map[string]any{"resource": "web", "repo": "x", "requireCI": false,
+		"notifyTarget": "konata", "notifyUrl": "http://127.0.0.1:4100/n", "notifyTokenSecret": "key", "notifySecret": "ignored"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pol, _ := model.DecodePolicy(out)
+	for _, n := range pol.Spec.Nodes {
+		if n.Type != "notify" {
+			continue
+		}
+		target, secretName, url, _ := notifyProps(t, pol, n)
+		if target != "konata" || secretName != "" || url != "http://127.0.0.1:4100/n" {
+			t.Errorf("node %s: target %q secret %q url %q", n.ID, target, secretName, url)
+		}
+	}
+}
+
+func TestNotifyTargetOutsideTheChoicesIsRefused(t *testing.T) {
+	tpl, _ := templates.Get("restart-on-down")
+	for _, target := range []string{"konata", "slack", ""} {
+		_, err := tpl.Render("r", map[string]any{"resource": "web", "notifyTarget": target})
+		if target == "" {
+			if err != nil {
+				t.Errorf("empty target: %v", err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), "params.notifyTarget") {
+			t.Errorf("notifyTarget %q: %v", target, err)
 		}
 	}
 }

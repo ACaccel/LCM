@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 )
 
 // File and component states reported by Status.
@@ -32,6 +33,11 @@ type ComponentStatus struct {
 	Name  string       `json:"name"`
 	State string       `json:"state"`
 	Files []FileStatus `json:"files"`
+	// Journal lists the units whose journal the deploy helper may read for
+	// the console (components.journal of the host configuration). Only the
+	// deploy component carries it, and only when the configuration is
+	// readable and trusted.
+	Journal []string `json:"journal,omitempty"`
 }
 
 // Status compares the root files of every component with the versions
@@ -59,6 +65,9 @@ func Status(h Host) ([]ComponentStatus, error) {
 			cs.Files = append(cs.Files, fileStatus(h.FS, f, bytesContent(asset(f.asset))))
 		}
 		cs.State = componentState(cs.Files)
+		if c.name == ComponentDeploy {
+			cs.Journal = journalUnits(h)
+		}
 		out = append(out, cs)
 	}
 	return append(out, ingressStatus(h)), nil
@@ -156,4 +165,15 @@ func componentState(files []FileStatus) string {
 		return StateUnknown
 	}
 	return StateUpToDate
+}
+
+// journalUnits reads components.journal from the host configuration. A
+// configuration that is missing, unreadable or not trusted lists nothing: the
+// files of the components are still reported.
+func journalUnits(h Host) []string {
+	cfg, err := LoadConfig(h.FS, ConfigPath)
+	if err != nil || len(cfg.Components.Journal) == 0 {
+		return nil
+	}
+	return slices.Clone(cfg.Components.Journal)
 }

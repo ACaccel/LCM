@@ -110,46 +110,69 @@ describe("sessions", () => {
 const backup = (over: object) => ({
   id: 1, resource: "lcm", kind: "self", backupId: "20261103T030000Z-0a1b2c3d", startedAt: ago(3_600_000), finishedAt: ago(3_590_000), outcome: "succeeded",
   size: 8192, sources: [], manifestSha256: "b".repeat(64), skipped: 0, actor: { kind: "system", id: "lcm", name: "lcm" }, runId: "", error: "",
-  prunedAt: null, restorable: false, copyState: "", copyError: "", ...over,
+  prunedAt: null, restorable: false, ...over,
 });
 
 describe("self backups", () => {
-  it("shows the second copy of each backup, the reason a copy failed, and how to restore the newest", async () => {
+  it("shows the directory in use, the reason a backup failed and the restore command with the right paths", async () => {
     serve({}, {
       "/api/v1/self-backups": {
-        enabled: true, copyDir: "/mnt/backup/lcm",
+        enabled: true, dir: "/mnt/backup/lcm", dataDir: "/var/lib/lcm", policies: [{ name: "lcm-backup", paused: false }],
         items: [
-          backup({ id: 3, backupId: "20261103T030000Z-0a1b2c3d", copyState: "failed", copyError: "the copy directory is not available" }),
-          backup({ id: 2, backupId: "20261102T030000Z-0a1b2c3d", copyState: "copied" }),
+          backup({ id: 3, backupId: "", outcome: "failed", error: "backup directory: /mnt/backup/lcm does not exist; mount or create it" }),
+          backup({ id: 2, backupId: "20261102T030000Z-0a1b2c3d" }),
           backup({ id: 1, backupId: "20261101T030000Z-0a1b2c3d" }),
-          backup({ id: 0, backupId: "", outcome: "failed", error: "disk full" }),
         ],
       },
     });
     show(<SelfBackupsCard />);
     const table = await screen.findByRole("table", { name: s.settings.selfBackup.title });
-    expect(within(table).getByText(s.settings.selfBackup.copy.copied)).toBeTruthy();
-    expect(within(table).getByText(s.settings.selfBackup.copy.failed)).toBeTruthy();
-    expect(within(table).getByText("the copy directory is not available")).toBeTruthy();
-    expect(within(table).getByText(s.settings.selfBackup.copy.none)).toBeTruthy();
-    expect(within(table).getByText("disk full")).toBeTruthy();
+    expect(within(table).getByText(/does not exist; mount or create it/)).toBeTruthy();
     expect(screen.getByText("/mnt/backup/lcm")).toBeTruthy();
-    // The restore hint names the newest backup and the command to copy.
+    expect(screen.queryByText(s.settings.selfBackup.sameDiskHelp)).toBeNull();
+    // The restore hint names the newest backup that exists and where the backups are.
     expect(screen.getByText(s.settings.selfBackup.restoreHelp)).toBeTruthy();
-    expect(screen.getAllByText(restoreCommand("20261103T030000Z-0a1b2c3d")).length).toBeGreaterThan(0);
-    expect(restoreCommand("x")).toContain("lcm admin restore");
+    const command = "sudo systemctl stop lcm.service && sudo -u lcm /usr/local/bin/lcm admin restore --data-dir /var/lib/lcm --self-backup-dir /mnt/backup/lcm 20261102T030000Z-0a1b2c3d";
+    expect(screen.getAllByText(command).length).toBeGreaterThan(0);
   });
 
-  it("says no second copy is set when the directory is not configured", async () => {
-    serve({}, { "/api/v1/self-backups": { enabled: true, copyDir: "", items: [backup({})] } });
+  it("leaves out the backup directory when it is the default one and says it shares the disk", async () => {
+    serve({}, { "/api/v1/self-backups": { enabled: true, dir: "/var/lib/lcm/backups", dataDir: "/var/lib/lcm", policies: [{ name: "lcm-backup", paused: false }], items: [backup({})] } });
     show(<SelfBackupsCard />);
-    expect(await screen.findByText(s.settings.selfBackup.copyHelp)).toBeTruthy();
+    expect(await screen.findByText(s.settings.selfBackup.sameDiskHelp)).toBeTruthy();
+    expect(screen.getAllByText(/lcm admin restore --data-dir \/var\/lib\/lcm 20261103T030000Z-0a1b2c3d$/).length).toBeGreaterThan(0);
+  });
+
+  it("quotes paths that need it", () => {
+    expect(restoreCommand("x", "/srv/my lcm", "/mnt/it's")).toContain("--data-dir '/srv/my lcm' --self-backup-dir '/mnt/it'\\''s' x");
   });
 
   it("says the backups are off", async () => {
-    serve({}, { "/api/v1/self-backups": { enabled: false, copyDir: "", items: [] } });
+    serve({}, { "/api/v1/self-backups": { enabled: false, dir: "", dataDir: "", policies: [], items: [] } });
     show(<SelfBackupsCard />);
     expect(await screen.findByText(s.settings.selfBackup.off)).toBeTruthy();
     expect(screen.queryByText(s.settings.selfBackup.restoreTitle)).toBeNull();
+  });
+
+  it("names the policy that takes the backups with a link", async () => {
+    serve({}, { "/api/v1/self-backups": { enabled: true, dir: "/var/lib/lcm/backups", dataDir: "/var/lib/lcm", policies: [{ name: "lcm-backup", paused: false }], items: [backup({})] } });
+    show(<SelfBackupsCard />);
+    const link = await screen.findByRole("link", { name: "lcm-backup" });
+    expect(link.getAttribute("href")).toBe("/automation/policies/lcm-backup");
+    expect(screen.queryByText(s.settings.selfBackup.policyNone)).toBeNull();
+    expect(screen.queryByText(s.settings.selfBackup.policyPausedHint)).toBeNull();
+  });
+
+  it("says a paused backup policy takes no backup", async () => {
+    serve({}, { "/api/v1/self-backups": { enabled: true, dir: "/var/lib/lcm/backups", dataDir: "/var/lib/lcm", policies: [{ name: "lcm-backup", paused: true }], items: [backup({})] } });
+    show(<SelfBackupsCard />);
+    expect(await screen.findByText(s.settings.selfBackup.policyPaused)).toBeTruthy();
+    expect(screen.getByText(s.settings.selfBackup.policyPausedHint)).toBeTruthy();
+  });
+
+  it("says that no deployed policy takes backups", async () => {
+    serve({}, { "/api/v1/self-backups": { enabled: true, dir: "/var/lib/lcm/backups", dataDir: "/var/lib/lcm", policies: [], items: [backup({})] } });
+    show(<SelfBackupsCard />);
+    expect(await screen.findByText(s.settings.selfBackup.policyNone)).toBeTruthy();
   });
 });

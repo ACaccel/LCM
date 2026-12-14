@@ -78,6 +78,21 @@
       ]
     },
     {
+      "type": "flow.fail",
+      "category": "flow",
+      "description": "Ends the run as failed with the message as the run error; nodes still in flight are cancelled. Use it after the step that handles a failure (usually a notification) so that Home lists the policy. It has no output ports and is never retried.",
+      "effect": "none",
+      "ports": [],
+      "props": [
+        {
+          "name": "message",
+          "type": "string",
+          "required": true,
+          "description": "why the run failed, one line; recorded as the run error and shown on Home"
+        }
+      ]
+    },
+    {
       "type": "flow.if",
       "category": "flow",
       "description": "Takes the true or false port depending on a condition.",
@@ -382,6 +397,16 @@
       ]
     },
     {
+      "type": "lcm.backup",
+      "category": "lcm",
+      "description": "Backs up LCM's own database and secret files into the self backup directory and applies the retention (LCM_SELF_BACKUP_KEEP). Fails with the reason when the directory is missing, or while another backup is running.",
+      "effect": "write",
+      "ports": [
+        "out"
+      ],
+      "props": []
+    },
+    {
       "type": "lifecycle.backup",
       "category": "lifecycle",
       "description": "Runs the service's backup: its command, or the typed backup of a managed service.",
@@ -669,7 +694,7 @@
     {
       "type": "notify",
       "category": "notify",
-      "description": "Sends a notification to a webhook, Discord, ntfy or a konata relay. With stateKey, Discord messages are edited in place on later runs and konata messages within a run. Output: sent, target, messageId, edited.",
+      "description": "Sends a notification to a webhook, Discord, ntfy or a konata relay, or with target system to the notification channels of the LCM server configuration. With stateKey, Discord messages are edited in place on later runs and konata messages within a run. Output: sent, target, messageId, edited.",
       "effect": "write",
       "ports": [
         "out"
@@ -683,9 +708,10 @@
             "webhook",
             "discord",
             "ntfy",
-            "konata"
+            "konata",
+            "system"
           ],
-          "description": "where to send"
+          "description": "where to send; system uses the notification channels of the LCM server configuration, so url, urlSecret and tokenSecret do not apply and only title, message and status are used"
         },
         {
           "name": "url",
@@ -752,7 +778,7 @@
         {
           "name": "optional",
           "type": "boolean",
-          "description": "send nothing, and succeed, when neither url nor urlSecret is set; for destinations that a template parameter may leave empty"
+          "description": "send nothing, and succeed, when neither url nor urlSecret is set; for destinations that a template parameter may leave empty. Has no effect on target system, which always sends"
         },
         {
           "name": "status",
@@ -1175,3 +1201,4 @@
     }
   ]
 }
+

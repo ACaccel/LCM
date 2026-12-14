@@ -49,7 +49,7 @@ LCM_SECURITY_WEBHOOK_TOKEN_SECRET=security-webhook-token
 
 送出資安通知是選用功能。沒有任何管道時，LCM 仍會記錄每個 incident 並顯示在主控台，只是 incident 的投遞狀態顯示為 `disabled`。LCM 不依賴任何特定的目的地。
 
-LCM 的[系統通知](operations.md#系統通知)（流程執行失敗、健康狀態變化、備份失敗、自我部署失敗）與使用 notify 節點 `system` 目標的 policy 訊息也經由這些管道，資安模組關閉時同樣如此。
+使用 notify 節點 `system` 目標的 policy 訊息（[系統通知](operations.md#系統通知)）也經由這些管道，資安模組關閉時同樣如此。
 
 管道是一種通知目的地。目前有兩種：[Konata](#konata) 與 [Webhook](#webhook)，可以設定其中一種或兩種都設。目的地與憑證都放在主機的環境檔與 secret，不放在主控台或文件裡，所以能登入主控台的人無法把通知改送到別處（[架構](architecture.md#重要決策)）。
 
@@ -131,7 +131,7 @@ Webhook 管道會把每個 incident 修訂以一筆 JSON 事件 POST 到你指�
 - `LCM_SECURITY_WEBHOOK_TOKEN_SECRET` 為選用，指定其值要當作 bearer token 送出的 secret。它需要搭配 URL secret。
 - LCM 在啟動時讀取並檢查這些 secret，缺少或 URL 不可接受時會拒絕啟動。每次送出前還會再讀一次 URL，所以更換 secret 的值就能輪替目的地，不必重新啟動。
 - incident 摘要會經由這個管道離開主機。它們是已過濾的 collector 文字，不是原始日誌。
-- [系統通知](operations.md#系統通知)也經由同一個管道，`"type": "system.notice"`；`incident.source` 為 `lcm`，`incident.fingerprint` 以 `system:` 開頭。
+- [系統通知](operations.md#系統通知)也經由同一個管道，`"type": "system.notice"`；`incident.source` 為 `lcm`，`incident.fingerprint` 為 `system:policy`。
 
 **設定。**
 

@@ -97,9 +97,9 @@ Resources of every type live under `/resources`. `{resource}` in a path is the r
 | `/timeline` | The timeline across resources. Both timelines take `kinds` and `excludeKinds` (repeated or comma separated), `from` and `to`. |
 | `/connections` | Host connections, read only; they never return an address or user name ([resources.md](resources.md#connections)). |
 | `/overview` | One response with what the console home shows: counts per type and health, resources needing attention (most urgent first), a day of hourly availability and the newest timeline entry per resource, active runs, deployments since `since` (default 24 hours) and firing alerts. |
-| `/attention` | One list of what needs an operator across components ([console.md](console.md#home)). Its kinds are `security`, `run`, `alert` and `backup` (the second copy of the newest self backup failed). |
-| `/self-backups` | LCM's own backups, newest first, including failed ones: `enabled` (false when `LCM_SELF_BACKUP_KEEP` is 0), `copyDir` (`LCM_SELF_BACKUP_COPY_DIR`, empty when unset) and `items`, backup records with `copyState` (`copied`, `failed` or empty for none configured) and `copyError`. Restoring is the command `lcm admin restore` ([operations.md](operations.md#restore)), not an API operation. |
-| `/host/components` | Host component files compared with the running binary; read only ([operations.md](operations.md#component-status)). |
+| `/attention` | One list of what needs an operator across components ([console.md](console.md#home)). Its kinds are `security`, `run` (a deployed policy whose latest run failed, which includes a failed backup of LCM itself), `alert` and `backupStale` (backups are on but none succeeded for more than 48 hours, which a paused or deleted backup policy causes). |
+| `/self-backups` | LCM's own backups, newest first, including failed ones: `enabled` (false when `LCM_SELF_BACKUP_KEEP` is 0), `dir` (the directory that holds them: `LCM_SELF_BACKUP_DIR`, else `<data dir>/backups`), `dataDir`, `policies` (the deployed policies that contain the `lcm.backup` node, each with `paused`; empty means nothing takes backups) and `items`, backup records; a failed one says why in `error`. Restoring is the command `lcm admin restore` ([operations.md](operations.md#restore)), not an API operation. |
+| `/host/components` | Host component files compared with the running binary, and for `deploy` the units of `components.journal` (`journal`); read only ([operations.md](operations.md#component-status)). |
 | `/onboarding/plan` | `POST` a draft to get the document, its validation, the state of each management item and the root command that grants the rest; stores nothing ([resources.md](resources.md#adding-a-resource)). |
 | `/resources/{resource}/grants` | Management items of a resource and what the host grants; read only ([resources.md](resources.md#host-grants)). |
 
@@ -177,9 +177,7 @@ Secrets are write-only: no endpoint returns a value. All three routes need a con
 A wrong password answers 403 `reauthentication_failed`; failures count per account like failed logins, and too many answer 429. A protected secret answers 403 `secret_protected`, and one that only the server environment provides 409 `secret_environment`. Rules, limits and audit entries are in [operations.md](operations.md#managing-secrets).
 ## System notifications
 
-`GET /system-notifications` returns the switches of the four kinds (`run`, `health`, `backup`, `deploy`) with the last time each sent, the channel kinds, the queue counters (`pending`, `expired`, `dropped`, `lastError`), `policyLastSentAt` and the state of the outbound `heartbeat`. It never carries a destination or credential. The `ETag` is the settings version. What each kind reports is in [operations.md](operations.md#system-notifications).
-
-`PUT /system-notifications` changes switches. It takes `If-Match` with the version (a mismatch is 409), a body `{"kinds": {"run": false}, "reason": "..."}` and answers with the new state. Kinds left out keep their value; the reason is 1 to 500 printable characters and is audited. Both routes need an `admin` token.
+`GET /system-notifications` returns the channel kinds, `configured`, the queue of the messages policies send with the notify node's `system` target (`lastSentAt`, `pending`, `expired`, `dropped`, `lastError`) and the state of the outbound `heartbeat`. It never carries a destination or credential and needs an `admin` token. LCM has no notifications of its own to switch, so the route is read-only; how the queue works is in [operations.md](operations.md#system-notifications).
 
 ## Inbound endpoints
 

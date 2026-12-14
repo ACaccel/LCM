@@ -10,7 +10,6 @@ import (
 	"github.com/ACaccel/lcm/internal/clock"
 	"github.com/ACaccel/lcm/internal/engine"
 	"github.com/ACaccel/lcm/internal/resource"
-	"github.com/ACaccel/lcm/internal/selfbackup"
 )
 
 // reconcileInterval is how often lifecycle states are compared with what
@@ -18,25 +17,13 @@ import (
 // does not keep a state that is no longer true.
 const reconcileInterval = time.Minute
 
-// systemNoticeInterval is how often the system notification sweeps look for
-// new events and the queue is delivered. A notice is queued within one
-// interval of its event, plus the settling time of the sweep.
+// systemNoticeInterval is how often the queue of policy messages for the
+// system channels is delivered.
 const systemNoticeInterval = 30 * time.Second
 
 // loopStaleAfter is how long the reconcile loop may go without running
 // before the heartbeat stops vouching for the background loops.
 const loopStaleAfter = 5 * reconcileInterval
-
-// activePlans gives the system notifications the deployed policies, which
-// exist only after the engine is built.
-type activePlans struct{ a *App }
-
-func (p activePlans) ActivePlans() []*engine.Plan {
-	if p.a.Engine == nil {
-		return nil
-	}
-	return p.a.Engine.ActivePlans()
-}
 
 // healthy is the heartbeat's condition: the database accepts a write and
 // the background loops are running (the reconcile loop ran lately).
@@ -94,11 +81,6 @@ func every(ctx context.Context, clk clock.Clock, interval time.Duration, kick <-
 	}
 }
 
-// selfBackupInterval is the shortest time between two backups of LCM's own
-// database: a backup about once a day, whenever the retention loop first
-// finds the last one older.
-const selfBackupInterval = 23 * time.Hour
-
 // retentionJobs deletes expired data. Each job reports how many rows it
 // removed; failures are logged and retried at the next interval.
 func (a *App) retentionJobs(ctx context.Context) {
@@ -108,17 +90,6 @@ func (a *App) retentionJobs(ctx context.Context) {
 	}
 	if err := a.SysNotify.Prune(ctx); err != nil && ctx.Err() == nil {
 		a.log.Warn("system notification retention failed", "error", err)
-	}
-	if a.SelfBackup != nil {
-		switch res, err := a.SelfBackup.Run(ctx); {
-		case errors.Is(err, selfbackup.ErrTooSoon):
-		case err != nil:
-			if ctx.Err() == nil {
-				a.log.Warn("self backup failed", "error", err)
-			}
-		default:
-			a.log.Info("self backup made", "backup", res.BackupID, "bytes", res.Size, "removed", len(res.Pruned))
-		}
 	}
 	jobs := []struct {
 		name string

@@ -60,7 +60,7 @@ Package names below are directories of `internal/`. All code lives there except 
 | `app` | Builds all components in dependency order, registers the resource types, loads connections, recovers machine and router operations and gates, runs observation, triggers, monitor sync, retention and reconciliation, and shuts down in reverse. The only place that connects components. |
 | `config` | Environment and flag configuration, validation, slog setup. |
 | `store` | SQLite with one writer connection and a reader pool. Numbered migrations in `migrations/` are applied at startup, and a newer schema is rejected. `storetest` opens a temp-dir database for tests. |
-| `selfbackup` | Backups of LCM's own database and secret files, written by the server itself without privileges, with an optional second copy; also their offline restore ([operations.md](operations.md#backup-and-restore)). |
+| `selfbackup` | Backups of LCM's own database and secret files, written by the server itself without privileges, into the data directory or a directory the operator names, when the `lcm.backup` node runs; also their offline restore ([operations.md](operations.md#backup-and-restore)). |
 | `retention` | Cross-component retention as bounded SQL batches: document versions and their references, finished operations, routine agent audit entries, failed-login audit entries. |
 | `clock` | Injectable clock (`Real`, `Fake`) and clock-driven context timeouts; code with expiry or time windows takes it so tests never sleep. |
 | `buildinfo` | Version metadata. |
@@ -98,7 +98,7 @@ Package names below are directories of `internal/`. All code lives there except 
 | `engine` | Compiles policies into plans and runs them; checkpoints every node so runs survive restarts. `enginetest` is the test harness. |
 | `expr` | Expression and `{{ }}` template compiler over expr-lang, with static reference extraction. |
 | `node` | Node SDK: `Spec[P]` (including `ResourceProp`, the prop naming the resource a node acts on), the registry, props schema reflection and validation, `RunContext`. |
-| `nodes/core`, `flow`, `guard`, `lifecycle`, `network`, `notify`, `stateful` | Node types: built-in flow, data and module nodes; waiting and polling; time windows; `lifecycle.*` over the catalog manager; HTTP and CI requests; notifications; state and lock nodes. `nodes/internal` holds their shared HTTP and polling helpers. |
+| `nodes/core`, `flow`, `guard`, `lcm`, `lifecycle`, `network`, `notify`, `stateful` | Node types: built-in flow, data and module nodes; waiting and polling; time windows; `lcm.backup` over the self backup; `lifecycle.*` over the catalog manager; HTTP and CI requests; notifications; state and lock nodes. `nodes/internal` holds their shared HTTP and polling helpers. |
 | `trigger` | `trigger.*` nodes and the manager running signal, git, cron and webhook watchers. |
 | `state` | Per-policy key-value state and the `state` expression variable. |
 | `modules` | Versioned module store, also the engine's module resolver. |

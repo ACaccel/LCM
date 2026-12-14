@@ -1,9 +1,10 @@
 # Report a TLS certificate that is about to expire, no longer verifies or has
 # become unreachable. The resource needs a `tls` check (see docs/services.md);
 # the check, not this policy, decides how many days of validity are required
-# (its minValidity prop). The message goes to the Discord webhook that
-# notifySecret names, or through the system notification channels (the
-# destinations of the LCM server configuration) while it is empty.
+# (its minValidity prop). notifyTarget chooses where the message goes: system
+# (the notification channels of the LCM server configuration), discord (the
+# webhook that notifySecret names) or none. An empty notifySecret sends
+# nothing.
 #
 # The trigger takes its values when the template is instantiated; every
 # other node reads params.*.
@@ -14,6 +15,7 @@ metadata:
 spec:
   params:
     resource: my-site
+    notifyTarget: system
     notifySecret: ""
   nodes:
     - id: down
@@ -31,8 +33,9 @@ spec:
     - id: alert
       type: notify
       props:
-        target: "{{ params.notifySecret == '' ? 'system' : 'discord' }}"
-        urlSecret: "{{ params.notifySecret }}"
+        target: "{{ params.notifyTarget == 'none' ? 'discord' : params.notifyTarget }}"
+        optional: true
+        urlSecret: "{{ params.notifyTarget == 'discord' ? params.notifySecret : '' }}"
         title: "{{ params.resource }}"
         message: "TLS check {{ trigger.data.check }} is failing: {{ trigger.data.message }}"
     # Any other step failing (a condition that cannot be evaluated) stops
@@ -40,8 +43,14 @@ spec:
     - id: failed
       type: notify
       props:
-        target: "{{ params.notifySecret == '' ? 'system' : 'discord' }}"
-        urlSecret: "{{ params.notifySecret }}"
+        target: "{{ params.notifyTarget == 'none' ? 'discord' : params.notifyTarget }}"
+        optional: true
+        urlSecret: "{{ params.notifyTarget == 'discord' ? params.notifySecret : '' }}"
         title: "{{ params.resource }}"
         message: "A step of the policy failed unexpectedly and the run stopped. Open the run in the console."
         status: failed
+      next: { out: [failed_stop] }
+    - id: failed_stop
+      type: flow.fail
+      props:
+        message: "A step of the policy failed unexpectedly."

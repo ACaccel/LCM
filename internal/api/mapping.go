@@ -23,7 +23,6 @@ import (
 	"github.com/ACaccel/lcm/internal/security"
 	"github.com/ACaccel/lcm/internal/securityhost"
 	"github.com/ACaccel/lcm/internal/state"
-	"github.com/ACaccel/lcm/internal/sysnotify"
 	"github.com/ACaccel/lcm/internal/trigger"
 )
 
@@ -100,7 +99,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error, extra m
 		writeError(w, http.StatusServiceUnavailable, codeUnavailable, publicMessage(err), details(nil))
 	case errors.Is(err, securityhost.ErrNotFound):
 		writeError(w, http.StatusNotFound, codeNotFound, publicMessage(err), details(nil))
-	case errors.Is(err, security.ErrVersionConflict), errors.Is(err, sysnotify.ErrVersionConflict):
+	case errors.Is(err, security.ErrVersionConflict):
 		writeError(w, http.StatusConflict, codeVersionConflict, publicMessage(err), details(nil))
 	case errors.Is(err, security.ErrTestRate):
 		w.Header().Set("Retry-After", "300")

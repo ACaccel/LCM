@@ -3,9 +3,10 @@
 # arrives. Do not combine it with the auto-deploy template for the same
 # service, which already verifies and rolls back by itself.
 #
-# Every failure path ends in a notification: to the Discord webhook that
-# notifySecret names, or through the system notification channels (the
-# destinations of the LCM server configuration) while it is empty.
+# Every failure path ends in a notify step. notifyTarget chooses where it goes:
+# system (the notification channels of the LCM server configuration), discord
+# (the webhook that notifySecret names) or none. An empty notifySecret sends
+# nothing.
 #
 # The trigger takes its values when the template is instantiated; every
 # other node reads params.*.
@@ -17,6 +18,7 @@ spec:
   params:
     resource: my-service
     healthTimeout: 5m
+    notifyTarget: system
     notifySecret: ""
   nodes:
     - id: changed
@@ -49,24 +51,42 @@ spec:
     - id: rolled_back
       type: notify
       props:
-        target: "{{ params.notifySecret == '' ? 'system' : 'discord' }}"
-        urlSecret: "{{ params.notifySecret }}"
+        target: "{{ params.notifyTarget == 'none' ? 'discord' : params.notifyTarget }}"
+        optional: true
+        urlSecret: "{{ params.notifyTarget == 'discord' ? params.notifySecret : '' }}"
         title: "{{ params.resource }}"
         message: "The service was not healthy after the deployment. Rolled back to the previous version."
+      next: { out: [rolled_back_fail] }
+    - id: rolled_back_fail
+      type: flow.fail
+      props:
+        message: "The service was not healthy within {{ params.healthTimeout }} after the deployment and was rolled back."
     - id: rollback_failed
       type: notify
       props:
-        target: "{{ params.notifySecret == '' ? 'system' : 'discord' }}"
-        urlSecret: "{{ params.notifySecret }}"
+        target: "{{ params.notifyTarget == 'none' ? 'discord' : params.notifyTarget }}"
+        optional: true
+        urlSecret: "{{ params.notifyTarget == 'discord' ? params.notifySecret : '' }}"
         title: "{{ params.resource }}"
         message: "The service was not healthy after the deployment and the rollback failed. Manual action needed."
+      next: { out: [rollback_failed_fail] }
+    - id: rollback_failed_fail
+      type: flow.fail
+      props:
+        message: "The service was not healthy after the deployment and the rollback failed."
     # Any other step failing (a condition that cannot be evaluated) stops
     # the run; say so.
     - id: failed
       type: notify
       props:
-        target: "{{ params.notifySecret == '' ? 'system' : 'discord' }}"
-        urlSecret: "{{ params.notifySecret }}"
+        target: "{{ params.notifyTarget == 'none' ? 'discord' : params.notifyTarget }}"
+        optional: true
+        urlSecret: "{{ params.notifyTarget == 'discord' ? params.notifySecret : '' }}"
         title: "{{ params.resource }}"
         message: "A step of the policy failed unexpectedly and the run stopped. Open the run in the console."
         status: failed
+      next: { out: [failed_stop] }
+    - id: failed_stop
+      type: flow.fail
+      props:
+        message: "A step of the policy failed unexpectedly."

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -222,25 +223,7 @@ func (a *app) hostStatus(ctx context.Context, fs *flag.FlagSet, args []string) e
 	pending := false
 	var limits []string
 	for _, c := range components {
-		_, _ = fmt.Fprintf(tw, "%s\t%s\n", c.Name, c.State)
-		for _, f := range c.Files {
-			var parts []string
-			if f.Installed != "" {
-				parts = append(parts, "installed "+short(f.Installed))
-			}
-			if f.Embedded != "" {
-				parts = append(parts, "embedded "+short(f.Embedded))
-			}
-			detail := strings.Join(parts, ", ")
-			if f.Detail != "" {
-				detail = strings.TrimSpace(detail + " (" + f.Detail + ")")
-			}
-			if detail == "" {
-				_, _ = fmt.Fprintf(tw, "  %s\t%s\n", f.Path, f.State)
-				continue
-			}
-			_, _ = fmt.Fprintf(tw, "  %s\t%s\t%s\n", f.Path, f.State, detail)
-		}
+		writeComponentStatus(tw, c)
 		pending = pending || c.State == hostsetup.StateOutdated || c.State == hostsetup.StateMissing
 		if c.Name == hostsetup.ComponentDeploy && c.State != hostsetup.StateNotInstalled {
 			limits = hostsetup.SandboxLimits(ctx, h)
@@ -256,6 +239,33 @@ func (a *app) hostStatus(ctx context.Context, fs *flag.FlagSet, args []string) e
 		_, err = fmt.Fprintln(a.stdout, "\nTo install the versions of this build: sudo bin/lcm host apply (from a reviewed checkout, after make build)")
 	}
 	return err
+}
+
+// writeComponentStatus prints a component, its files and, for the deploy
+// component, the units whose journal the console may show.
+func writeComponentStatus(w io.Writer, c hostsetup.ComponentStatus) {
+	_, _ = fmt.Fprintf(w, "%s\t%s\n", c.Name, c.State)
+	for _, f := range c.Files {
+		var parts []string
+		if f.Installed != "" {
+			parts = append(parts, "installed "+short(f.Installed))
+		}
+		if f.Embedded != "" {
+			parts = append(parts, "embedded "+short(f.Embedded))
+		}
+		detail := strings.Join(parts, ", ")
+		if f.Detail != "" {
+			detail = strings.TrimSpace(detail + " (" + f.Detail + ")")
+		}
+		if detail == "" {
+			_, _ = fmt.Fprintf(w, "  %s\t%s\n", f.Path, f.State)
+			continue
+		}
+		_, _ = fmt.Fprintf(w, "  %s\t%s\t%s\n", f.Path, f.State, detail)
+	}
+	if len(c.Journal) > 0 {
+		_, _ = fmt.Fprintf(w, "  service output (components.journal)\t%s\n", strings.Join(c.Journal, ", "))
+	}
 }
 
 // promptRestoring asks for a new password with echo off, like admin

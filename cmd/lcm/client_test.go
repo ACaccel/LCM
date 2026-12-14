@@ -41,7 +41,7 @@ func newServer(t *testing.T, extra ...lcmapp.Option) *server {
 	runner := &execx.Fake{}
 	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 	ctx := auth.WithActor(context.Background(), auth.CLI)
-	opts := append([]lcmapp.Option{lcmapp.WithRunner(runner), lcmapp.WithHTTPClient(client),
+	opts := append([]lcmapp.Option{lcmapp.WithoutBackupPolicy(), lcmapp.WithRunner(runner), lcmapp.WithHTTPClient(client),
 		// Never read the host configuration of the machine the tests run on.
 		lcmapp.WithHostConfig(func() (hostsetup.Config, error) {
 			return hostsetup.Config{}, errors.New("no host configuration in tests")

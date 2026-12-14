@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -260,5 +261,28 @@ func TestOSRunnerNeverPassesAFile(t *testing.T) {
 	_, err := OSRunner{}.Run(t.Context(), Command{Path: "true", As: &Account{Name: "lcm", UID: 990, GID: 990}, Stdin: os.Stdin})
 	if err == nil || !strings.Contains(err.Error(), "stdin must not be a file") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestStatusListsTheJournalUnitsOfTheDeployComponent(t *testing.T) {
+	th := converged(t)
+	th.cfg.Components.Deploy = true
+	th.cfg.Components.Journal = []string{"app.service", "db.socket"}
+	th.writeConfig(th.cfg)
+	th.converge()
+	got := statusOf(t, th)
+	if want := []string{"app.service", "db.socket"}; !slices.Equal(got[ComponentDeploy].Journal, want) {
+		t.Errorf("deploy journal = %v, want %v", got[ComponentDeploy].Journal, want)
+	}
+	for name, c := range got {
+		if name != ComponentDeploy && c.Journal != nil {
+			t.Errorf("%s lists journal units %v", name, c.Journal)
+		}
+	}
+
+	// A configuration that cannot be trusted lists nothing, and the files are still reported.
+	th.fs.get(ConfigPath).mode = 0o666
+	if c := statusOf(t, th)[ComponentDeploy]; c.Journal != nil || len(c.Files) == 0 {
+		t.Errorf("untrusted configuration: %+v", c)
 	}
 }

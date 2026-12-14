@@ -19,12 +19,14 @@ import (
 
 // restorePaths reads the data directory flags of the commands that work on
 // LCM's own backups without opening the database. An explicit --data-dir
-// ignores a secrets directory set in the environment, so that a restore into
-// another directory (a drill) can never reach the live secrets; --secrets-dir
-// names it.
+// ignores a secrets directory and a backup directory set in the environment,
+// so that a restore into another directory (a drill) can never reach the live
+// secrets and looks for backups in <data dir>/backups; --secrets-dir and
+// --self-backup-dir name them.
 func (a *app) restorePaths(fs *flag.FlagSet, cfg *config.Config, args []string) (dataDir, secretsDir string, err error) {
 	cfg.RegisterDataDirFlag(fs)
 	secrets := fs.String("secrets-dir", "", "secrets directory (default <data dir>/secrets, or "+config.EnvSecretsDir+" when --data-dir is not given)")
+	backups := fs.String("self-backup-dir", cfg.SelfBackupDir, "directory that holds LCM's own backups (default <data dir>/backups, or "+config.EnvSelfBackupDir+" when --data-dir is not given)")
 	if err := fs.Parse(args); err != nil {
 		return "", "", err
 	}
@@ -35,6 +37,10 @@ func (a *app) restorePaths(fs *flag.FlagSet, cfg *config.Config, args []string) 
 		cfg.SecretsDir = *secrets
 	case explicit["data-dir"]:
 		cfg.SecretsDir = ""
+	}
+	cfg.SelfBackupDir = *backups
+	if explicit["data-dir"] && !explicit["self-backup-dir"] {
+		cfg.SelfBackupDir = ""
 	}
 	if err := cfg.Validate(); err != nil {
 		return "", "", fmt.Errorf("invalid configuration: %w", err)
@@ -49,9 +55,8 @@ func (a *app) restorePaths(fs *flag.FlagSet, cfg *config.Config, args []string) 
 	return dataDir, secretsDir, nil
 }
 
-// adminBackups lists the backups of the data directory and of the second
-// copy directory, if one is configured, with the result of checking every
-// file against its manifest.
+// adminBackups lists the backups of the self backup directory with the result
+// of checking every file against its manifest.
 func (a *app) adminBackups(args []string) error {
 	fs, cfg, err := a.newFlagSet("admin backups")
 	if err != nil {
@@ -63,31 +68,26 @@ func (a *app) adminBackups(args []string) error {
 	if fs.NArg() > 0 {
 		return usagef("admin backups: unexpected argument %q", fs.Arg(0))
 	}
-	dirs := []struct{ label, dir string }{{"Backups", cfg.SelfBackupPath()}}
-	if cfg.SelfBackupCopyDir != "" {
-		dirs = append(dirs, struct{ label, dir string }{"Second copy", cfg.SelfBackupCopyDir})
+	dir := cfg.SelfBackupPath()
+	if _, err := os.Stat(dir); cfg.SelfBackupDir != "" && errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("backup directory %s does not exist; if it is on a disk, mount it first", dir)
 	}
-	for i, d := range dirs {
-		list, err := selfbackup.List(d.dir)
-		if err != nil {
-			return fmt.Errorf("list %s: %w", d.dir, err)
+	list, err := selfbackup.List(dir)
+	if err != nil {
+		return fmt.Errorf("list %s: %w", dir, err)
+	}
+	_, _ = fmt.Fprintf(a.stdout, "Backups in %s\n", dir)
+	if len(list) == 0 {
+		_, _ = fmt.Fprintln(a.stdout, "  none")
+		return nil
+	}
+	_, _ = fmt.Fprintf(a.stdout, "  %-26s %-17s %10s  %s\n", "ID", "CREATED (UTC)", "SIZE", "STATE")
+	for _, e := range list {
+		state := "verified"
+		if !e.Verified() {
+			state = "DAMAGED: " + e.Problem
 		}
-		if i > 0 {
-			_, _ = fmt.Fprintln(a.stdout)
-		}
-		_, _ = fmt.Fprintf(a.stdout, "%s in %s\n", d.label, d.dir)
-		if len(list) == 0 {
-			_, _ = fmt.Fprintln(a.stdout, "  none")
-			continue
-		}
-		_, _ = fmt.Fprintf(a.stdout, "  %-26s %-17s %10s  %s\n", "ID", "CREATED (UTC)", "SIZE", "STATE")
-		for _, e := range list {
-			state := "verified"
-			if !e.Verified() {
-				state = "DAMAGED: " + e.Problem
-			}
-			_, _ = fmt.Fprintf(a.stdout, "  %-26s %-17s %10s  %s\n", e.ID, e.CreatedAt.Format("2006-01-02 15:04"), humanBytes(e.Size), state)
-		}
+		_, _ = fmt.Fprintf(a.stdout, "  %-26s %-17s %10s  %s\n", e.ID, e.CreatedAt.Format("2006-01-02 15:04"), humanBytes(e.Size), state)
 	}
 	return nil
 }
@@ -113,6 +113,7 @@ func (a *app) adminRestore(ctx context.Context, args []string) error {
 	_, _ = fmt.Fprintf(a.stdout, "Data directory: %s\nSecrets: %s\n", dataDir, secretsDir)
 	res, err := selfbackup.Restore(selfbackup.RestoreConfig{
 		DataDir: dataDir, DBPath: cfg.DBPath(), SecretsDir: secretsDir, BackupsDir: cfg.SelfBackupPath(),
+		Euid: a.euid, Lchown: a.lchown,
 	}, fs.Arg(0))
 	if err != nil {
 		return err
@@ -170,17 +171,29 @@ func (a *app) auditRestore(ctx context.Context, cfg *config.Config, res selfback
 		_, _ = fmt.Fprintf(a.stderr, "Note: no audit entry was written (%v)\n", firstLine(err))
 	}
 	_ = db.Close()
-	if os.Geteuid() != 0 {
+	a.handBackDatabase(cfg)
+}
+
+// handBackDatabase gives the database files to the owner of the data
+// directory when run as root: opening the database as root created or touched
+// files the server's account must own.
+func (a *app) handBackDatabase(cfg *config.Config) {
+	euid, lchown := os.Geteuid, os.Lchown
+	if a.euid != nil {
+		euid = a.euid
+	}
+	if a.lchown != nil {
+		lchown = a.lchown
+	}
+	if euid() != 0 {
 		return
 	}
-	// Opening the database as root created or touched files the server's
-	// account must own.
 	uid, gid, err := selfbackup.OwnerOf(cfg.DataDir)
 	if err != nil {
 		return
 	}
 	for _, p := range []string{cfg.DBPath(), cfg.DBPath() + "-wal", cfg.DBPath() + "-shm"} {
-		if err := os.Lchown(p, uid, gid); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := lchown(p, uid, gid); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			_, _ = fmt.Fprintf(a.stderr, "Note: could not change the owner of %s: %v\n", p, err)
 		}
 	}

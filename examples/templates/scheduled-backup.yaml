@@ -11,9 +11,10 @@
 # backup does. Leave heartbeatCheck empty for it. Retention is the keep rule
 # of the backup, applied after every successful run.
 #
-# A failure is notified to the Discord webhook that notifySecret names, or
-# through the system notification channels (the destinations of the LCM
-# server configuration) while it is empty.
+# A failure ends in a notify step. notifyTarget chooses where it goes: system
+# (the notification channels of the LCM server configuration), discord (the
+# webhook that notifySecret names) or none. An empty notifySecret sends
+# nothing.
 #
 # The trigger takes its values when the template is instantiated; every
 # other node reads params.*.
@@ -28,6 +29,7 @@ spec:
     timezone: Asia/Taipei
     heartbeatCheck: ""
     heartbeatTimeout: 30m
+    notifyTarget: system
     notifySecret: ""
   nodes:
     - id: tick
@@ -63,24 +65,42 @@ spec:
     - id: backup_failed
       type: notify
       props:
-        target: "{{ params.notifySecret == '' ? 'system' : 'discord' }}"
-        urlSecret: "{{ params.notifySecret }}"
+        target: "{{ params.notifyTarget == 'none' ? 'discord' : params.notifyTarget }}"
+        optional: true
+        urlSecret: "{{ params.notifyTarget == 'discord' ? params.notifySecret : '' }}"
         title: "{{ params.resource }} backup"
+        message: "The backup failed: {{ nodes.backup.message }}"
+      next: { out: [backup_failed_fail] }
+    - id: backup_failed_fail
+      type: flow.fail
+      props:
         message: "The backup failed: {{ nodes.backup.message }}"
     - id: heartbeat_missing
       type: notify
       props:
-        target: "{{ params.notifySecret == '' ? 'system' : 'discord' }}"
-        urlSecret: "{{ params.notifySecret }}"
+        target: "{{ params.notifyTarget == 'none' ? 'discord' : params.notifyTarget }}"
+        optional: true
+        urlSecret: "{{ params.notifyTarget == 'discord' ? params.notifySecret : '' }}"
         title: "{{ params.resource }} backup"
         message: "The backup ran but the {{ params.heartbeatCheck }} heartbeat did not arrive in time."
+      next: { out: [heartbeat_missing_fail] }
+    - id: heartbeat_missing_fail
+      type: flow.fail
+      props:
+        message: "The {{ params.heartbeatCheck }} heartbeat did not arrive in time after the backup."
     # Any other step failing (a condition that cannot be evaluated) stops
     # the run; say so.
     - id: failed
       type: notify
       props:
-        target: "{{ params.notifySecret == '' ? 'system' : 'discord' }}"
-        urlSecret: "{{ params.notifySecret }}"
+        target: "{{ params.notifyTarget == 'none' ? 'discord' : params.notifyTarget }}"
+        optional: true
+        urlSecret: "{{ params.notifyTarget == 'discord' ? params.notifySecret : '' }}"
         title: "{{ params.resource }} backup"
         message: "A step of the policy failed unexpectedly and the run stopped. Open the run in the console."
         status: failed
+      next: { out: [failed_stop] }
+    - id: failed_stop
+      type: flow.fail
+      props:
+        message: "A step of the policy failed unexpectedly."

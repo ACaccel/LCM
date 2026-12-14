@@ -92,7 +92,7 @@ An action asks before it acts, and how much it asks depends on the risk. A butto
 | Runs at once | *Observe now*, *Check now* of the file integrity check, copying a command, pausing or resuming a policy, *Back up* from the palette. |
 | *Confirm after preview* | Deploy, restart, stop, start, back up, restore, roll back and run job; batch actions; retire, resume and unmanage; cancel, continue and run again a policy run; undeploy a policy; delete policy state; force release a lock; revoke an API token; delete a secret that nothing names. |
 | *Confirm after diff* | Save a resource document, restore an older version of it, deploy a policy over a running version, save a module as a new version. |
-| *Reason required* | Enter or exit maintenance, handle a security incident, change notification settings (including a system notification switch) or send a test notification, change host protection (after a preview), revoke a remote agent, close an unconfirmed operation by hand. |
+| *Reason required* | Enter or exit maintenance, handle a security incident, change security notification settings or send a test notification, change host protection (after a preview), revoke a remote agent, close an unconfirmed operation by hand. |
 | *Reason and typed name* | Reboot or shut down a machine, reboot a router, accept a changed device identity, delete a secret that policies or connections still name. Restoring MongoDB users asks for the typed service name. |
 
 A preview shows the steps that will run and the resources affected. A disabled confirm button says why it is disabled. A dialog with unsaved input does not close on a click outside it.
@@ -127,9 +127,9 @@ Three cards open the areas: *Resources*, *Automation* and *Security*. The big nu
 |---|---|---|
 | *Resource* | A managed resource that is failing or has a warning by the status rule. An external alert about it is folded into the same row. | *View* opens the resource. |
 | *Resource* (*Host components need an update*) | Helper files on the host differ from this LCM version; the row lists the components. It is always a warning and counts once on *Resources*. | *View* opens the *Config* tab of the local machine ([Config tab](#config-tab)), or *Settings > API and integrations* while no machine resource stands for the host. |
-| *LCM backup* | The newest backup of LCM's own database could not be copied to the second location ([second copy](operations.md#second-copy)). It leaves the list when a later backup is copied. | *View* opens *Settings > Account and preferences*. |
+| *LCM backup* (*No successful backup of LCM's own database for more than 48 hours*) | Backups are on but none succeeded for two days, for example because the backup policy was paused or deleted, or fails every day. Counted from the last successful backup, or from the deployment of the default policy while there is none ([self backups](operations.md#self-backups)). It leaves the list when a backup succeeds. | *View* opens *Settings > Account and preferences*. |
 | *Security* | An unacknowledged immediate security incident. | *Handle…* opens the incident drawer. |
-| *Automation* | A policy whose latest run failed. | *View run* opens the run. |
+| *Automation* | A deployed policy whose latest run failed, including one that handled the failure and ended in `flow.fail` ([policies.md](policies.md#failed-runs-and-flowfail)). A failed backup of LCM's own database is the run of the `lcm-backup` policy, with the reason as its detail, for example that the backup directory is missing ([backup location](operations.md#backup-location)). Any later run, including one in progress, clears it. | *View run* opens the run. |
 | *External alert* | A firing alert from Alertmanager or a generic webhook that names no resource with a row. | *View* opens the resource, or the activity filtered to external alerts. |
 
 Run and alert rows have a row menu with *Hide*, which hides the item in this browser only; it returns if the same thing happens again. The list shows eight rows with *Show N more* and *Show less*, and at most 200 items.
@@ -296,7 +296,7 @@ The tab holds the definition and the permissions of the resource.
 
 Leaving the page with unsaved changes asks first. Archived resources are read-only. The relations of the resource are part of the definition: edit them there; the [overview](#overview-tab) shows them and the resources they affect.
 
-The local machine also shows *Host components* first in the side column: the helper files root installs on the host against the versions built into this LCM, as *Up to date*, *Outdated*, *Files missing*, *Not installed* or *Cannot tell*, each component with its files. When one differs, an *Update needed* notice at the top of the card gives the update command, with *Copy command* and *Update steps*. On the other tabs of the local machine the same notice is a banner ([Banners](#banners)). Only the host can update the files ([component status](operations.md#component-status)).
+The local machine also shows *Host components* first in the side column: the helper files root installs on the host against the versions built into this LCM, as *Up to date*, *Outdated*, *Files missing*, *Not installed* or *Cannot tell*, each component with its files, and for the deploy helper the count and names of the units it may read the journal of. When one differs, an *Update needed* notice at the top of the card gives the update command, with *Copy command* and *Update steps*. On the other tabs of the local machine the same notice is a banner ([Banners](#banners)). Only the host can update the files ([component status](operations.md#component-status)).
 
 The side column holds:
 
@@ -346,6 +346,7 @@ A policy opens as a page at `/automation/policies/<name>`. The title line shows 
 - *+ Add node* opens the node picker, with search. Nodes and their properties come from the server.
 - Node positions are stored in the policy's `metadata.annotations`.
 - The Delete key removes the selected nodes or edges. Ctrl+Z, or *Undo delete*, takes the last deletion back while nothing else has changed.
+- A notify step's *Properties* start with a *Destination* choice: *LCM notification channels*, *Webhook (a secret holds the URL)* or *None, send nothing*. It sets `target`, `url`, `urlSecret` and `optional`; a destination that an expression decides at run time is edited in the fields below.
 - *Validate* checks the policy on the server.
 - *Save and deploy…* saves a new version and deploys it. Over a deployed policy a dialog first shows *Confirm deployment: differences from the running version N*.
 
@@ -386,7 +387,7 @@ A module opens as a page at `/automation/modules/<name>`: a YAML editor with *Va
 *Create from template* opens a dialog in three steps; the same dialog opens from *Apply template* on a service's *Automation* card.
 
 1. Pick a template: Auto deploy, Scheduled backup, Post-deploy verification, Certificate expiry notification or Restart when unhealthy.
-2. Enter a policy name and fill in the parameters. Choosing a service fills the repository and branch from its `source.url` and `source.branch` until you edit them. Deploy windows are edited as rows. Only the notification fields of the chosen channel are shown.
+2. Enter a policy name and fill in the parameters. Choosing a service fills the repository and branch from its `source.url` and `source.branch` until you edit them. Deploy windows are edited as rows. The notification destination is an explicit choice, *LCM notification channels* by default, *Webhook* (with the secret that holds its URL), *konata notification relay* (Auto deploy only) or *None*; only the fields of the chosen destination are shown.
 3. *Preview and create* shows the policy that will be deployed. *Create and enable* creates and deploys the policy.
 
 Templates are described in [templates](policies.md#templates).
@@ -470,7 +471,8 @@ Four parts: the account and its settings, the sessions of the account, and LCM's
 
 - **Account.** Who is signed in (*Signed-in account*) and the *Display language* (changed with *Change…* in a dialog). *Password* has *Change password…*, which asks for the current password and the new one twice (at least 8 characters). A wrong current password is refused and counted like a failed login: after 10 in 10 minutes from one address or for the account, further attempts are refused for the rest of the window. When it succeeds, this browser stays signed in and every other session is signed out. *If the password is lost* shows `lcm admin set-password` with *Copy command*; it runs on the host and is the way back when no session is left.
 - **Signed-in sessions.** One row per session: when it signed in and when it expires, with *This browser* marking the one you use. LCM keeps nothing else about a session, so there is no address or browser name. *Sign out* ends one other session and *Sign out other sessions* ends all of them, each after a confirmation. Both are audited, and API tokens cannot do either.
-- **LCM's own backups.** Shown while `LCM_SELF_BACKUP_KEEP` is above 0. *Latest backup* gives its time and size. *Second location* gives the directory set in `LCM_SELF_BACKUP_COPY_DIR` and the state of the newest copy, or *Not set* with a hint. The table lists the recent backups (older ones fold) with *Backup* (the result and any error), *Size* and *Second location*: *Copied to the second location*, *Copy failed* with the reason, or *Not set* for a backup made without a second copy. *How to restore* names the restore command for the newest backup with *Copy command*; restoring runs on the host ([operations.md](operations.md#restore)).
+- **LCM's own backups.** Shown while `LCM_SELF_BACKUP_KEEP` is above 0. *Taken by policy* links the deployed policies that contain the backup step, with *Paused* beside a paused one; when none exists or all are paused, a notice says that no backup is taken. *Latest backup* gives its time and size. *Backup directory* gives the directory in use (`LCM_SELF_BACKUP_DIR`, else `<data dir>/backups`) and, when it is the default, how to move the backups to another disk. The table lists the recent backups (older ones fold) with *Time*, *Backup* (the result and any error, such as a missing directory) and *Size*.
+- **How to restore.** The restore command for the newest backup with the data directory and, when it is not the default one, the backup directory, and *Copy command*; restoring runs on the host ([operations.md](operations.md#restore)).
 
 ### API and integrations
 
@@ -501,11 +503,9 @@ Where LCM sends notifications. The settings are global, so they are here and not
 
 Channels are set in the LCM server configuration (`/etc/lcm/lcm.env`), not in the console; *Setup steps* opens the guide. When that configuration disables the module or has no channel, the lines say so in place of their buttons. Turning notifications off or narrowing them tells the current channels first. See [notification settings](security.md#notification-settings) and [notification test](security.md#notification-test).
 
-*System notifications* is a card with one row per kind: *Failed runs*, *Health changes*, *Failed backups* and *Self-deploy failures* ([what each reports](operations.md#system-notifications)). A row shows its meaning, whether it is on, the last time it sent and a *Turn off* or *Turn on* button; the dialog asks for a reason and, when turning off, says that the channels are told. A notice at the top says nothing is sent while no channel is configured.
+*Heartbeat* is a read-only card with whether the [outbound heartbeat](operations.md#heartbeat) is sending, its interval, its last success and its latest error, or how to set it up. A *Policy messages to the server channels* row appears only while messages wait, expired or were dropped ([system notifications](operations.md#system-notifications)). LCM has no notifications of its own to switch: security incidents go through the channels above, and everything else, including the failure of LCM's own backup, is reported by policies.
 
-A *Channels* row names the channels, a *Delivery queue* row appears while notices wait, expired or were dropped, and a read-only *Heartbeat* row shows whether the [outbound heartbeat](operations.md#heartbeat) is sending, its interval, its last success and its latest error, or how to set it up.
-
-*Policy notifications* is a read-only list of the other kind of notification: deployments, backups and health changes are sent by the notify step of a policy, and the destination is set in the policy. A step that sends to the system channels, directly or as the fallback of a template, reads *The system channels*. The table has *Policy*, *When it notifies* and *Destination*; a row opens the policy, and *See all in Automation →* opens the policy list filtered by the *Notifies* chip.
+*Policy notifications* is a read-only list of the other kind of notification: everything else is reported by the notify steps of policies, and the destination is what the policy document says. A step reads *LCM notification channels* when it sends through the channels of the server configuration, names its kind and secret for a webhook, and reads *No destination set* in grey when it sends nowhere. A policy without a notify step sends nothing and is not listed. The table has *Policy*, *When it notifies* and *Destination*; a row opens the policy, and *See all in Automation →* opens the policy list filtered by the *Notifies* chip.
 
 ## Common tasks
 
@@ -560,7 +560,7 @@ The incident leaves the list; detection and records are unaffected. To mute a re
 3. Switch notifications on or off, or choose the scope and set the values shown under the chosen option.
 4. Enter the required reason and press *Save settings*.
 
-To check delivery, press *Send test…* on the *Test notification* line, enter a reason and send; *Check result* shows the result of a test already sent. To stop one kind of system notification, press *Turn off* on its row in *System notifications*. To see where deployments and backups notify, read *Policy notifications* on the same tab.
+To check delivery, press *Send test…* on the *Test notification* line, enter a reason and send; *Check result* shows the result of a test already sent. To see where each policy notifies, read *Policy notifications* on the same tab.
 
 ### Inspect and clear policy state
 

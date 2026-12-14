@@ -48,7 +48,7 @@ describe("attentionHref", () => {
     expect(attentionHref(item({ kind: "run", ref: "r1" }))).toBe("/automation/runs?run=r1");
     expect(attentionHref(item({ kind: "alert", subject: "api" }))).toBe("/resources/api");
     expect(attentionHref(item({ kind: "alert", subject: "" }))).toBe("/history/activity?kind=alert");
-    expect(attentionHref(item({ kind: "backup", subject: "lcm", ref: "20261103T030000Z-0a1b2c3d" }))).toBe("/settings/account");
+    expect(attentionHref(item({ kind: "backupStale", subject: "lcm", ref: "" }))).toBe("/settings/account");
   });
 });
 
@@ -112,12 +112,12 @@ describe("buildItems", () => {
   });
 
   it("maps each kind to its area and button, and lets only runs and alerts be hidden", () => {
-    const rows = buildItems(overview([]), [item({}), item({ id: "run:r1", kind: "run", ref: "r1" }), item({ id: "alert:a", kind: "alert", subject: "" }), item({ id: "backup:b", kind: "backup", subject: "lcm", ref: "b" })], new Set());
+    const rows = buildItems(overview([]), [item({}), item({ id: "run:r1", kind: "run", ref: "r1" }), item({ id: "alert:a", kind: "alert", subject: "" }), item({ id: "backupStale", kind: "backupStale", subject: "lcm", ref: "" })], new Set());
     const by = Object.fromEntries(rows.map((r) => [r.id, r]));
     expect(by["security:i1"]).toMatchObject({ area: "security", action: "handle", dismissible: false });
     expect(by["run:r1"]).toMatchObject({ area: "automation", action: "viewRun", dismissible: true });
     expect(by["alert:a"]).toMatchObject({ area: "alert", dismissible: true });
-    expect(by["backup:b"]).toMatchObject({ area: "backup", action: "view", dismissible: false, href: "/settings/account" });
+    expect(by["backupStale"]).toMatchObject({ area: "backup", action: "view", dismissible: false, href: "/settings/account" });
   });
 
   it("leaves out items hidden in this browser", () => {

@@ -12,6 +12,7 @@ import (
 	"github.com/ACaccel/lcm/internal/audit"
 	"github.com/ACaccel/lcm/internal/auth"
 	"github.com/ACaccel/lcm/internal/connection"
+	"github.com/ACaccel/lcm/internal/resource"
 	"github.com/ACaccel/lcm/internal/secret"
 	"github.com/ACaccel/lcm/internal/secretadmin"
 	"github.com/ACaccel/lcm/internal/store"
@@ -201,5 +202,80 @@ func TestPutAndDeleteAuditNameOnly(t *testing.T) {
 		if seen[want] != 1 {
 			t.Errorf("audit %s = %d, all %v", want, seen[want], seen)
 		}
+	}
+}
+
+// router is a resource document of the one type that needs a connection.
+func router(name, conn string) []byte {
+	return []byte("apiVersion: lcm/v2\nkind: Resource\nmetadata: { name: " + name + " }\nspec:\n  type: router\n  adapter: xiaomi\n  connection: " + conn +
+		"\n  config: { interval: 60s }\n")
+}
+
+func TestResourcesUsingAConnectionAreListedAsUsersOfItsSecret(t *testing.T) {
+	conns, err := connection.Parse([]byte(`connections:
+  - name: home
+    type: xiaomi
+    url: http://192.168.31.1
+    passwordSecret: home-password
+  - name: office
+    type: xiaomi
+    url: http://192.168.32.1
+    passwordSecret: office-password
+`), fixedSecrets{"home-password": "x", "office-password": "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := storetest.Open(t)
+	al := audit.New(db)
+	res, err := resource.New(resource.Config{DB: db, Audit: al})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(res.Close)
+	m, err := secretadmin.New(secretadmin.Config{
+		Store: secret.NewStore(t.TempDir()), DB: db, Audit: al, Connections: conns, Resources: res,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := auth.WithActor(context.Background(), auth.CLI)
+	for _, doc := range [][]byte{router("gateway", "home"), router("spare", "home"), router("branch", "office")} {
+		if _, err := res.Put(ctx, doc, 0); err != nil {
+			t.Fatalf("put resource: %v", err)
+		}
+	}
+	// A retired resource still uses the connection until it is deleted.
+	if err := res.SetPhase(ctx, "spare", resource.PhaseRetired, 1, "not needed"); err != nil {
+		t.Fatalf("retire spare: %v", err)
+	}
+
+	used := func(name string) []string {
+		t.Helper()
+		all, err := m.List(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range all {
+			if e.Name == name {
+				var refs []string
+				for _, r := range e.UsedBy {
+					refs = append(refs, r.Kind+":"+r.Name)
+				}
+				return refs
+			}
+		}
+		t.Fatalf("no entry %q in %+v", name, all)
+		return nil
+	}
+	if got := strings.Join(used("home-password"), ","); got != "connection:home,resource:gateway,resource:spare" {
+		t.Errorf("home-password used by %s", got)
+	}
+	if got := strings.Join(used("office-password"), ","); got != "connection:office,resource:branch" {
+		t.Errorf("office-password used by %s", got)
+	}
+
+	// Deleting a secret that a resource uses through a connection needs the force flag.
+	if err := m.Delete(ctx, "home-password", false, ""); !errors.Is(err, secretadmin.ErrInUse) {
+		t.Fatalf("Delete = %v", err)
 	}
 }

@@ -32,23 +32,27 @@ function componentState(state: HostComponent["state"]): { tone: StatusTone; labe
 
 function Files({ component }: { component: HostComponent }) {
   if (component.state === "not_installed") return <span className="muted small">{s.settings.host.optional}</span>;
+  const journal = component.journal ?? [];
   return (
-    <Fold summary={s.settings.host.fileCount(component.files.length)}>
-      <ul className="plain-list set-files">
-        {component.files.map((f) => (
-          <li key={f.path}>
-            <code>{f.path}</code> <span className="muted">{s.settings.host.states[f.state] ?? f.state}</span>
-            {f.installed && f.embedded && f.installed !== f.embedded && (
-              <span className="muted small">
-                {" "}
-                {s.settings.host.hashes(f.installed, f.embedded)}
-              </span>
-            )}
-            {f.detail && <span className="set-note"> {f.detail}</span>}
-          </li>
-        ))}
-      </ul>
-    </Fold>
+    <>
+      {journal.length > 0 && <p className="muted small set-note">{s.settings.host.journal(journal.length, journal.join(s.punct.list))}</p>}
+      <Fold summary={s.settings.host.fileCount(component.files.length)}>
+        <ul className="plain-list set-files">
+          {component.files.map((f) => (
+            <li key={f.path}>
+              <code>{f.path}</code> <span className="muted">{s.settings.host.states[f.state] ?? f.state}</span>
+              {f.installed && f.embedded && f.installed !== f.embedded && (
+                <span className="muted small">
+                  {" "}
+                  {s.settings.host.hashes(f.installed, f.embedded)}
+                </span>
+              )}
+              {f.detail && <span className="set-note"> {f.detail}</span>}
+            </li>
+          ))}
+        </ul>
+      </Fold>
+    </>
   );
 }
 

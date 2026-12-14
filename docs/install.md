@@ -43,7 +43,7 @@ Needed only for optional components:
 
 | Path | Owner, mode | Contents |
 |---|---|---|
-| `/var/lib/lcm/` | `lcm` 0750 | Data directory (`lcm.db`, `secrets/`), `work/` (build checkouts; `work/lcm` is LCM's own, used for self-deploy), `cache/` (Go and npm caches of its builds) |
+| `/var/lib/lcm/` | `lcm` 0750 | Data directory (`lcm.db`, `secrets/`, `backups/` with LCM's own daily backups, which can live on another disk: [Backup location](operations.md#backup-location)), `work/` (build checkouts; `work/lcm` is LCM's own, used for self-deploy), `cache/` (Go and npm caches of its builds) |
 | `/etc/lcm/host.json` | root 0644 | [Host configuration](#host-configuration) of `lcm host apply` |
 | `/etc/lcm/lcm.env` | root:`lcm` 0640 | Server settings ([`deploy/lcm.env`](../deploy/lcm.env), see [operations.md](operations.md#configuration)); written only when missing |
 | `/opt/lcm/toolchain/{go,node}` | root | Copies of the Go and Node.js toolchains that self-deploy builds with |
@@ -154,7 +154,7 @@ These steps take a fresh machine to a running console with the self-deploy servi
 
    It reads `repository` from the host configuration (`LCM_HOST_CONFIG`, default `/etc/lcm/host.json`) and stops before changing anything when it is missing or invalid. It applies the optional [monitoring-only services](#monitoring-only-services) of a local inventory, applies the self-deploy service [`deploy/lcm-self.service.yaml`](../deploy/lcm-self.service.yaml), records a first deployment of the current `main` of that repository if there is none (a rollback needs one), and applies the policy [`deploy/lcm-auto-deploy.yaml`](../deploy/lcm-auto-deploy.yaml).
 
-   Both documents are applied as rendered copies with the repository substituted; the tracked files stay unchanged. The policy sends no notifications unless you configure them ([Self-deploy notifications](#self-deploy-notifications)). `seed.sh` can be rerun; unchanged documents stay unchanged.
+   Both documents are applied as rendered copies with the repository substituted; the tracked files stay unchanged. The policy sends no notifications unless you configure them ([Self-deploy notifications](#self-deploy-notifications)). `seed.sh` can be rerun; unchanged documents stay unchanged. The backup of LCM's own database needs no seed step: the server deploys the policy `lcm-backup` itself at its first start ([operations.md](operations.md#self-backups)).
 
 6. Register the host as a machine with `lcm apply -f workstation.yaml` (see [machines.md](machines.md#registration-and-configuration)) and note its immutable ID: `lcm get resources workstation -o json`, field `id`.
 7. For each managed service, as root, grant it and put its secrets in place:
@@ -292,7 +292,7 @@ To pause self-deploy, pause the policy `lcm-auto-deploy` in the console. To insp
 
 ### Self-deploy notifications
 
-The shipped policy sends no progress messages: `notifyUrl` and `notifyTokenSecret` are empty, so the announcement and result nodes skip. A failed, blocked or rolled-back deployment is still reported through the [system notification](operations.md#system-notifications) channels when any is configured. To get one message per deployment, use the template notifications ([policies.md](policies.md#templates)).
+The shipped policy has `notifyTarget: system`: a failed, blocked or rolled-back deployment is reported through the notification channels of the server configuration ([security.md](security.md#notification-channels)), and no progress messages are sent. To get one message per deployment, set a destination as described below ([policies.md](policies.md#templates)).
 
 For a Konata relay:
 
@@ -311,7 +311,7 @@ For a Konata relay:
      LCM_SEED_NOTIFY_TOKEN_SECRET=<secret-name> deploy/seed.sh
    ```
 
-   `seed.sh` applies a rendered copy of the policy and leaves the tracked file unchanged. Set both variables on every rerun: a rerun without them applies the no-notification policy again.
+   `seed.sh` applies a rendered copy of the policy with `notifyTarget: konata` and leaves the tracked file unchanged. Set both variables on every rerun: a rerun without them applies the shipped `notifyTarget: system` policy again.
 
 For Discord, store a webhook URL as a secret (the same two ways) and set `notifyTarget: discord` and `notifySecret: <secret-name>` in the policy's `spec.params`.
 

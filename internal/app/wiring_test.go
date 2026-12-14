@@ -63,8 +63,10 @@ func TestResourceChangeReachesMonitor(t *testing.T) {
 }
 
 // loopTimers is the number of clock timers the loops started by Run hold
-// once each has finished its first pass.
-const loopTimers = 7
+// once each has finished its first pass: triggers, machines, system
+// notifications, lock sweep, monitor sync, retention, reconcile and ingress
+// routes.
+const loopTimers = 8
 
 func TestMonitorSyncSkipsRetiredAndRestoresOnStart(t *testing.T) {
 	h := newHarness(t)

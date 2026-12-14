@@ -36,7 +36,6 @@ export function whenText(when: NotifyWhen): string {
 /** The destination in words: the kind, with the secret that holds its address when there is one. */
 export function destinationText(destination: NotifyDestination): string {
   const t = sec.notify.other;
-  if (destination.systemFallback) return t.systemFallback;
   if (!destination.configured) return t.none;
   const kind = t.destinations[destination.target] ?? (destination.target || sec.unknown);
   return destination.secret ? t.secret(kind, destination.secret) : kind;
@@ -68,7 +67,7 @@ export function notifyRow(policy: string, paused: boolean, steps: PolicyNotify[]
     when: summarize(steps.flatMap((step) => step.when.map(whenText))),
     destination: summarize(list.map(destinationText)),
     // Steps that send nowhere read as muted: the policy has a notify step, but nothing is delivered.
-    muted: list.every((d) => !d.configured && !d.systemFallback),
+    muted: list.every((d) => !d.configured),
   };
 }
 

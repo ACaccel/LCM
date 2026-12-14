@@ -62,8 +62,7 @@ func withSystemHook(o *testOpts) {
 	o.configure = func(c *config.Config) { c.SecurityWebhookURLSecret = "sys-hook" }
 }
 
-// settle sweeps and delivers once; the sweep waits a few seconds after an
-// event so the policy's own notify step can report first.
+// settleNotices delivers what the policies queued for the system channels.
 func (h *harness) settleNotices() {
 	h.t.Helper()
 	h.clk.Advance(time.Minute)
@@ -74,9 +73,6 @@ func (h *harness) settleNotices() {
 // service checks must not see a jump in time.
 func (h *harness) sweepNotices() {
 	h.t.Helper()
-	if err := h.app.SysNotify.Sweep(h.ctx); err != nil {
-		h.t.Fatal(err)
-	}
 	if err := h.app.SysNotify.Deliver(h.ctx); err != nil {
 		h.t.Fatal(err)
 	}
@@ -98,10 +94,11 @@ func (h *harness) startRun(policy string) engine.RunView {
 	return view
 }
 
-func TestSystemNoticeForAFailedRunWithoutANotifyStep(t *testing.T) {
+// A policy without a notify step sends nothing when it fails: the server does
+// not step in for it.
+func TestFailedRunWithoutANotifyStepSendsNothing(t *testing.T) {
 	hook := newHookRecorder(t)
 	h := newHarness(t, withSystemHook)
-	h.settleNotices() // initializes the cursors at the present
 	h.deploy(`
 apiVersion: lcm/v2
 kind: Policy
@@ -115,29 +112,13 @@ spec:
 		t.Fatalf("run = %s", view.Status)
 	}
 	h.settleNotices()
-	h.settleNotices() // a second sweep must not repeat the notice
-	got := hook.all()
-	if len(got) != 1 {
-		t.Fatalf("webhooks = %s", hook.text())
-	}
-	if got[0]["type"] != "system.notice" {
-		t.Fatalf("webhook = %v", got[0])
-	}
-	if text := hook.text(); strings.Contains(text, "PRIVATE-TOKEN") || !strings.Contains(text, "breaks") {
-		t.Fatalf("webhook text = %s", text)
+	h.settleNotices()
+	if got := hook.all(); len(got) != 0 {
+		t.Fatalf("a failed run without a notify step sent %s", hook.text())
 	}
 	st, err := h.app.SysNotify.Status(h.ctx)
 	if err != nil || !st.Configured || len(st.Channels) != 1 || st.Pending != 0 {
 		t.Fatalf("status = %+v, %v", st, err)
-	}
-	var runLast *time.Time
-	for _, k := range st.Kinds {
-		if k.Kind == "run" {
-			runLast = k.LastSentAt
-		}
-	}
-	if runLast == nil {
-		t.Fatalf("no last sent time for runs: %+v", st.Kinds)
 	}
 }
 
@@ -160,39 +141,60 @@ spec:
 	}
 	h.settleNotices()
 	h.settleNotices()
-	if got := hook.all(); len(got) != 1 {
+	got := hook.all()
+	if len(got) != 1 {
 		t.Fatalf("one failure must produce one message, got %s", hook.text())
+	}
+	if got[0]["type"] != "system.notice" {
+		t.Fatalf("webhook = %v", got[0])
+	}
+	if text := hook.text(); strings.Contains(text, "PRIVATE-TOKEN") || !strings.Contains(text, "tells") {
+		t.Fatalf("webhook text = %s", text)
+	}
+	st, err := h.app.SysNotify.Status(h.ctx)
+	if err != nil || st.LastSentAt == nil {
+		t.Fatalf("status = %+v, %v", st, err)
 	}
 }
 
-func TestSystemNoticeKindSwitchedOffStaysSilent(t *testing.T) {
+// A notify step with no destination, or an empty secret, sends nothing and
+// never reaches the system channels.
+func TestNotifyWithoutADestinationDoesNotUseTheSystemChannels(t *testing.T) {
 	hook := newHookRecorder(t)
 	h := newHarness(t, withSystemHook)
 	h.settleNotices()
-	st, err := h.app.SysNotify.Status(h.ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
 	h.deploy(`
 apiVersion: lcm/v2
 kind: Policy
-metadata: { name: breaks }
+metadata: { name: silent }
 spec:
   nodes:
-    - { id: t, type: trigger.manual, next: { out: [boom] } }
-    - { id: boom, type: lifecycle.restart, props: { resource: missing } }
+    - { id: t, type: trigger.manual, next: { out: [none, empty] } }
+    - { id: none, type: notify, props: { target: discord, optional: true, message: "nowhere" } }
+    - { id: empty, type: notify, props: { target: discord, optional: true, urlSecret: "", message: "nowhere" } }
 `)
+	if view := h.startRun("silent"); view.Status != engine.RunSucceeded {
+		t.Fatalf("run = %s", view.Status)
+	}
+	h.settleNotices()
+	if got := hook.all(); len(got) != 0 {
+		t.Fatalf("a step without a destination sent %s", hook.text())
+	}
+}
+
+// The status endpoint reports the queue and the heartbeat; LCM has no
+// switches of its own to change, so the settings route is gone.
+func TestSystemNotificationsStatusHasNoSwitches(t *testing.T) {
+	newHookRecorder(t)
+	h := newHarness(t, withSystemHook)
 	_, token, err := h.app.Auth.CreateToken(h.ctx, "operator", auth.ScopeAdmin)
 	if err != nil {
 		t.Fatal(err)
 	}
-	call := func(method, body, ifMatch string, want int) *httptest.ResponseRecorder {
+	call := func(method, body string, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, "/api/v1/system-notifications", strings.NewReader(body))
 		r.Header.Set("Authorization", "Bearer "+token)
-		if ifMatch != "" {
-			r.Header.Set("If-Match", ifMatch)
-		}
 		w := httptest.NewRecorder()
 		h.app.Handler().ServeHTTP(w, r)
 		if w.Code != want {
@@ -200,56 +202,27 @@ spec:
 		}
 		return w
 	}
-	etag := call("GET", "", "", 200).Header().Get("ETag")
-	if etag != fmt.Sprintf(`"%d"`, st.Version) {
-		t.Fatalf("etag = %q", etag)
-	}
-	call("PUT", `{"kinds":{"run":false},"reason":"noisy test policy"}`, "", 400)
-	call("PUT", `{"kinds":{"run":false}}`, etag, 422)
-	call("PUT", `{"kinds":{"run":false},"reason":"noisy test policy"}`, `"99"`, 409)
-	w := call("PUT", `{"kinds":{"run":false},"reason":"noisy test policy"}`, etag, 200)
-	var after struct {
-		Version int64 `json:"version"`
-		Kinds   []struct {
-			Kind    string `json:"kind"`
-			Enabled bool   `json:"enabled"`
-		} `json:"kinds"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &after); err != nil {
+	var got map[string]any
+	if err := json.Unmarshal(call("GET", "", 200).Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if after.Version <= st.Version {
-		t.Fatalf("version = %d", after.Version)
-	}
-	for _, k := range after.Kinds {
-		if k.Kind == "run" && k.Enabled {
-			t.Fatal("run kind is still on")
+	for _, gone := range []string{"version", "kinds", "policyLastSentAt"} {
+		if _, ok := got[gone]; ok {
+			t.Errorf("status still has %q: %v", gone, got)
 		}
 	}
-	// Switching a kind off is announced once; the failed run is not.
-	announced := len(hook.all())
-	if announced != 1 {
-		t.Fatalf("announcement = %s", hook.text())
+	if got["configured"] != true || got["pending"] != float64(0) {
+		t.Fatalf("status = %v", got)
 	}
-	if view := h.startRun("breaks"); view.Status != engine.RunFailed {
-		t.Fatalf("run = %s", view.Status)
-	}
-	h.settleNotices()
-	if len(hook.all()) != announced {
-		t.Fatalf("a switched-off kind sent: %s", hook.text())
-	}
-	var found bool
+	call("PUT", `{"kinds":{"backup":false},"reason":"planned work"}`, http.StatusMethodNotAllowed)
 	for _, e := range h.auditEntries() {
-		if e.Action == "system.settings" {
-			found = true
+		if strings.HasPrefix(e.Action, "system.settings") {
+			t.Fatalf("a settings change was audited: %s", e.Action)
 		}
-	}
-	if !found {
-		t.Fatal("settings change not audited")
 	}
 }
 
-func TestSystemNoticesWithoutAChannelAreNotQueued(t *testing.T) {
+func TestSystemTargetWithoutAChannelIsNotQueued(t *testing.T) {
 	h := newHarness(t)
 	h.settleNotices()
 	h.deploy(`
@@ -258,8 +231,8 @@ kind: Policy
 metadata: { name: breaks }
 spec:
   nodes:
-    - { id: t, type: trigger.manual, next: { out: [boom] } }
-    - { id: boom, type: lifecycle.restart, props: { resource: missing } }
+    - { id: t, type: trigger.manual, next: { out: [tell] } }
+    - { id: tell, type: notify, props: { target: system, message: "hello" } }
 `)
 	h.startRun("breaks")
 	h.settleNotices()
@@ -269,19 +242,13 @@ spec:
 	}
 }
 
-// A service going down is reported once, and its recovery follows; a policy
-// that triggers on health takes over the down report.
-func TestSystemNoticesForServiceHealth(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		policy  bool
-		wantMsg int
-	}{{"no policy", false, 2}, {"policy covers down", true, 0}} {
-		t.Run(tc.name, func(t *testing.T) {
-			hook := newHookRecorder(t)
-			h := newHarness(t, withSystemHook)
-			web := newSwitchable(t)
-			h.putService(fmt.Sprintf(`
+// A service going down and recovering sends nothing by itself: reporting
+// health is the job of a policy that triggers on it.
+func TestServiceHealthSendsNoSystemNotice(t *testing.T) {
+	hook := newHookRecorder(t)
+	h := newHarness(t, withSystemHook)
+	web := newSwitchable(t)
+	h.putService(fmt.Sprintf(`
 apiVersion: lcm/v2
 kind: Resource
 metadata: { name: web }
@@ -292,49 +259,34 @@ spec:
   checks:
     - { name: http, type: http, interval: %s, timeout: 2s, props: { url: %q } }
 `, checkInterval, web.srv.URL))
-			if tc.policy {
-				h.deploy(`
-apiVersion: lcm/v2
-kind: Policy
-metadata: { name: watch }
-spec:
-  nodes:
-    - { id: t, type: trigger.signal, props: { kinds: [health.changed], statuses: [down] }, next: { out: [x] } }
-    - { id: x, type: data.set, props: { values: { seen: true } } }
-`)
-			}
-			if _, err := h.app.Manager.Start(h.ctx, "web", catalog.ActionOptions{}); err != nil {
-				t.Fatal(err)
-			}
-			h.syncTriggers()
-			if err := h.app.SyncMonitor(h.ctx); err != nil {
-				t.Fatal(err)
-			}
-			probe := func() {
-				for range int(checkInterval / time.Second) {
-					h.advance(time.Second)
-				}
-			}
-			probe()
-			if st, _ := h.app.Monitor.Resource("web"); st.Health != monitor.HealthHealthy {
-				t.Fatalf("health = %+v", st)
-			}
-			h.sweepNotices() // initializes at a healthy present
-			web.healthy.Store(false)
-			probe()
-			h.sweepNotices()
-			web.healthy.Store(true)
-			probe()
-			h.sweepNotices()
-			h.sweepNotices()
-			got := hook.all()
-			if len(got) != tc.wantMsg {
-				t.Fatalf("messages = %d, want %d (a covered outage is the policy's to report, and its recovery follows only a reported outage): %s", len(got), tc.wantMsg, hook.text())
-			}
-			if strings.Contains(hook.text(), web.srv.URL) {
-				t.Fatalf("a notice carries an address: %s", hook.text())
-			}
-		})
+	if _, err := h.app.Manager.Start(h.ctx, "web", catalog.ActionOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	h.syncTriggers()
+	if err := h.app.SyncMonitor(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	probe := func() {
+		for range int(checkInterval / time.Second) {
+			h.advance(time.Second)
+		}
+	}
+	probe()
+	if st, _ := h.app.Monitor.Resource("web"); st.Health != monitor.HealthHealthy {
+		t.Fatalf("health = %+v", st)
+	}
+	h.sweepNotices()
+	web.healthy.Store(false)
+	probe()
+	h.sweepNotices()
+	if st, _ := h.app.Monitor.Resource("web"); st.Health != monitor.HealthDown {
+		t.Fatalf("health = %+v", st)
+	}
+	web.healthy.Store(true)
+	probe()
+	h.sweepNotices()
+	if got := hook.all(); len(got) != 0 {
+		t.Fatalf("a health change sent %s", hook.text())
 	}
 }
 

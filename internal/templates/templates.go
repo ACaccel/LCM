@@ -108,15 +108,24 @@ type descriptor struct {
 var (
 	service = Param{Name: "resource", Type: TypeService, Required: true,
 		Description: "Service the policy acts on. It needs at least one critical health check, which decides whether it is healthy."}
-	notify = Param{Name: "notifySecret", Type: TypeSecret,
-		Description: "Name of a secret that holds a Discord webhook URL. Leave empty to send the messages through LCM's system notification channels."}
-	// deployNotify lets auto-deploy report to Discord or a konata relay.
-	deployNotify = []Param{
-		{Name: "notifyTarget", Type: TypeString, Enum: []string{"discord", "konata"}, Description: "Where notifications go: discord (notifySecret) or konata (notifyUrl and notifyTokenSecret). Failures go to LCM's system notification channels while the destination is empty; progress messages are then not sent."},
+	// notify is the destination of a policy's messages, an explicit choice:
+	// the notification channels of the LCM server configuration (system, the
+	// default), the webhook that a secret names (discord) or none.
+	notify = []Param{
+		{Name: "notifyTarget", Type: TypeString, Enum: []string{"system", "discord", "none"},
+			Description: "Where the messages go: system (the notification channels of the LCM server configuration), discord (the webhook that notifySecret names) or none (the policy sends no message)."},
 		{Name: "notifySecret", Type: TypeSecret, VisibleIf: &Condition{"notifyTarget", "discord"},
-			Description: "discord: name of a secret that holds the webhook URL. Leave empty to report failures through LCM's system notification channels only."},
+			Description: "discord: name of a secret that holds the webhook URL. While it is empty nothing is sent."},
+	}
+	// deployNotify adds a BotFleet konata relay to the choices of notify, for
+	// auto-deploy, whose progress messages one Discord or konata message
+	// follows through the stages.
+	deployNotify = []Param{
+		{Name: "notifyTarget", Type: TypeString, Enum: []string{"system", "discord", "konata", "none"},
+			Description: "Where the messages go: system (the notification channels of the LCM server configuration), discord (notifySecret), konata (notifyUrl and notifyTokenSecret) or none. Only discord and konata also get the progress messages; with the others only failures and the outcome of a rollback are sent."},
+		notify[1],
 		{Name: "notifyUrl", Type: TypeString, VisibleIf: &Condition{"notifyTarget", "konata"},
-			Description: "konata: the notification route URL, such as http://127.0.0.1:4100/notifications/deploys. Leave empty to report failures through LCM's system notification channels only."},
+			Description: "konata: the notification route URL, such as http://127.0.0.1:4100/notifications/deploys. While it is empty nothing is sent."},
 		{Name: "notifyTokenSecret", Type: TypeSecret, VisibleIf: &Condition{"notifyTarget", "konata"},
 			Description: "konata: name of a secret that holds the relay's bearer key."},
 	}
@@ -131,7 +140,7 @@ var descriptors = []descriptor{
 	{
 		id: "auto-deploy", title: "Auto deploy", resourceParam: "resource",
 		description: "Deploys every new commit of a branch once CI has passed and the deploy window is open, " +
-			"waits for the service to become healthy and rolls back otherwise. One Discord or konata message is updated through the stages; failures also reach LCM's system notification channels when no destination is set.",
+			"waits for the service to become healthy and rolls back otherwise. With Discord or konata one message is updated through the stages; failures are reported to the chosen destination.",
 		params: append([]Param{
 			service,
 			{Name: "repo", Type: TypeString, Required: true, Prefill: "source.url",
@@ -152,39 +161,37 @@ var descriptors = []descriptor{
 	{
 		id: "scheduled-backup", title: "Scheduled backup", resourceParam: "resource",
 		description: "Runs the service's backup on a cron schedule, retries it with backoff, runs once after downtime, " +
-			"optionally confirms that a heartbeat check reported in, and notifies on failure (to Discord, or through LCM's system notification channels).",
-		params: []Param{
+			"optionally confirms that a heartbeat check reported in, and notifies on failure to the chosen destination.",
+		params: append([]Param{
 			{Name: "resource", Type: TypeService, Required: true, Description: "Service whose backup runs: its backup command, or the typed backup of a managed service."},
 			{Name: "schedule", Type: TypeString, Description: "Five-field cron expression."},
 			{Name: "timezone", Type: TypeString, Description: "IANA time zone of the schedule."},
 			{Name: "heartbeatCheck", Type: TypeString, Description: "Name of a heartbeat check of the service that the backup command reports to. Empty skips the confirmation; a typed backup of a managed service needs none."},
 			{Name: "heartbeatTimeout", Type: TypeDuration, Description: "How long to wait for the heartbeat after the backup started."},
-			notify,
-		},
+		}, notify...),
 	},
 	{
 		id: "post-deploy-verify", title: "Post-deploy verification", resourceParam: "resource",
 		description: "After any deployment of the service waits for it to become healthy and rolls back when it does not. " +
 			"Not for services that also use auto-deploy, which does this itself.",
-		params: []Param{service, healthTimeout(), notify},
+		params: append([]Param{service, healthTimeout()}, notify...),
 	},
 	{
 		id: "cert-expiry", title: "Certificate expiry", resourceParam: "resource",
 		description: "Reports when a tls check of the resource goes down: the served certificate expires soon, " +
-			"no longer verifies or the endpoint is unreachable. The message goes to Discord, or through LCM's system notification channels while no secret is named.",
-		params: []Param{
+			"no longer verifies or the endpoint is unreachable. The message goes to the chosen destination.",
+		params: append([]Param{
 			{Name: "resource", Type: TypeService, Required: true,
 				Description: "Resource that has a tls check. The check's minValidity decides how early it goes down."},
-			notify,
-		},
+		}, notify...),
 	},
 	{
 		id: "restart-on-down", title: "Restart when down", resourceParam: "resource",
 		description: "Restarts the service when its health turns down and reports whether it recovered. " +
 			"A service that goes down again within the cooldown of the last restart is not restarted again; the policy notifies that it gave up.",
-		params: []Param{service, healthTimeout(),
+		params: append([]Param{service, healthTimeout(),
 			{Name: "cooldown", Type: TypeDuration, Description: "Minimum time between two restarts, such as 15m. A failure within it is only reported."},
-			notify},
+		}, notify...),
 	},
 }
 

@@ -3,6 +3,7 @@ package selfbackup
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -67,7 +68,7 @@ func List(dir string) ([]Entry, error) {
 
 // Resolve turns ref into the directory of a backup: a backup ID names a
 // directory of backupsDir; anything else is taken as the path of a backup
-// directory, such as one in the second copy.
+// directory, such as one copied to another disk by hand.
 func Resolve(backupsDir, ref string) (string, error) {
 	dir := ref
 	if idPattern.MatchString(ref) {
@@ -100,6 +101,25 @@ type RestoreConfig struct {
 	// BackupsDir is where backup IDs are looked up.
 	BackupsDir string
 	Clock      clock.Clock
+	// Euid and Lchown replace os.Geteuid and os.Lchown where a restore run
+	// as root hands the files back to the owner of the data directory, so
+	// that tests can exercise that path without being root.
+	Euid   func() int
+	Lchown func(path string, uid, gid int) error
+}
+
+func (c RestoreConfig) euid() int {
+	if c.Euid != nil {
+		return c.Euid()
+	}
+	return os.Geteuid()
+}
+
+func (c RestoreConfig) lchown(path string, uid, gid int) error {
+	if c.Lchown != nil {
+		return c.Lchown(path, uid, gid)
+	}
+	return os.Lchown(path, uid, gid)
 }
 
 // Moved is a file or directory that was renamed.
@@ -174,7 +194,7 @@ func Restore(cfg RestoreConfig, ref string) (RestoreResult, error) {
 		return res, err
 	}
 	defer st.cleanup()
-	if err := st.chown(cfg.DataDir); err != nil {
+	if err := st.chown(cfg); err != nil {
 		return res, err
 	}
 	res.SecretsKept = st.secrets == ""
@@ -257,15 +277,15 @@ func stage(cfg RestoreConfig, dir string, v verified, stamp string) (st staged, 
 // chown gives the staged files the owner of the data directory when this
 // process is root, so the server (which runs as another account) can use
 // them.
-func (s staged) chown(dataDir string) error {
-	if os.Geteuid() != 0 {
+func (s staged) chown(cfg RestoreConfig) error {
+	if cfg.euid() != 0 {
 		return nil
 	}
-	uid, gid, err := ownerOf(dataDir)
+	uid, gid, err := ownerOf(cfg.DataDir)
 	if err != nil {
 		return err
 	}
-	return ChownTree(uid, gid, s.db, s.secrets)
+	return chownTree(cfg.lchown, uid, gid, s.db, s.secrets)
 }
 
 // ownerOf returns the owner of path.
@@ -285,9 +305,9 @@ func ownerOf(path string) (uid, gid int, err error) {
 // created as root back to it.
 func OwnerOf(path string) (uid, gid int, err error) { return ownerOf(path) }
 
-// ChownTree gives the paths and everything below them to uid and gid, without
+// chownTree gives the paths and everything below them to uid and gid, without
 // following links. Empty paths are skipped.
-func ChownTree(uid, gid int, paths ...string) error {
+func chownTree(lchown func(string, int, int) error, uid, gid int, paths ...string) error {
 	for _, p := range paths {
 		if p == "" {
 			continue
@@ -296,7 +316,7 @@ func ChownTree(uid, gid int, paths ...string) error {
 			if err != nil {
 				return err
 			}
-			return os.Lchown(path, uid, gid) //nolint:gosec // walks a tree this process just staged, as root, and Lchown never follows links
+			return lchown(path, uid, gid) // walks a tree this process just staged, as root, and Lchown never follows links
 		})
 		if err != nil {
 			return fmt.Errorf("change the owner of %s: %w", p, err)
@@ -342,9 +362,9 @@ func swap(cfg RestoreConfig, st staged, stamp string, res *RestoreResult) error 
 				return fmt.Errorf("set the current data aside: %w", err)
 			}
 			asideDirMade = true
-			if os.Geteuid() == 0 {
+			if cfg.euid() == 0 {
 				if uid, gid, err := ownerOf(cfg.DataDir); err == nil {
-					_ = os.Lchown(asideDir, uid, gid)
+					_ = cfg.lchown(asideDir, uid, gid)
 				}
 			}
 		}
@@ -386,4 +406,29 @@ func asidePath(dataDir, asideDir, p, stamp string) string {
 		return filepath.Join(asideDir, rel)
 	}
 	return p + ".pre-restore-" + stamp
+}
+
+// copyFileSynced copies src to dst (mode 0600, parents 0700) and flushes it
+// to disk, so a restore that reports success survives a power loss.
+func copyFileSynced(src, dst string) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return err
+	}
+	in, err := os.Open(src) //nolint:gosec // a name from a verified manifest below a directory the operator named
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // see above
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if err == nil {
+		err = out.Sync()
+	}
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }

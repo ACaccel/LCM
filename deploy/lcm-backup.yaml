@@ -1,0 +1,44 @@
+# The backup of LCM's own database and secret files, taken by the policy
+# engine like any other automation. The server deploys this document once,
+# when LCM's own backups are on (LCM_SELF_BACKUP_KEEP above 0) and no policy of
+# the name exists; after that it belongs to the operator: edit the schedule,
+# pause it or delete it in the console.
+#
+# trigger.cron -> lcm.backup -> (on failure) notify -> flow.fail. lcm.backup
+# writes the backup to the self backup directory (LCM_SELF_BACKUP_DIR) and
+# applies the retention (LCM_SELF_BACKUP_KEEP). A failure is reported to the
+# notification channels of the LCM server configuration (target: system) and
+# the run then ends failed, so the console lists the policy on Home even when
+# no channel is configured. While this policy is paused or deleted no backup
+# is taken, and the console reports it after 48 hours without a successful
+# one.
+#
+# catchUp: once makes a backup after a day LCM was down at the scheduled time.
+apiVersion: lcm/v2
+kind: Policy
+metadata:
+  name: lcm-backup
+spec:
+  nodes:
+    - id: tick
+      type: trigger.cron
+      props:
+        schedule: "0 3 * * *"
+        timezone: Asia/Taipei
+        catchUp: once
+      next: {out: [backup]}
+    - id: backup
+      type: lcm.backup
+      next: {error: [backup_failed]}
+    - id: backup_failed
+      type: notify
+      props:
+        target: system
+        title: LCM backup
+        message: "The backup of LCM's own database failed: {{ nodes.backup.message }}"
+        status: failed
+      next: {out: [backup_failed_stop]}
+    - id: backup_failed_stop
+      type: flow.fail
+      props:
+        message: "The backup of LCM's own database failed: {{ nodes.backup.message }}"

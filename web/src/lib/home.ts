@@ -16,12 +16,12 @@ export function attentionHref(item: AttentionItem): string {
       return `/automation/runs?run=${encodeURIComponent(item.ref)}`;
     case "alert":
       return item.subject ? `/resources/${encodeURIComponent(item.subject)}` : "/history/activity?kind=alert";
-    case "backup":
+    case "backupStale":
       return "/settings/account";
   }
 }
 
-const AREA_OF_KIND: Record<AttentionItem["kind"], HomeArea> = { security: "security", run: "automation", alert: "alert", backup: "backup" };
+const AREA_OF_KIND: Record<AttentionItem["kind"], HomeArea> = { security: "security", run: "automation", alert: "alert", backupStale: "backup" };
 
 /** The area an item belongs to, which labels its tag and picks its button. */
 export type HomeArea = "resource" | "security" | "automation" | "alert" | "backup";

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addNode, connect, disconnect, removeNode, renameNode, setLayout, setNodeField, setPath, setProps, setRetry, uniqueNodeId } from "./edit";
 import { buildModel, parsePolicyText } from "./model";
+import { portsOf } from "./schema";
 
 // Unknown fields, comments, a layout annotation and a future field on a node
 // must all come through every edit unchanged.
@@ -177,5 +178,23 @@ describe("uniqueNodeId", () => {
     expect(uniqueNodeId("http.get", ["http_get", "http_get_2"])).toBe("http_get_3");
     expect(uniqueNodeId("9lives", [])).toMatch(/^[a-z][a-z0-9_]*$/);
     expect(uniqueNodeId("", [])).toBe("node");
+  });
+});
+
+describe("portsOf", () => {
+  const node = { id: "n", type: "flow.fail", props: {} } as unknown as Parameters<typeof portsOf>[1];
+  const base = { category: "flow", description: "", effect: "none", props: [] };
+
+  it("gives a type without output ports no port at all, so nothing invites an error edge", () => {
+    expect(portsOf({ ...base, type: "flow.fail", ports: [] } as unknown as Parameters<typeof portsOf>[0], node)).toEqual([]);
+  });
+
+  it("keeps showing ports that are already wired", () => {
+    expect(portsOf({ ...base, type: "flow.fail", ports: [] } as unknown as Parameters<typeof portsOf>[0], node, ["error"])).toEqual(["error"]);
+  });
+
+  it("adds the implicit error port to a type with ports, and out to an unknown type", () => {
+    expect(portsOf({ ...base, type: "notify", ports: ["out"] } as unknown as Parameters<typeof portsOf>[0], node)).toEqual(["out", "error"]);
+    expect(portsOf(undefined, node)).toEqual(["out", "error"]);
   });
 });

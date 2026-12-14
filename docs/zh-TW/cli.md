@@ -41,8 +41,8 @@ bin/lcm token create --name cli > token && chmod 600 token
 |---|---|
 | `lcm serve [flags]` | 執行 HTTP 伺服器。[operations.md](operations.md#設定) 的每個設定都有意義相同的旗標；`lcm serve -h` 會列出。旗標優先於對應的環境變數。 |
 | `lcm admin set-password [--username admin] [--data-dir dir]` | 建立 admin 使用者或變更其密碼。在終端機上會提示輸入兩次且不回顯（至少 8 個字元）；stdin 是管線時讀取一行。 |
-| `lcm admin backups [--data-dir dir] [--secrets-dir dir]` | 列出 `<data dir>/backups` 與 `LCM_SELF_BACKUP_COPY_DIR` 中 LCM 自己的備份：ID、時間（UTC）、大小，以及 `verified`；檔案不再與 manifest 相符時則是 `DAMAGED` 與原因。它只讀取檔案。 |
-| `lcm admin restore <backup-id\|path> [--data-dir dir] [--secrets-dir dir]` | 在 LCM 停止時，用備份的資料庫與機密取代現有的；以 root 或 `lcm` 帳號執行。伺服器執行中時會拒絕，會驗證 manifest，把目前的資料移到 `<data dir>/pre-restore-<時間>`，並印出如何復原（[operations.md](operations.md#還原)）。 |
+| `lcm admin backups [--data-dir dir] [--secrets-dir dir] [--self-backup-dir dir]` | 列出備份目錄（`--self-backup-dir`、`LCM_SELF_BACKUP_DIR`，否則是 `<data dir>/backups`；明確給了 `--data-dir` 時會忽略環境中的值）中 LCM 自己的備份：ID、時間（UTC）、大小，以及 `verified`；檔案不再與 manifest 相符時則是 `DAMAGED` 與原因。它只讀取檔案。 |
+| `lcm admin restore <backup-id\|path> [--data-dir dir] [--secrets-dir dir] [--self-backup-dir dir]` | 在 LCM 停止時，用備份的資料庫與機密取代現有的；以 root 或 `lcm` 帳號執行。伺服器執行中時會拒絕，會驗證 manifest，把目前的資料移到 `<data dir>/pre-restore-<時間>`，並印出如何復原（[operations.md](operations.md#還原)）。 |
 | `lcm token create --name <name> [--scope admin\|ingest] [--data-dir dir]` | 建立 API token，並只在標準輸出印出一次。預設範圍是 `admin`；`ingest` token 只能呼叫 alert、heartbeat、webhook 與 security-event 端點（[api.md](api.md#驗證)）。 |
 | `lcm token list [--data-dir dir]` | 列出 token：ID、名稱、範圍、建立時間、最後使用時間、狀態（`active` 或 `revoked`）。 |
 | `lcm token revoke <id> [--data-dir dir]` | 撤銷 token。 |
@@ -141,7 +141,7 @@ sudo bin/lcm host journal [--remove] <unit> [--check] [--config path]
 
 ### host status
 
-`lcm host status` 比較已安裝的主機檔案與此 build（[operations.md](operations.md#元件狀態)）。任何使用者都能執行，且只讀取；渲染 ingress 站台需要 root。
+`lcm host status` 比較已安裝的主機檔案與此 build（[operations.md](operations.md#元件狀態)）。任何使用者都能執行，且只讀取；渲染 ingress 站台需要 root。它也會在 `deploy` 元件下列出 `components.journal` 的 unit，也就是主控台可以顯示為服務輸出的 unit。
 
 ### host cert 與 host ingress
 

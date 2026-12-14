@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router";
 import { selfBackupsQuery } from "../../api/queries";
 import type { Backup, SelfBackups } from "../../api/types";
 import { Banner } from "../../components/banner";
@@ -15,23 +16,23 @@ import { CopyButton } from "./copy-button";
 /** Backups listed before the rest folds away. */
 const SHOWN = 7;
 
-/** The command that restores a backup on the host, with the data directory of a standard installation. */
-export function restoreCommand(id: string): string {
-  return `sudo systemctl stop lcm.service && sudo -u lcm /usr/local/bin/lcm admin restore --data-dir /var/lib/lcm ${id}`;
+/** Quotes a path for a POSIX shell when it holds more than plain path characters. */
+function shellWord(text: string): string {
+  return /^[A-Za-z0-9_./:@%+=,-]+$/.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`;
 }
 
-/** What became of the second copy of one backup, as a status and the reason when it failed. */
-export function CopyState({ backup }: { backup: Backup }) {
-  if (backup.copyState === "copied") return <StatusBadge state="ok" label={s.settings.selfBackup.copy.copied} />;
-  if (backup.copyState === "failed") {
-    return (
-      <>
-        <StatusBadge state="warn" label={s.settings.selfBackup.copy.failed} />
-        {backup.copyError && <span className="set-note">{backup.copyError}</span>}
-      </>
-    );
-  }
-  return <StatusBadge state="off" label={s.settings.selfBackup.copy.none} />;
+/** The backup directory LCM uses when LCM_SELF_BACKUP_DIR is not set. */
+function defaultDir(dataDir: string): string {
+  return `${dataDir.replace(/\/+$/, "")}/backups`;
+}
+
+/**
+ * The command that restores a backup on the host. It names the data directory the server reports and, when the
+ * backups are not in its backups/ directory, where they are: sudo does not pass on the server's environment.
+ */
+export function restoreCommand(id: string, dataDir: string, dir: string): string {
+  const where = dir === defaultDir(dataDir) ? "" : ` --self-backup-dir ${shellWord(dir)}`;
+  return `sudo systemctl stop lcm.service && sudo -u lcm /usr/local/bin/lcm admin restore --data-dir ${shellWord(dataDir)}${where} ${id}`;
 }
 
 function BackupTable({ items }: { items: readonly Backup[] }) {
@@ -42,7 +43,6 @@ function BackupTable({ items }: { items: readonly Backup[] }) {
           <th>{s.settings.selfBackup.columns.time}</th>
           <th>{s.settings.selfBackup.columns.result}</th>
           <th>{s.settings.selfBackup.columns.size}</th>
-          <th>{s.settings.selfBackup.columns.copy}</th>
         </tr>
       </thead>
       <tbody>
@@ -57,11 +57,33 @@ function BackupTable({ items }: { items: readonly Backup[] }) {
               {b.error && <span className="set-note">{b.error}</span>}
             </td>
             <td className="small">{b.outcome === "succeeded" ? formatBytes(b.size) : "-"}</td>
-            <td>{b.outcome === "succeeded" ? <CopyState backup={b} /> : <span className="muted">-</span>}</td>
           </tr>
         ))}
       </tbody>
     </table>
+  );
+}
+
+/** The policies that take the backups, linked; or the reason nothing does. */
+function PolicyRow({ policies }: { policies: SelfBackups["policies"] }) {
+  const t = s.settings.selfBackup;
+  if (policies.length === 0) return <Banner tone="warn">{t.policyNone}</Banner>;
+  return (
+    <>
+      <SettingRow
+        label={t.policy}
+        value={policies.map((p, i) => (
+          <span key={p.name}>
+            {i > 0 && s.punct.list}
+            <Link className="name" to={`/automation/policies/${encodeURIComponent(p.name)}`}>
+              {p.name}
+            </Link>
+            {p.paused && <span className="ui-tag">{t.policyPaused}</span>}
+          </span>
+        ))}
+      />
+      {policies.every((p) => p.paused) && <Banner tone="warn">{t.policyPausedHint}</Banner>}
+    </>
   );
 }
 
@@ -74,6 +96,7 @@ function Body({ data }: { data: SelfBackups }) {
   return (
     <div className="stack">
       <div>
+        <PolicyRow policies={data.policies} />
         <SettingRow
           label={s.settings.selfBackup.latest}
           value={latest ? (
@@ -85,23 +108,12 @@ function Body({ data }: { data: SelfBackups }) {
           )}
         />
         <SettingRow
-          label={s.settings.selfBackup.secondCopy}
+          label={s.settings.selfBackup.directory}
           value={
-            data.copyDir ? (
-              <>
-                <code>{data.copyDir}</code>
-                {latest && (
-                  <span className="set-note">
-                    <CopyState backup={latest} />
-                  </span>
-                )}
-              </>
-            ) : (
-              <>
-                {s.settings.selfBackup.copy.none}
-                <span className="set-note">{s.settings.selfBackup.copyHelp}</span>
-              </>
-            )
+            <>
+              <code>{data.dir}</code>
+              {data.dir === defaultDir(data.dataDir) && <span className="set-note">{s.settings.selfBackup.sameDiskHelp}</span>}
+            </>
           }
         />
       </div>
@@ -115,16 +127,16 @@ function Body({ data }: { data: SelfBackups }) {
       <Banner
         tone="info"
         status={s.settings.selfBackup.restoreTitle}
-        actions={latest ? <CopyButton text={restoreCommand(latest.backupId)} label={s.settings.accountPanel.copyCommand} /> : undefined}
+        actions={latest ? <CopyButton text={restoreCommand(latest.backupId, data.dataDir, data.dir)} label={s.settings.accountPanel.copyCommand} /> : undefined}
       >
         {s.settings.selfBackup.restoreHelp}
-        {latest && <code className="set-sub">{restoreCommand(latest.backupId)}</code>}
+        {latest && <code className="set-sub">{restoreCommand(latest.backupId, data.dataDir, data.dir)}</code>}
       </Banner>
     </div>
   );
 }
 
-/** LCM's own backups: when the last one was made, whether its second copy exists, and how to restore. */
+/** LCM's own backups: when the last one was made, where they are kept, and how to restore. */
 export function SelfBackupsCard() {
   const q = useQuery(selfBackupsQuery());
   return (

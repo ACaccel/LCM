@@ -7,66 +7,32 @@ import (
 	"time"
 )
 
-// KindStatus is one switch with the last time a notice of the kind went out.
-type KindStatus struct {
-	Kind       Kind       `json:"kind"`
-	Enabled    bool       `json:"enabled"`
-	LastSentAt *time.Time `json:"lastSentAt"`
-}
-
-// Status is what the console shows: the switches, the channels and the
-// bounded queue. It never carries a destination or a credential.
+// Status is what the console shows of the queue: whether a channel can
+// receive a message, when one last went out and what is stuck. It never
+// carries a destination or a credential.
 type Status struct {
-	Version    int64    `json:"version"`
 	Configured bool     `json:"configured"`
 	Channels   []string `json:"channels"`
-	// Kinds lists the switchable kinds in display order.
-	Kinds []KindStatus `json:"kinds"`
-	// PolicyLastSentAt is the last message a policy sent with the notify
-	// node's system target.
-	PolicyLastSentAt *time.Time `json:"policyLastSentAt"`
-	Pending          int        `json:"pending"`
-	Expired          int64      `json:"expired"`
-	Dropped          int64      `json:"dropped"`
-	LastError        string     `json:"lastError"`
+	// LastSentAt is the last message a policy sent with the notify node's
+	// system target.
+	LastSentAt *time.Time `json:"lastSentAt"`
+	Pending    int        `json:"pending"`
+	Expired    int64      `json:"expired"`
+	Dropped    int64      `json:"dropped"`
+	LastError  string     `json:"lastError"`
 }
 
-// Status reads the switches and the queue.
+// Status reads the bounded queue.
 func (m *Manager) Status(ctx context.Context) (Status, error) {
-	settings, err := m.Settings(ctx)
-	if err != nil {
-		return Status{}, err
-	}
-	s := Status{Version: settings.Version, Configured: m.Configured(), Channels: m.ChannelKinds()}
+	s := Status{Configured: m.Configured(), Channels: m.ChannelKinds()}
 	db := m.cfg.DB.Reader()
-	last := map[Kind]time.Time{}
-	rows, err := db.QueryContext(ctx, `SELECT kind, MAX(sent_at) FROM system_notices WHERE state = 'sent' GROUP BY kind`)
-	if err != nil {
+	var sent sql.NullInt64
+	if err := db.QueryRowContext(ctx, `SELECT MAX(sent_at) FROM system_notices WHERE state = 'sent'`).Scan(&sent); err != nil {
 		return Status{}, err
 	}
-	for rows.Next() {
-		var kind string
-		var at int64
-		if err := rows.Scan(&kind, &at); err != nil {
-			_ = rows.Close()
-			return Status{}, err
-		}
-		last[Kind(kind)] = time.UnixMilli(at).UTC()
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return Status{}, err
-	}
-	_ = rows.Close()
-	for _, k := range Kinds() {
-		ks := KindStatus{Kind: k, Enabled: settings.Kinds[k]}
-		if at, ok := last[k]; ok {
-			ks.LastSentAt = &at
-		}
-		s.Kinds = append(s.Kinds, ks)
-	}
-	if at, ok := last[KindPolicy]; ok {
-		s.PolicyLastSentAt = &at
+	if sent.Valid {
+		at := time.UnixMilli(sent.Int64).UTC()
+		s.LastSentAt = &at
 	}
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM system_notices WHERE state = 'pending'`).Scan(&s.Pending); err != nil {
 		return Status{}, err
@@ -78,6 +44,7 @@ func (m *Manager) Status(ctx context.Context) (Status, error) {
 		}
 		*dst, _ = strconv.ParseInt(v, 10, 64)
 	}
+	var err error
 	if s.LastError, err = progress(ctx, db, progressLastError); err != nil {
 		return Status{}, err
 	}

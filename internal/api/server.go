@@ -138,11 +138,26 @@ type Deps struct {
 	// webhooks; empty requires an API token for them instead.
 	GitHubWebhookSecret string
 
-	// SelfBackupEnabled says LCM backs up its own database, and
-	// SelfBackupCopyDir is where each backup is copied again; empty means no
-	// second copy. Both only describe the setting to the console.
+	// SelfBackupEnabled says LCM backs up its own database, SelfBackupDir is
+	// where the backups are kept and DataDir the data directory. They only
+	// describe the setting to the console, which builds the restore command
+	// from them.
 	SelfBackupEnabled bool
-	SelfBackupCopyDir string
+	SelfBackupDir     string
+	DataDir           string
+	// BackupPolicies lists the deployed policies that take LCM's own backup
+	// (they contain an lcm.backup node), paused ones included.
+	BackupPolicies func() []BackupPolicy
+	// BackupExpectedSince returns when backups were first expected on this
+	// database (the default backup policy was deployed), the baseline of the
+	// "no successful backup" attention item while none has ever succeeded.
+	BackupExpectedSince func(ctx context.Context) (time.Time, bool, error)
+}
+
+// BackupPolicy is a policy that takes LCM's own backup.
+type BackupPolicy struct {
+	Name   string
+	Paused bool
 }
 
 // Server is the HTTP API.
@@ -204,7 +219,10 @@ type Server struct {
 	eventBuffer    int
 	githubSecret   string
 	selfBackup     bool
-	selfBackupCopy string
+	selfBackupDir  string
+	dataDir        string
+	backupPolicies func() []BackupPolicy
+	backupSince    func(ctx context.Context) (time.Time, bool, error)
 	actions        *actionTracker
 	groups         *groupTracker
 	// patterns lists the registered route patterns, for the OpenAPI
@@ -230,7 +248,8 @@ func New(d Deps) *Server {
 		catalog: d.Catalog, manager: d.Manager, monitor: d.Monitor, engine: d.Engine, triggers: d.Triggers,
 		modules: d.Modules, state: d.State, locks: d.Locks, registry: d.Registry, secrets: d.Secrets, secretAdmin: d.SecretAdmin,
 		hub: d.Events, applier: d.DocApply, ctx: d.Context, githubSecret: d.GitHubWebhookSecret,
-		selfBackup: d.SelfBackupEnabled, selfBackupCopy: d.SelfBackupCopyDir,
+		selfBackup: d.SelfBackupEnabled, selfBackupDir: d.SelfBackupDir, dataDir: d.DataDir,
+		backupPolicies: d.BackupPolicies, backupSince: d.BackupExpectedSince,
 		actions:   newActionTracker(maxTrackedActions),
 		groups:    newGroupTracker(),
 		resources: d.Resources, types: map[string]ResourceType{},

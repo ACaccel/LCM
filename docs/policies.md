@@ -59,6 +59,14 @@ Each node has these fields:
 
 A Module (`kind: Module`) is a reusable subgraph with `spec.params` (a parameter without `default` is required) and exactly one `module.input` and at least one `module.output` node. Policies include it as a node.
 
+### Failed runs and `flow.fail`
+
+A node that fails and has an `error` edge is handled: the run goes on, and a run that handles every failure ends `succeeded`. A failure that a policy announces (a notify step on the `error` path) is still a failure for the operator, so a path that handles one ends in a `flow.fail` node. A run that handles a failure still ends `failed` when it reaches `flow.fail`; [Home](console.md#needs-attention) lists every deployed policy whose latest run failed, so every policy follows the same rule and no kind of failure needs a case of its own.
+
+- `flow.fail` has one prop, `message`, a required template string. It is reduced to one line of at most 500 characters and recorded as the run error (`node <id> failed: <message>`), which Home shows as the detail of the item.
+- It ends the run at once: nodes still running are cancelled, as for any unhandled failure. It is never retried and has no output port. Do not connect its `error` edge; a handled error would end the run `succeeded` again. A dry run ends `failed` the same way.
+- Put it after the step that reports the failure, so that the notify step still runs first. A path that is not a failure (blocked by a time window, a commit whose CI did not pass, nothing to do) does not end in it.
+
 ### Where the server resolves resources
 
 The server resolves the `resource` prop of `lifecycle.*` nodes when it is a literal or uses `params` only (such as the templates' `{{ params.resource }}`, including static module parameters). A node whose target depends on the trigger event is shown as decided at run time ([console.md](console.md#resource-detail)).
@@ -87,7 +95,7 @@ Five built-in templates (`examples/templates/`, embedded in the binary) cover th
 ```sh
 curl -H "Authorization: Bearer $LCM_TOKEN" localhost:7800/api/v1/templates          # parameters of each template
 curl -H "Authorization: Bearer $LCM_TOKEN" -X POST localhost:7800/api/v1/templates/restart-on-down/instantiate \
-     -d '{"name":"web-restart","params":{"resource":"web","notifySecret":"discord-ops"},"dryRun":true}'
+     -d '{"name":"web-restart","params":{"resource":"web","notifyTarget":"discord","notifySecret":"discord-ops"},"dryRun":true}'
 ```
 
 The target service is the parameter `resource`. The result is an ordinary policy: its parameters sit in `spec.params` and nodes read `params.*`, so changing one later means editing the document. Trigger props cannot be expressions, so what a trigger uses (repository, branch, schedule, watched service) is written into the trigger when the template is instantiated.
@@ -100,6 +108,16 @@ The target service is the parameter `resource`. The result is an ordinary policy
 | `cert-expiry` | A `tls` check of the resource turns `down` (certificate close to expiry, failing verification or unreachable), then notify. |
 | `restart-on-down` | Health turns `down`, restart unless one happened within the cooldown, wait for recovery, notify. Inside the cooldown it notifies that it gave up. |
 
+The paths that report a failure end in `flow.fail`, so the run ends `failed` after its notify step ([Failed runs and `flow.fail`](#failed-runs-and-flowfail)):
+
+| Template | Ends `failed` | Ends `succeeded` |
+|---|---|---|
+| `auto-deploy` | A failed deploy or an unhealthy service that was rolled back, a failed rollback, a failed backup before the deploy, a deploy that needs an operator action, CI that could not be checked, any other step failing | A healthy deployment, a commit whose CI did not pass or is still pending after `ciWait`, a commit outside the deploy window |
+| `restart-on-down` | The service is still down after the restart, the restart failed, the cooldown stopped the restart, any other step failing | The service recovered |
+| `scheduled-backup` | The backup failed, the heartbeat did not arrive, any other step failing | The backup succeeded and was confirmed |
+| `post-deploy-verify` | The service was rolled back, the rollback failed, any other step failing | The service became healthy |
+| `cert-expiry` | A step failing unexpectedly | The notification about a failing `tls` check, which the resource's health already shows |
+
 Requirements and limits:
 
 - The target service needs at least one critical health check: a service counts as recovered only when it is `healthy` with check results newer than the deployment or restart.
@@ -110,14 +128,15 @@ Requirements and limits:
 
 ### Parameters
 
-`notifySecret` names a secret holding a Discord webhook URL. Leave it empty and failures still go out through the [system channels](#notifications-from-policies). Create the secret in the console or on the host ([operations.md](operations.md#managing-secrets)); the template dialog offers the existing names.
+Every template asks where its messages go, as the explicit parameter `notifyTarget`: `system` (the default) for the notification channels of the server configuration, `discord` for the webhook that the secret `notifySecret` names, or `none`. The rendered policy states the choice in its notify steps, and nothing else decides it: an empty `notifySecret` sends nothing, and `none` sends nothing. Create the secret in the console or on the host ([operations.md](operations.md#managing-secrets)); the template dialog offers the existing names.
 
 | Parameter | Default | Meaning |
 |---|---|---|
 | `resource` | required | The service the policy acts on (`cert-expiry`: a resource with a `tls` check). |
 | `healthTimeout` | `5m` | How long to wait for the service to become healthy (`auto-deploy`, `post-deploy-verify`, `restart-on-down`). |
 | `cooldown` | `15m` | `restart-on-down`: the minimum time between two restarts. |
-| `notifySecret` | empty | Secret with the Discord webhook URL. Empty sends failures to the system channels. |
+| `notifyTarget` | `system` | `system`, `discord` or `none` (`auto-deploy` also accepts `konata`); nothing else is accepted. |
+| `notifySecret` | empty | For `discord`: the secret with the webhook URL. While it is empty nothing is sent. |
 | `schedule` | `0 3 * * *` | `scheduled-backup`: five-field cron expression. |
 | `timezone` | `Asia/Taipei` | `auto-deploy` and `scheduled-backup`: IANA time zone of the windows or the schedule. This is the templates' default, not a general one. |
 | `heartbeatCheck` | empty | `scheduled-backup`: name of a heartbeat check the backup command reports to. Empty skips the confirmation; a typed backup of a managed service needs none. |
@@ -136,10 +155,9 @@ Requirements and limits:
 | `ciWait` | `30m` | How long to wait for pending checks before giving up. |
 | `windows` | every time | List of `{days, start, end}`: days `mon` to `sun` (every day when omitted), `HH:MM`, end up to `24:00`. An end before the start runs into the next day. Checked when the template is instantiated. |
 | `backupBeforeDeploy` | `false` | Run the service's backup before each deployment. The service needs a `backup` section ([services.md](services.md#backup-and-restore)). When the backup fails, the commit is not deployed and nothing is rolled back; the message says so with the backup's error. |
-| `notifyTarget` | `discord` | `discord` or `konata`; nothing else is accepted. |
-| `notifyUrl`, `notifyTokenSecret` | empty | For `konata`: the route URL and a secret holding the relay's bearer key. |
+| `notifyUrl`, `notifyTokenSecret` | empty | For `konata`: the route URL and a secret holding the relay's bearer key. While `notifyUrl` is empty nothing is sent. |
 
-With no destination (`notifySecret` for Discord, `notifyUrl` for konata), the messages about a failure, a rollback, a blocked deployment or a refused backup go to the [system channels](#notifications-from-policies); the progress messages of a deployment are not sent.
+The messages about a failure, a rollback, a blocked deployment or a refused backup go to the chosen destination. Only `discord` and `konata` also get the progress messages of a deployment; with `system` or `none` they are not sent.
 
 `auto-deploy` does not roll back after a deploy that fails with `deploy.needsUpgrade` ([services.md](services.md#source)); that is announced instead. With notifications on, it sends one message per deployment that shows the stages as they finish.
 
@@ -147,11 +165,29 @@ A konata notification relay can replace Discord: set `notifyTarget: konata`, `no
 
 ### Notifications from policies
 
-Every template routes every failure path to a notify step, including the error output of each other node. With a destination set, the step sends to it; without one, the step uses the notify node's `system` target.
+A policy reports what happens to it, and only through its own notify steps. The server sends nothing in its place: a message exists only when a notify step ran and had a destination. Every template routes every failure path, including the error output of each other node, to a notify step that sends to the destination the policy document names ([Parameters](#parameters)).
 
-The `system` target sends the title and message to the notification channels of the server configuration, the same ones as the [system notifications](operations.md#system-notifications) and the [security notifications](security.md#notification-channels). The step takes no address of its own: `url`, `urlSecret` and `payload` are refused when the policy is deployed, and `stateKey`, `stages`, `link` and `tokenSecret` are ignored. Its key is the run and the step, so a retry never sends twice. The text is reduced to one sanitized line, with addresses replaced by `[address]`. When no channel is configured the step succeeds with `sent: false`.
+These cases therefore produce no message and are visible only in the console (the run list, the policy page and the activity log). A policy that does not end its failure paths in `flow.fail` is also not listed on Home ([Failed runs and `flow.fail`](#failed-runs-and-flowfail)):
 
-A run in which a notify step sent a message is not reported again as a failed run. Use `system` in your own policies for a failure path that should reach whoever receives the security notifications, without storing a second destination.
+- A policy that fails without a notify step on the failing path.
+- A run that is interrupted, for example by a restart, before it reaches its notify step.
+- A new service without a health policy: nothing watches its health, so a service going down is reported only by the console.
+- A notify step with no destination (no `url` or `urlSecret`, or an empty secret): it succeeds with `sent: false` and nothing else takes its place.
+
+The one destination that needs no address is the notify node's `system` target. It sends the title and message to the notification channels of the server configuration, the same ones as the [security notifications](security.md#notification-channels); how the server queues and delivers these messages is in [operations.md](operations.md#system-notifications).
+
+A policy chooses it explicitly with `target: system`. The step takes no address of its own: `url`, `urlSecret` and `payload` are refused when the policy is deployed, and `stateKey`, `stages`, `link` and `tokenSecret` are ignored. Its key is the run and the step, so a retry never sends twice. The text is reduced to one sanitized line, with addresses replaced by `[address]`. When no channel is configured the step succeeds with `sent: false`.
+
+## Backup of LCM itself
+
+The `lcm.backup` node takes one backup of LCM's own database and secret files into the self backup directory and applies the retention (`LCM_SELF_BACKUP_KEEP`). It has no props: where backups go and how long they stay is server configuration ([operations.md](operations.md#self-backups)). A dry run takes no backup.
+
+- Output: `backupId`, `size` (bytes), `directory` (the backup's directory) and `pruned` (how many old backups the retention removed).
+- A failed backup fails the node with the reason on its `error` port, for example that a backup directory set with `LCM_SELF_BACKUP_DIR` does not exist; `nodes.<id>.message` holds it. A second run while one is being made fails, and a retry policy tries again.
+- With `LCM_SELF_BACKUP_KEEP=0` the node fails permanently with a message naming the setting.
+- Every backup is audited as `lcm.backup`, with the actor of the policy run.
+
+The default policy `lcm-backup` (cron, `lcm.backup`, on failure a notify step and then `flow.fail`) is deployed by the server once; see [operations.md](operations.md#self-backups). It is not a template, because a template names a service resource and this policy acts on none.
 
 ## Policy-as-code
 

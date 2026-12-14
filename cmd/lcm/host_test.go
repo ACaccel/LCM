@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"text/tabwriter"
 
 	"github.com/ACaccel/lcm/deploy"
 	"github.com/ACaccel/lcm/internal/hostsetup"
@@ -109,4 +111,19 @@ func statusLine(out, name string) string {
 		}
 	}
 	return ""
+}
+
+func TestHostStatusListsTheJournalUnits(t *testing.T) {
+	var out bytes.Buffer
+	tw := tabwriter.NewWriter(&out, 0, 4, 2, ' ', 0)
+	writeComponentStatus(tw, hostsetup.ComponentStatus{Name: hostsetup.ComponentDeploy, State: hostsetup.StateUpToDate,
+		Files: []hostsetup.FileStatus{{Path: hostsetup.DeployHelper, State: hostsetup.StateUpToDate}}, Journal: []string{"app.service", "db.socket"}})
+	writeComponentStatus(tw, hostsetup.ComponentStatus{Name: hostsetup.ComponentCore, State: hostsetup.StateUpToDate})
+	_ = tw.Flush()
+	if got := statusLine(out.String(), "service"); got != "service output (components.journal) app.service, db.socket" {
+		t.Errorf("journal line = %q\n%s", got, out.String())
+	}
+	if strings.Count(out.String(), "components.journal") != 1 {
+		t.Errorf("a component without units prints no journal line:\n%s", out.String())
+	}
 }

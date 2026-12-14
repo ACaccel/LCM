@@ -16,21 +16,13 @@ const SystemPrefix = "system:"
 func (i Incident) IsSystem() bool { return strings.HasPrefix(i.Fingerprint, SystemPrefix) }
 
 // SystemCode is the code that follows SystemPrefix in a fingerprint, such as
-// "run.failed".
+// "policy".
 func (i Incident) SystemCode() string { return strings.TrimPrefix(i.Fingerprint, SystemPrefix) }
 
 // systemTitles are the English titles of the system notifications; %s is the
-// policy, service or machine they concern.
+// policy or resource they concern.
 var systemTitles = map[string]string{
-	"run.failed":      "Policy run failed: %s",
-	"run.interrupted": "Policy run interrupted: %s",
-	"health.down":     "%s is down",
-	"health.up":       "%s is no longer down",
-	"backup.failed":   "Backup of %s failed",
-	"deploy.failed":   "Deployment of %s failed",
-	"deploy.reverted": "%s was rolled back to its previous version",
-	"policy":          "Policy notification: %s",
-	"settings":        "System notifications were turned off",
+	"policy": "Policy notification: %s",
 }
 
 // SystemTitle is the translatable title of a system notification for the

@@ -7,11 +7,11 @@ import (
 	"slices"
 	"time"
 
-	"github.com/ACaccel/lcm/internal/catalog"
 	"github.com/ACaccel/lcm/internal/engine"
 	"github.com/ACaccel/lcm/internal/message"
 	"github.com/ACaccel/lcm/internal/monitor"
 	"github.com/ACaccel/lcm/internal/security"
+	"github.com/ACaccel/lcm/internal/selfbackup"
 )
 
 // Kinds of attention items. The console links each kind to the page that
@@ -20,8 +20,15 @@ const (
 	attentionSecurity = "security" // Ref: incident id
 	attentionRun      = "run"      // Ref: run id; Subject: policy
 	attentionAlert    = "alert"    // Ref: alert fingerprint; Subject: resource, empty when none
-	attentionBackup   = "backup"   // Ref: self backup id; Subject: lcm
+	// attentionBackupStale: no successful self backup for backupStaleAfter,
+	// which a deleted, paused or failing backup policy causes; Subject: lcm.
+	// A failed backup run is a run item of the lcm-backup policy.
+	attentionBackupStale = "backupStale"
 )
+
+// backupStaleAfter is how long backups may be missing before Home says so: two
+// days of the default daily policy.
+const backupStaleAfter = 48 * time.Hour
 
 // attentionLimit bounds the response. Every source is already bounded
 // (incidents and alerts by retention, runs by one per policy), so the cap
@@ -227,30 +234,34 @@ func (s *Server) attentionAlerts(ctx context.Context, _ time.Time) ([]attentionI
 	return out, nil
 }
 
-// attentionBackups reports the newest self backup when its second copy
-// failed. The next backup that is copied clears it; a backup that was not
-// copied because no directory was configured then does not count.
-func (s *Server) attentionBackups(ctx context.Context, _ time.Time) ([]attentionItemDTO, error) {
+// attentionBackups reports that no self backup succeeded for backupStaleAfter
+// while backups are on, which covers a backup policy that was deleted or
+// paused: nothing runs, so nothing fails. A failing backup policy is reported
+// as a failed run.
+func (s *Server) attentionBackups(ctx context.Context, now time.Time) ([]attentionItemDTO, error) {
 	if s.catalog == nil || !s.selfBackup {
 		return nil, nil
 	}
-	recs, err := s.catalog.SelfBackups(ctx, 20)
+	last, err := s.catalog.LastSelfBackup(ctx, selfbackup.Resource)
 	if err != nil {
 		return nil, err
 	}
-	for _, b := range recs {
-		if b.Outcome != catalog.OutcomeSucceeded {
-			continue
+	since := last
+	if since.IsZero() && s.backupSince != nil {
+		// Nothing has succeeded yet: count from when backups were first expected.
+		if at, ok, err := s.backupSince(ctx); err != nil {
+			return nil, err
+		} else if ok {
+			since = at
 		}
-		if b.CopyState != catalog.CopyFailed {
-			return nil, nil
-		}
-		return []attentionItemDTO{{
-			ID: attentionBackup + ":" + b.BackupID, Kind: attentionBackup, Ref: b.BackupID, Subject: "lcm",
-			Severity: "warning",
-			Title:    message.New("attention.backupCopyFailed", "The second copy of LCM's own backup failed", "backup", b.BackupID),
-			Detail:   message.Text(b.CopyError), Since: b.FinishedAt, Count: 1,
-		}}, nil
 	}
-	return nil, nil
+	if since.IsZero() || now.Sub(since) <= backupStaleAfter {
+		return nil, nil
+	}
+	return []attentionItemDTO{{
+		ID: attentionBackupStale, Kind: attentionBackupStale, Subject: selfbackup.Resource,
+		Severity: "warning",
+		Title:    message.New("attention.backupStale", "No successful backup of LCM's own database for more than 48 hours"),
+		Detail:   message.Text(""), Since: since, Count: 1,
+	}}, nil
 }

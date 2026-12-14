@@ -156,6 +156,7 @@ sudo bin/lcm host journal --remove app.service [--check]
 ```
 
   It validates the whole configuration, rewrites `host.json` atomically keeping everything else, and refuses while the installed helper is older than this build (run `sudo bin/lcm host apply` first). `--check` changes nothing and exits 3 while a change is pending.
+- `lcm host status` (under `deploy`), `GET /api/v1/host/components` and the console's host components card list the units of `components.journal` ([operations.md](operations.md#component-status)).
 - The helper runs `journalctl -u <unit> -n N -o short-iso --no-pager` from `/` with a fixed environment and 30 seconds, with nothing from the request but the unit and the line count. It removes control characters, cuts long lines and the total, and never writes the text to its own logs. There is no general journal rule for `lcm`.
 
 ### Build

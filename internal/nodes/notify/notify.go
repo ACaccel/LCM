@@ -30,7 +30,8 @@ const (
 	TargetNtfy    = "ntfy"
 	TargetKonata  = "konata"
 	// TargetSystem sends through the notification channels of the LCM
-	// server configuration, which no policy names.
+	// server configuration. A policy chooses it explicitly; a step with no
+	// destination never falls back to it.
 	TargetSystem = "system"
 )
 
@@ -104,7 +105,7 @@ type Props struct {
 	Tags        []string `json:"tags" desc:"ntfy tags"`
 	Username    string   `json:"username" desc:"Discord: name shown for the message"`
 	TokenSecret string   `json:"tokenSecret" desc:"secret name sent as a bearer token (webhook, ntfy, and konata where it is required)"`
-	Optional    bool     `json:"optional" desc:"send nothing, and succeed, when neither url nor urlSecret is set; for destinations that a template parameter may leave empty"`
+	Optional    bool     `json:"optional" desc:"send nothing, and succeed, when neither url nor urlSecret is set; for destinations that a template parameter may leave empty. Has no effect on target system, which always sends"`
 	Status      string   `json:"status" enum:"running,succeeded,failed,cancelled" desc:"overall state; konata colours the message by it (default running), other targets add it to the text"`
 	Stages      []Stage  `json:"stages" desc:"progress steps shown with the message, at most 10"`
 	Link        string   `json:"link" desc:"http or https URL the notification refers to, such as a commit"`
@@ -165,8 +166,9 @@ func validate(p Props) error {
 	return nil
 }
 
-// validateSystem checks the props of target system. The destination is not
-// the policy's to choose, so one given here is a mistake, not an override.
+// validateSystem checks the props of target system. The channels belong to
+// the server configuration, so an address given here is a mistake, not an
+// override.
 func validateSystem(p Props) error {
 	switch {
 	case p.URL != "" || p.URLSecret != "":
@@ -194,11 +196,11 @@ func Register(r *node.Registry, d Deps) {
 }
 
 func send(ctx context.Context, rc *node.RunContext, d Deps, p Props) (node.Result, error) {
-	if p.Optional && p.URL == "" && p.URLSecret == "" {
-		return node.Result{Output: map[string]any{"sent": false, "target": p.Target, "skipped": "no destination configured"}}, nil
-	}
 	if p.Target == TargetSystem {
 		return sendSystem(ctx, rc, d, p)
+	}
+	if p.Optional && p.URL == "" && p.URLSecret == "" {
+		return node.Result{Output: map[string]any{"sent": false, "target": p.Target, "skipped": "no destination configured"}}, nil
 	}
 	target, err := resolveURL(d, p)
 	if err != nil {
@@ -223,8 +225,7 @@ func send(ctx context.Context, rc *node.RunContext, d Deps, p Props) (node.Resul
 }
 
 // sendSystem queues the message for the system channels. Without a channel
-// nothing can be sent, and the output says so: sent is false, which also
-// lets the system's own notice about a failed run go out.
+// nothing can be sent, and the output says so: sent is false.
 func sendSystem(ctx context.Context, rc *node.RunContext, d Deps, p Props) (node.Result, error) {
 	if d.System == nil || !d.System.Configured() {
 		return node.Result{Output: map[string]any{"sent": false, "target": p.Target, "skipped": "no system notification channel configured"}}, nil

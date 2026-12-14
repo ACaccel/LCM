@@ -156,6 +156,7 @@ sudo bin/lcm host journal --remove app.service [--check]
 ```
 
   它會驗證整份設定，以原子方式重寫 `host.json` 並保留其他內容；已安裝的 helper 比此 build 舊時會拒絕執行（先執行 `sudo bin/lcm host apply`）。`--check` 不改變任何東西，仍有待處理的變更時以 3 結束。
+- `lcm host status`（在 `deploy` 之下）、`GET /api/v1/host/components` 與主控台的主機元件卡片會列出 `components.journal` 的單元（[operations.md](operations.md#元件狀態)）。
 - Helper 從 `/` 以固定環境與 30 秒執行 `journalctl -u <unit> -n N -o short-iso --no-pager`，請求中只有單元與行數會進入指令。它會移除控制字元、截斷過長的行與總量，也不會把文字寫入自己的日誌。`lcm` 沒有一般性的 journal 規則。
 
 ### Build

@@ -46,6 +46,7 @@ import (
 	"github.com/ACaccel/lcm/internal/nodes/core"
 	"github.com/ACaccel/lcm/internal/nodes/flow"
 	"github.com/ACaccel/lcm/internal/nodes/guard"
+	lcmnodes "github.com/ACaccel/lcm/internal/nodes/lcm"
 	"github.com/ACaccel/lcm/internal/nodes/lifecycle"
 	"github.com/ACaccel/lcm/internal/nodes/network"
 	"github.com/ACaccel/lcm/internal/nodes/notify"
@@ -91,9 +92,14 @@ type options struct {
 	commit          string
 	agentExecutable string
 	environ         func() []string
+	noBackupPolicy  bool
 
 	observers []engine.Observer
 }
+
+// WithoutBackupPolicy keeps the server from deploying the default backup
+// policy at start. Tests that count or list policies use it.
+func WithoutBackupPolicy() Option { return func(o *options) { o.noBackupPolicy = true } }
 
 // WithClock replaces the real clock in every component.
 func WithClock(c clock.Clock) Option { return func(o *options) { o.clock = c } }
@@ -176,8 +182,9 @@ func WithObservers(obs ...engine.Observer) Option {
 type App struct {
 	Security     *security.Manager
 	SecurityHost *securityhost.Client
-	// SysNotify announces the failures no policy reported through the
-	// security notification channels.
+	// SysNotify queues and delivers the messages policies address to the
+	// server with the notify node's system target, through the security
+	// notification channels.
 	SysNotify *sysnotify.Manager
 	// Heartbeat is the outbound dead-man switch; nil unless
 	// LCM_HEARTBEAT_URL_SECRET is set.
@@ -216,8 +223,8 @@ type App struct {
 	// Retention bounds document versions, finished operations and
 	// failed-login audit entries across components.
 	Retention *retention.Pruner
-	// SelfBackup backs up LCM's own database and secrets; nil when
-	// self-backup-keep is 0.
+	// SelfBackup backs up LCM's own database and secrets for the lcm.backup
+	// node; nil when self-backup-keep is 0.
 	SelfBackup *selfbackup.Backuper
 	Clock      clock.Clock
 
@@ -470,8 +477,8 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err er
 	ready("catalog", "work", workDir)
 	if cfg.SelfBackupKeep > 0 {
 		if a.SelfBackup, err = selfbackup.New(selfbackup.Config{
-			DB: a.DB, Dir: cfg.SelfBackupPath(), CopyDir: cfg.SelfBackupCopyDir, SecretsDir: cfg.SecretsPath(), Keep: cfg.SelfBackupKeep,
-			MinInterval: selfBackupInterval, Recorder: a.Catalog, Audit: a.Audit, Clock: clk, Log: log.With("component", "selfbackup"),
+			DB: a.DB, Dir: cfg.SelfBackupPath(), DirMustExist: cfg.SelfBackupDir != "", SecretsDir: cfg.SecretsPath(), Keep: cfg.SelfBackupKeep,
+			Recorder: a.Catalog, Audit: a.Audit, Clock: clk, Log: log.With("component", "selfbackup"),
 		}); err != nil {
 			return nil, err
 		}
@@ -500,11 +507,8 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err er
 	if a.Security, err = security.New(securityCfg); err != nil {
 		return nil, err
 	}
-	// The deployed policies exist only once the engine is built, after the
-	// notify node that needs this manager has been registered.
 	if a.SysNotify, err = sysnotify.New(sysnotify.Config{
-		DB: a.DB, Audit: a.Audit, Clock: clk, Channels: chans, Plans: activePlans{a}, MachineID: cfg.SecurityMachineID,
-		SelfService: selfbackup.Resource,
+		DB: a.DB, Audit: a.Audit, Clock: clk, Channels: chans, MachineID: cfg.SecurityMachineID,
 	}); err != nil {
 		return nil, err
 	}
@@ -539,6 +543,7 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err er
 	guard.Register(a.Registry)
 	network.Register(a.Registry, network.Deps{Client: o.client, Secrets: a.Secrets})
 	notify.Register(a.Registry, notify.Deps{Client: o.client, Secrets: a.Secrets, State: a.State, System: a.SysNotify})
+	lcmnodes.Register(a.Registry, a.selfBackupDeps())
 	stateful.Register(a.Registry, stateful.Deps{State: a.State, Locks: a.Locks})
 
 	ready("nodes", "types", len(a.Registry.Schemas()))
@@ -611,6 +616,10 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err er
 		a.automationOnce.Do(func() { close(a.automationReady) })
 	}
 
+	if !o.noBackupPolicy {
+		a.seedBackupPolicy(ctx)
+	}
+
 	proxies, err := cfg.TrustedProxyPrefixes()
 	if err != nil {
 		return nil, fmt.Errorf("invalid configuration: %w", err)
@@ -670,7 +679,11 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err er
 		Catalog: a.Catalog, Manager: a.Manager, Monitor: a.Monitor, Engine: a.Engine, Triggers: a.Triggers,
 		Modules: a.Modules, State: a.State, Locks: a.Locks, Registry: a.Registry, Secrets: a.Secrets,
 		DocApply: a.DocApply, Events: a.Events, Context: a.ctx, GitHubWebhookSecret: cfg.GitHubWebhookSecret,
-		SelfBackupEnabled: cfg.SelfBackupKeep > 0, SelfBackupCopyDir: cfg.SelfBackupCopyDir,
+		SelfBackupEnabled: cfg.SelfBackupKeep > 0, SelfBackupDir: cfg.SelfBackupPath(), DataDir: cfg.DataDir,
+		BackupPolicies: a.backupPolicies,
+		BackupExpectedSince: func(ctx context.Context) (time.Time, bool, error) {
+			return a.DB.Marker(ctx, backupPolicyMarker)
+		},
 	})
 	// The API keeps its own middleware chain; the console is static files
 	// and needs none of it.
@@ -802,9 +815,6 @@ func (a *App) Run(ctx context.Context) error {
 	spawn("system notifications", func() {
 		every(runCtx, a.Clock, systemNoticeInterval, nil, func(ctx context.Context) {
 			actorCtx := auth.WithActor(ctx, auth.Actor{Kind: auth.KindSystem, ID: "system-notifications", Name: "system-notifications"})
-			if err := a.SysNotify.Sweep(actorCtx); err != nil && ctx.Err() == nil {
-				a.log.Warn("system notification sweep failed", "error", err)
-			}
 			if err := a.SysNotify.Deliver(actorCtx); err != nil && ctx.Err() == nil {
 				a.log.Warn("system notification delivery failed", "error", err)
 			}

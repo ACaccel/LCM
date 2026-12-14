@@ -31,8 +31,6 @@ const backup = (over: Partial<Backup>): Backup => ({
   error: "",
   prunedAt: null,
   restorable: true,
-  copyState: "",
-  copyError: "",
   ...over,
 });
 

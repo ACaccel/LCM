@@ -60,7 +60,7 @@ flowchart LR
 | `app` | 依相依順序建構所有元件、註冊資源型別、載入連線、復原機器與路由器的操作與閘門，執行觀測、trigger、monitor 同步、retention 與 reconciliation，並以相反順序關閉。這是唯一連接元件的地方。 |
 | `config` | 環境變數與旗標設定、驗證、slog 設定。 |
 | `store` | SQLite，一條寫入連線加一個讀取連線池。`migrations/` 中編號的遷移在啟動時套用，較新的 schema 會被拒絕。`storetest` 為測試開啟暫存目錄中的資料庫。 |
-| `selfbackup` | LCM 自己的資料庫與 secret 檔案的備份，由伺服器本身以非特權寫出，可選擇再做第二份複製；也包含它們的離線還原（[operations.md](operations.md#備份與還原)）。 |
+| `selfbackup` | LCM 自己的資料庫與 secret 檔案的備份，由伺服器本身以非特權寫入資料目錄，或營運者指定的目錄，在 `lcm.backup` 節點執行時進行；也包含它們的離線還原（[operations.md](operations.md#備份與還原)）。 |
 | `retention` | 跨元件的 retention，以有上限的 SQL 批次執行：文件版本與其引用、已結束的操作、遠端機器的例行稽核條目、登入失敗的稽核條目。 |
 | `clock` | 可注入的時鐘（`Real`、`Fake`）與由時鐘驅動的 context 逾時；有到期或時間窗的程式碼都使用它，所以測試絕不 sleep。 |
 | `buildinfo` | 版本中繼資料。 |
@@ -98,7 +98,7 @@ flowchart LR
 | `engine` | 把 policy 編譯成 plan 並執行；每個節點都做 checkpoint，讓 run 能撐過重新啟動。`enginetest` 是測試用 harness。 |
 | `expr` | 建立在 expr-lang 之上的表達式與 `{{ }}` 範本編譯器，含靜態引用擷取。 |
 | `node` | 節點 SDK：`Spec[P]`（包含 `ResourceProp`，也就是指名節點所作用資源的 prop）、registry、props schema 反射與驗證，以及 `RunContext`。 |
-| `nodes/core`, `flow`, `guard`, `lifecycle`, `network`, `notify`, `stateful` | 節點型別：內建的流程、資料與 module 節點；等待與輪詢；時間窗；建立在 catalog manager 上的 `lifecycle.*`；HTTP 與 CI 請求；通知；狀態與鎖節點。`nodes/internal` 放它們共用的 HTTP 與輪詢輔助程式。 |
+| `nodes/core`, `flow`, `guard`, `lcm`, `lifecycle`, `network`, `notify`, `stateful` | 節點型別：內建的流程、資料與 module 節點；等待與輪詢；時間窗；建立在自身備份上的 `lcm.backup`；建立在 catalog manager 上的 `lifecycle.*`；HTTP 與 CI 請求；通知；狀態與鎖節點。`nodes/internal` 放它們共用的 HTTP 與輪詢輔助程式。 |
 | `trigger` | `trigger.*` 節點，以及執行 signal、git、cron 與 webhook watcher 的 manager。 |
 | `state` | 每個 policy 的 key-value 狀態，以及 `state` 表達式變數。 |
 | `modules` | 有版本的 module store，也是引擎的 module resolver。 |

@@ -84,8 +84,8 @@
 | `LCM_VERSION_RETENTION_KEEP` / `--version-retention-keep` | `50` | 每份 Resource、Policy 與 Module 文件保留的版本數量。較舊的版本會被刪除，除非仍在使用中：目前版本或已部署的版本、以及已儲存的 run 所使用的版本 |
 | `LCM_OPERATION_RETENTION` / `--operation-retention` | `2160h` | 已完成的機器/路由器操作、資安元件的主機操作與通知測試 episode 在最後一次更新之後的保留時間，也是稽核日誌中例行資安項目（收集、接收與清理，包括本機與遠端機器）的保留時間。未解決、執行中與無法判定的操作會保留到它們結束為止 |
 | `LCM_FAILED_LOGIN_RETENTION_KEEP` / `--failed-login-retention-keep` | `10000` | 保留的登入失敗稽核項目數量，最舊的先移除。其他每一筆稽核項目都永久保留，但例行資安項目除外（見 `LCM_OPERATION_RETENTION`） |
-| `LCM_SELF_BACKUP_KEEP` / `--self-backup-keep` | `7` | LCM 自己的資料庫與機密備份保留在 `<data dir>/backups` 的天數，每天一份（0 到 366）；`0` 會關閉備份（[備份與還原](#備份與還原)） |
-| `LCM_SELF_BACKUP_COPY_DIR` / `--self-backup-copy-dir` | 空 | 絕對路徑的目錄，通常是掛載的外接或網路磁碟，用來接收每份自身備份的第二份複製；空表示沒有。它在啟動時可以不存在（掛載可能稍後才完成），但不能是 `<data dir>/backups` 或在它裡面；複製到不存在或無法寫入的目錄會失敗並被回報（[第二份複製](#第二份複製)）。只在 `LCM_SELF_BACKUP_KEEP` 大於 0 時使用 |
+| `LCM_SELF_BACKUP_KEEP` / `--self-backup-keep` | `7` | LCM 自己的資料庫與機密備份保留在備份目錄的天數，每天一份（0 到 366）；`0` 會關閉備份：不部署預設備份 policy，`lcm.backup` 節點也會拒絕執行（[自動備份](#自動備份)） |
+| `LCM_SELF_BACKUP_DIR` / `--self-backup-dir` | `<data dir>/backups` | 存放自身備份的絕對路徑目錄，通常是掛載的外接或網路磁碟（[備份位置](#備份位置)）。設定後 LCM 絕不會建立它：備份當下它必須已存在，並且 `lcm` 帳號可以寫入，否則備份會失敗並說明原因。它不能是資料目錄或包含資料目錄，也不能在機密目錄或 `/etc`、`/usr` 等系統目錄裡。只在 `LCM_SELF_BACKUP_KEEP` 大於 0 時使用 |
 
 ### 元件
 
@@ -111,35 +111,29 @@
 
 固定版本的機器 helper 與 deploy helper 沒有內嵌版本。狀態檢查只看它們的擁有者與權限並顯示摘要，而 `host apply` 會以它所屬的、經過審查的建置取代它們。
 
+`deploy` 元件另外列出 `components.journal` 的 unit，也就是主控台可以顯示其 journal 作為服務輸出的 system unit（[host-components.md](host-components.md#journal-grants)）；清單讀自 `host.json`，該檔案不存在或不受信任時為空。
+
 LCM 本身絕不會變更 root 檔案。當自行部署的 commit 變動了主機檔案時，`lcm host status` 會顯示 `outdated`。檢視變更後，在更新過的、經過審查的 checkout 中執行 `make build && sudo bin/lcm host apply`（[install.md](install.md#重新執行與檢查)）。資安元件的升級方式相同（[host-components.md](host-components.md#security-component)）。主控台在本機的「設定」分頁顯示同一份比對，其他分頁則顯示提示（[主控台](console.md#設定分頁)）。
 
 升級指令只安裝二進位檔。當建置同時變動了內嵌的主機檔案（例如 `self-install` 腳本）時，`core` 會顯示 `outdated`，直到 `sudo bin/lcm host apply` 安裝它們為止。
 
 ## 系統通知
 
-LCM 不需要任何 policy，就會自己回報它的失敗。共有四類，預設全部開啟，可個別切換（[主控台](console.md#通知)；`GET`/`PUT /system-notifications` 見 [api.md](api.md#系統通知)）：
+LCM 自己不主動發出任何通知。policy 涵蓋的一切（失敗的 run、健康狀態變化、部署、備份，包括 LCM 自身的備份）都由該 policy 透過 notify 步驟回報（[policies.md](policies.md#流程發出的通知)）；資安事件由資安元件回報（[security.md](security.md#通知管道)）。伺服器做的事，是承載 policy 以 notify 節點的 `system` 目標送到伺服器管道的訊息（[主控台](console.md#通知)；`GET /system-notifications` 見 [api.md](api.md#系統通知)）。
 
-| 類別 | 何時回報 | 何時不回報 |
-|---|---|---|
-| 流程執行失敗（`run`） | policy run 以 `failed` 或 `interrupted` 結束 | 該 run 有 notify 步驟送出訊息（任何目標皆算）。dry run 不算 |
-| 健康狀態變化（`health`） | 服務或機器變成 `down`，以及不再 `down` 時 | 已部署且未暫停的 policy 有 `trigger.signal` 符合該資源的 `down` 變化（[policies.md](policies.md#policy-中的資源)）。恢復只在回報過故障後才回報。不含路由器 |
-| 備份失敗（`backup`） | 服務備份或 LCM 自己的備份失敗，連續失敗只回報一次 | 備份由 policy run 啟動：由該 run 的 notify 步驟或失敗 run 通知回報 |
-| 自我部署失敗（`deploy`） | LCM 部署自己失敗或被回復 | `lcm-auto-deploy` 的 run 已回報。LCM 最多等該 run 結束一小時 |
+通知管道就是[資安通知](security.md#通知管道)使用的管道，沒有另外的目的地。沒有管道時不會排入任何訊息，主控台會說明這點。
 
-通知管道就是[資安通知](security.md#通知管道)使用的管道，沒有另外的目的地。沒有管道時不會排入任何通知，主控台會說明這點。
+- 每則訊息有固定的 key（notify 步驟的 idempotency key），所以重試的步驟或重新啟動都不會送兩次。
+- 摘要是一行已過濾的文字。位址會換成 `[address]`；絕不包含錯誤訊息、輸出或 secret。
+- 佇列每 30 秒投遞一次。
+- 投遞沿用資安佇列的規則：每則訊息送到每個管道，失敗會在 1 分鐘後重試，間隔倍增到最多 64 分鐘，七天後仍未送達就放棄。最多 500 則等待送出，超過的只計入「丟棄」。已送達與已放棄的訊息在 30 天後移除。
+- 每次投遞嘗試都記為 `system.notify` 並寫入稽核。沒有任何開關可切換：想讓 policy 安靜，就不要加 notify 步驟，或改用別的目的地。
 
-- 每則通知有固定的 key（run、故障、連續失敗或部署），所以重複掃描或重新啟動都不會送兩次。
-- 摘要是一行已過濾的文字，含 policy、資源與失敗的步驟。位址會換成 `[address]`；絕不包含錯誤訊息、輸出或 secret。
-- LCM 每 30 秒找一次新事件，並在事件發生後等五秒，讓 policy 自己的 notify 步驟先回報。升級後第一次啟動不會公告過去的事件。
-- 投遞沿用資安佇列的規則：每則通知送到每個管道，失敗會在 1 分鐘後重試，間隔倍增到最多 64 分鐘，七天後仍未送達就放棄。最多 500 則等待送出，超過的只計入「丟棄」。已送達與已放棄的通知在 30 天後移除。
-- 變更開關需要理由並寫入稽核（`system.settings`）。關閉某一類時，會先向管道送出一則訊息（`system.settings.notice`）。每次投遞嘗試都記為 `system.notify`。
-- policy 可用 notify 節點的 `system` 目標送到同樣的管道（[policies.md](policies.md#流程發出的通知)）。
-
-Webhook 接收端會收到 `type: "system.notice"`，欄位同 [webhook 欄位](security.md#webhook)；`incident.source` 為 `lcm`，`incident.fingerprint` 為 `system:<code>`（`run.failed`、`run.interrupted`、`health.down`、`health.up`、`backup.failed`、`deploy.failed`、`deploy.reverted`、`policy`、`settings`），`incident.service` 是 policy 或資源名稱。Konata 訊息的標題為 `LCM: ...`，只帶摘要。
+Webhook 接收端會收到 `type: "system.notice"`，欄位同 [webhook 欄位](security.md#webhook)；`incident.source` 為 `lcm`，`incident.fingerprint` 為 `system:policy`，`incident.service` 是 policy 名稱。Konata 訊息的標題為 `LCM: ...`，只帶摘要。
 
 ### 心跳
 
-上述通知需要 LCM 正在執行。心跳處理相反的情況：LCM 定期通知外部監控，監控在通知停止時向你告警（dead-man switch）。
+訊息需要 LCM 正在執行。心跳處理相反的情況：LCM 定期通知外部監控，監控在通知停止時向你告警（dead-man switch）。
 
 | 變數 | 預設值 | 意義 |
 |---|---|---|
@@ -153,7 +147,7 @@ LCM 送出 `GET`，逾時十秒，不跟隨轉址，2xx 回應算成功。只有
 1. 在監控服務建立 push 類檢查，複製它的 ping URL。[Healthchecks.io](https://healthchecks.io)：新增檢查，週期略長於間隔（間隔 5 分鐘時，週期 10 分鐘、寬限 5 分鐘），複製 `https://hc-ping.com/<uuid>`。[Uptime Kuma](https://github.com/louislam/uptime-kuma)：新增 *Push* 監控，heartbeat interval 略長於間隔，複製它的 push URL。
 2. 把 URL 存成 LCM secret（[檔案、機密與程式](#檔案機密與程式)）。
 3. 在 `/etc/lcm/lcm.env` 把 `LCM_HEARTBEAT_URL_SECRET` 設為該 secret 的名稱，然後重新啟動 LCM。
-4. 開啟「設定 > 通知」：心跳應在一個間隔內顯示「傳送中」。
+4. 開啟「設定 > 通知」的「心跳」卡片：它應在一個間隔內顯示「傳送中」。
 
 要移除時，刪除該變數並重新啟動 LCM，再刪除 secret 與監控檢查。
 
@@ -168,7 +162,7 @@ LCM 送出 `GET`，逾時十秒，不跟隨轉址，2xx 回應算成功。只有
 | `secrets/` | 機密檔案，除非 `LCM_SECRETS_DIR` 把它們移到別處 |
 | `calendars/` | `trigger.cron` 的行事曆檔案 |
 | `work/<name>` | 每個有來源的服務的建置 checkout。刪除後會在下一次部署時重新 clone；備份與作業會在其中執行，所以只有在建置輸出可以丟棄時才刪除 |
-| `backups/`（權限 0700） | LCM 自己的備份，每次備份一個目錄，內含 `lcm.db`、`secrets/` 與 `manifest.json` |
+| `backups/`（權限 0700） | LCM 自己的備份（除非 `LCM_SELF_BACKUP_DIR` 指定了其他目錄）：每次備份一個目錄，內含 `lcm.db`、`secrets/` 與 `manifest.json` |
 
 ## 備份與還原
 
@@ -176,25 +170,36 @@ LCM 送出 `GET`，逾時十秒，不跟隨轉址，2xx 回應算成功。只有
 
 ### 自動備份
 
-伺服器每天會備份自己一次：當最近一次備份已超過 23 小時，保留作業就會做一次備份。
+LCM 自己的備份由 policy 執行，和其他自動化一樣：`lcm-backup` 依 `trigger.cron` 排程 `0 3 * * *`（Asia/Taipei；停機期間錯過的那次，恢復後補做一次）執行 [`lcm.backup` 節點](policies.md#lcm-自身的備份)，失敗時再接一個 `target: system` 的 notify 步驟，之後是 `flow.fail`。政策引擎之外沒有任何排程會做備份。文件是 [`deploy/lcm-backup.yaml`](../../deploy/lcm-backup.yaml)；排程、通知目標與重試都可以像其他 policy 一樣在 Console 修改。
 
-- 它使用 `VACUUM INTO`，在 LCM 執行的同時寫出一份一致的 `lcm.db` 副本。機密目錄中可讀取的機密檔案會複製到它旁邊，而 `manifest.json` 記錄結構與每個檔案的 SHA-256。
-- 它以 `lcm` 帳號、無特權的方式執行，所以沒有 deploy 元件時也能運作。
-- 備份位於 `<data dir>/backups/<id>/`（0700）。最近 `LCM_SELF_BACKUP_KEEP` 天中，每天最新的一份會保留（預設 7；`0` 會關閉）。
-- 每份備份都是資源 `lcm` 的一筆紀錄（`GET /api/v1/resources/lcm/backups`，kind 為 `self`；`GET /api/v1/self-backups` 連同第二份複製一起列出）。Console 在「設定 > 帳號與偏好」列出它們（[console.md](console.md#帳號與偏好)）。
-- 它們和資料庫放在同一顆磁碟上，所以能防範資料庫損毀或被誤改，但無法防範磁碟遺失；要防範後者，請設定[第二份複製](#第二份複製)。
+備份開啟（`LCM_SELF_BACKUP_KEEP` 大於 0）後，伺服器在啟動時對每個資料庫只部署這個 policy 一次：新安裝不必手動步驟就有它，升級的主機在第一次啟動時開始備份。部署由系統身分 `lcm` 稽核為 `policy.deploy`。之後有一個持久的標記記錄這件事，所以你暫停或刪除的 policy 不會被重建，已存在同名 policy 時也不會被改動。
+
+- 備份 policy 被暫停或刪除，就沒有備份。這種情況不會送出任何訊息；最近一次成功的備份（若從未成功過，則是預設 policy 的部署時間）超過 48 小時後，Console 會在「待處理事項」列出「LCM 自身資料庫已超過 48 小時沒有成功的備份」（[console.md](console.md#首頁)）。要恢復，請繼續該 policy，或在任一 policy 加入 `lcm.backup` 節點。
+- `LCM_SELF_BACKUP_KEEP=0` 會關閉備份：不部署該 policy，仍含此節點的 policy 會失敗，並在訊息中指出這個設定。之後設為大於 0，會在下次啟動時部署該 policy，除非標記顯示它曾經部署過。
+- 備份使用 `VACUUM INTO`，在 LCM 執行的同時寫出一份一致的 `lcm.db` 副本。機密目錄中可讀取的機密檔案會複製到它旁邊，而 `manifest.json` 記錄結構與每個檔案的 SHA-256。
+- 它以 `lcm` 帳號、無特權的方式執行，所以沒有 deploy 元件時也能運作。兩個備份不會同時執行：第二次執行會失敗，並說明已有備份在進行。
+- 備份位於 `<backup dir>/<id>/`（0700），備份目錄預設是 `<data dir>/backups`，除非 [`LCM_SELF_BACKUP_DIR`](#備份位置) 指定了其他目錄。最近 `LCM_SELF_BACKUP_KEEP` 天中，每天最新的一份會保留（預設 7），所以同一天多跑的備份會互相取代。
+- 每份備份都是資源 `lcm` 的一筆紀錄（`GET /api/v1/resources/lcm/backups`，kind 為 `self`；`GET /api/v1/self-backups` 連同它們所在的目錄與執行備份的 policy 一起列出）。Console 在「設定 > 帳號與偏好」列出它們（[console.md](console.md#帳號與偏好)）。
+- 預設它們和資料庫放在同一顆磁碟上，所以能防範資料庫損毀或被誤改，但無法防範磁碟遺失；要防範後者，請把它們移到另一顆磁碟（[備份位置](#備份位置)）。
+- 失敗的備份會連同原因被記錄，稽核為 `lcm.backup`；policy 的 notify 步驟會把它回報到伺服器設定檔的管道，`flow.fail` 再讓這次執行以失敗結束，所以「待處理事項」會像任何失敗的流程一樣列出 `lcm-backup` 的那次執行與原因（[console.md](console.md#待處理事項)）。沒有設定管道時，只有 Console 會顯示。
 - 已輪替的機密，在輪替之前製作的副本中仍然可讀，最長持續 `LCM_SELF_BACKUP_KEEP` 天。如果舊的值不能留存，輪替之後請刪除較舊的備份（或等待它們過期）。
 - `lcm admin backups` 在主機上列出備份、大小，以及每個檔案是否仍與 manifest 相符（[cli.md](cli.md#伺服器與管理指令)）。
 
-### 第二份複製
+### 備份位置
 
-`LCM_SELF_BACKUP_COPY_DIR` 指定一個絕對路徑的目錄，通常是掛載的外接或網路磁碟，用來接收每份自身備份的副本。
+`LCM_SELF_BACKUP_DIR`（`--self-backup-dir`）指定存放自身備份的那一個目錄。要讓備份離開資料磁碟，請掛載另一顆磁碟，並把這個設定指向它上面的目錄。
 
-- 每次備份成功後，LCM 會把備份複製到 `<copy dir>/<id>/`。副本先寫成 `<id>.tmp`，與 manifest 的 SHA-256 比對相符後才改名，所以目錄裡不會有以備份名稱出現的半份副本。那裡保留相同的天數；未完成副本的殘留會被移除，其他項目不動。
-- 這個目錄不會被建立。備份當下它必須已存在，並且 `lcm` 帳號可以寫入，所以沒有掛載的掛載點不會在系統磁碟上被填滿。LCM 啟動時它不必存在，因為掛載可能稍後才完成；LCM 只檢查這個值是 `<data dir>/backups` 之外的絕對路徑。
-- 無法完成的複製不會讓備份失敗。備份的紀錄會留下 `copyState` 為 `failed` 與 `copyError`，稽核項目 `lcm.backup` 也會註明，Console 在「LCM 自身備份」顯示「複製失敗」與原因，「待處理事項」會列出它，直到之後的備份複製成功。漏掉的複製不會事後補做：修好目錄後，下一次每日備份就會被複製；也可以手動複製備份目錄，因為備份只是一個普通目錄。
-- 設定為空時製作的備份不會有副本（`copyState` 為空，Console 顯示「未設定」）。
-- 副本同樣包含機密。LCM 以 0700 與 0600 的權限建立它，但忽略權限的磁碟（FAT、exFAT、部分網路分享）不會保留這些權限，所以請像保護資料目錄一樣保護那顆磁碟。
+1. 讓磁碟持續掛載，例如用 `/etc/fstab` 項目或 systemd mount unit，並在上面建立一個由 `lcm` 帳號擁有的目錄：`sudo mkdir /mnt/backup/lcm && sudo chown lcm: /mnt/backup/lcm`。
+2. 在 `/etc/lcm/lcm.env` 設定 `LCM_SELF_BACKUP_DIR=/mnt/backup/lcm` 並重新啟動 LCM。設定值在啟動時檢查：必須是乾淨的絕對路徑，不能是資料目錄、不能包含資料目錄，也不能在機密目錄或系統目錄裡。
+3. 如果 LCM 啟動時磁碟尚未掛載，可以用 `lcm.service` 的 drop-in `RequiresMountsFor=/mnt/backup/lcm` 讓服務排在掛載之後。這是選用的：下面的檢查已經保護了系統磁碟。
+
+明確指定的目錄有這些規則：
+
+- LCM 絕不建立它，也不改它的權限。備份當下它不存在或無法寫入，例如磁碟沒有掛載時，備份會失敗，而不是把系統磁碟上的掛載點填滿。失敗訊息會說明目錄不存在或無法寫入；備份的紀錄帶有這個訊息，Console 在「LCM 自身備份」顯示它，「待處理事項」會列出，policy 的 notify 步驟也會回報。目錄恢復後，下一次排程的備份就會成功；漏掉的那一天不會補做。
+- 備份集、檔名、權限（0700 與 0600）與保留規則都和資料目錄裡的相同。不是備份的項目不動，未完成備份的殘留會被移除。
+- 設定改變時，既有的備份不會被搬動。請手動搬移目錄（備份只是一個普通目錄），或把舊的留在 `<data dir>/backups`，那裡之後不再被列出或清理。
+- 備份同樣包含機密。忽略權限的磁碟（FAT、exFAT、部分網路分享）不會保留 0700 與 0600，所以請像保護資料目錄一樣保護它。
+- `lcm admin backups` 與 `lcm admin restore` 從環境或 `--self-backup-dir` 讀取同一個設定，所以不論備份在哪裡，還原都找得到（[還原](#還原)）。
 
 ### 手動備份
 
@@ -219,7 +224,7 @@ sudo -u lcm /usr/local/bin/lcm admin restore --data-dir /var/lib/lcm <backup-id|
 sudo systemctl start lcm.service
 ```
 
-`<backup-id|path>` 是 `lcm admin backups` 列出的 ID，或某個備份目錄的路徑，例如第二份複製中的一個。這個指令會：
+`<backup-id|path>` 是 `lcm admin backups` 列出的 ID，或某個備份目錄的路徑，例如手動複製到另一顆磁碟的備份。ID 在備份目錄中尋找。設定了 `LCM_SELF_BACKUP_DIR` 時，請在指令加上 `--self-backup-dir /mnt/backup/lcm`：`sudo` 不會帶入 `lcm.env` 的環境。這個指令會：
 
 1. 在伺服器持有資料目錄（鎖定檔 `controller.lock`）時拒絕執行。
 2. 依 manifest 中的大小與 SHA-256 檢查備份的每個檔案，並拒絕儲存結構比這個執行檔所支援的更新的備份。
@@ -232,16 +237,16 @@ sudo systemctl start lcm.service
 - 以 root 執行時，還原的檔案屬於資料目錄的擁有者。
 - 沒有 `secrets/` 目錄的備份會讓目前的機密維持原樣。
 - 較舊結構的備份會在伺服器啟動時遷移。執行檔能開啟還原後的資料庫時，會加上稽核項目 `lcm.restore`；否則印出的報告就是唯一的紀錄。
-- `--data-dir` 與 `--secrets-dir` 選擇目錄。明確給了 `--data-dir` 時，環境中的 `LCM_SECRETS_DIR` 會被忽略，所以還原到另一個目錄絕不會碰到現用的機密。
+- `--data-dir`、`--secrets-dir` 與 `--self-backup-dir` 選擇目錄。明確給了 `--data-dir` 時，環境中的 `LCM_SECRETS_DIR` 與 `LCM_SELF_BACKUP_DIR` 會被忽略，所以還原到另一個目錄絕不會碰到現用的機密，並且在 `<data dir>/backups` 尋找備份 ID；請用 `--self-backup-dir` 指定備份目錄，或直接給備份的路徑。
 - 要復原時，停止 LCM 並執行印出的 `mv` 指令。`pre-restore-<時間>` 目錄含有資料庫與機密，確認這次還原沒問題後請刪除它。
 
 ### 還原演練
 
 在不碰現用資料的情況下，檢查備份能不能還原。第一份備份之後與每次升級之後都做一次；它在 LCM 執行時也能做，因為鎖屬於資料目錄。
 
-1. 列出備份：`sudo -u lcm /usr/local/bin/lcm admin backups --data-dir /var/lib/lcm`。每一份都應該寫 `verified`；第二份複製也會列出。
+1. 列出備份：`sudo -u lcm /usr/local/bin/lcm admin backups --data-dir /var/lib/lcm`（設定了 `LCM_SELF_BACKUP_DIR` 時加上 `--self-backup-dir <dir>`）。每一份都應該寫 `verified`。
 2. 建立一個 `lcm` 帳號擁有的空目錄：`sudo -u lcm mkdir /tmp/lcm-drill`。
-3. 把最新的備份，或第二份複製中的備份，還原到那裡：`sudo -u lcm /usr/local/bin/lcm admin restore --data-dir /tmp/lcm-drill <backup-id|path>`。
+3. 把最新的備份還原到那裡，並指定備份目錄或備份的路徑：`sudo -u lcm /usr/local/bin/lcm admin restore --data-dir /tmp/lcm-drill --self-backup-dir <backup dir> <backup-id>`。演練絕不會碰到現用的機密，因為環境中的機密目錄會被忽略。
 4. 檢查結果：`sudo -u lcm /usr/local/bin/lcm storage-schema --data-dir /tmp/lcm-drill` 印出儲存結構，`sudo -u lcm /usr/local/bin/lcm token list --data-dir /tmp/lcm-drill` 顯示當時的 token。
 5. 刪除這個目錄，它含有機密的副本：`sudo rm -r /tmp/lcm-drill`。
 

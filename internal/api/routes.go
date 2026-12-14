@@ -132,7 +132,6 @@ func (s *Server) routes() http.Handler {
 
 	// System notifications: failures no policy reported, and the heartbeat.
 	handle("GET", v1+"/system-notifications", admin(s.handleSystemNotifications))
-	handle("PUT", v1+"/system-notifications", admin(s.handleSystemNotificationsPut))
 
 	handle("GET", v1+"/security/host", admin(s.handleSecurityHost))
 	handle("POST", v1+"/security/host/preview", admin(s.handleSecurityHostPreview))

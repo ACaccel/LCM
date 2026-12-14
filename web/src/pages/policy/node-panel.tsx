@@ -37,6 +37,50 @@ function CommitInput({ id, value, onCommit, placeholder, mono }: { id: string; v
   );
 }
 
+type Destination = "system" | "webhook" | "none";
+
+const isPlain = (v: unknown): v is string | undefined => v === undefined || (typeof v === "string" && !v.includes("{{"));
+
+/** The destination of a notify step written out in its props; null when an expression decides it at run time. */
+function destinationOf(props: Record<string, unknown>): Destination | null {
+  if (![props["target"], props["url"], props["urlSecret"]].every(isPlain)) return null;
+  if (props["target"] === "system") return "system";
+  return props["url"] || props["urlSecret"] ? "webhook" : "none";
+}
+
+/**
+ * The three destinations a policy can choose for a notify step: the LCM
+ * notification channels, a webhook whose URL a secret holds, or none. The
+ * choice only sets the props that say it; the form below keeps every prop.
+ */
+function NotifyDestination({ node, apply }: { node: ModelNode; apply: Apply }) {
+  const t = s.editor.notifyDestination;
+  const [picked, setPicked] = useState<Destination | null>(null);
+  const props = (node.props ?? {}) as Record<string, unknown>;
+  const written = destinationOf(props);
+  if (written === null) return null;
+  // A webhook with no secret named yet reads as none until the secret is typed.
+  const shown = picked === "webhook" && written === "none" ? "webhook" : written;
+  const choose = (choice: Destination) => {
+    setPicked(choice);
+    const { url: _url, urlSecret: _urlSecret, optional: _optional, ...rest } = props;
+    const target = typeof props["target"] === "string" && props["target"] !== "system" && props["target"] !== "" ? props["target"] : "discord";
+    const next = choice === "system" ? { ...rest, target: "system" } : choice === "webhook" ? { ...rest, target, ...(props["urlSecret"] ? { urlSecret: props["urlSecret"] } : {}) } : { ...rest, target, optional: true };
+    apply((text) => setProps(text, node.id, next));
+  };
+  return (
+    <div className="field">
+      <label htmlFor="np-destination">{t.label}</label>
+      <select id="np-destination" value={shown} onChange={(e) => choose(e.target.value as Destination)}>
+        <option value="system">{t.system}</option>
+        <option value="webhook">{t.webhook}</option>
+        <option value="none">{t.none}</option>
+      </select>
+      <span className="hint">{t.hint}</span>
+    </div>
+  );
+}
+
 function RawProps({ node, apply }: { node: ModelNode; apply: Apply }) {
   const [bad, setBad] = useState(false);
   return (
@@ -120,6 +164,7 @@ export function NodePanel({
         <code>{node.type}</code>
         {docs?.description && <span className="hint">{docs.description}</span>}
       </div>
+      {docs && node.type === "notify" && <NotifyDestination node={node} apply={apply} />}
       <h3 className="node-prop-heading">{s.editor.props}</h3>
       {docs ? (
         <PropsForm schema={docs} value={node.props} issues={issues} idPrefix={`np-${node.index}`} secretNames={secretNames} onChange={(next) => apply((t) => setProps(t, node.id, next))} />

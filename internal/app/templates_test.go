@@ -217,7 +217,7 @@ spec:
     - { name: http, type: http, interval: %s, timeout: 2s, props: { url: %q } }
 `, checkInterval, f.web.srv.URL))
 	tpl, _ := templates.Get("auto-deploy")
-	p := map[string]any{"resource": "web", "repo": "https://example.com/web.git", "requireCI": false, "notifySecret": "ops-hook"}
+	p := map[string]any{"resource": "web", "repo": "https://example.com/web.git", "requireCI": false, "notifyTarget": "discord", "notifySecret": "ops-hook"}
 	for _, extra := range params {
 		maps.Copy(p, extra)
 	}
@@ -325,11 +325,15 @@ func TestAutoDeployTemplateRollsBackUnhealthyCommit(t *testing.T) {
 	f.goodCommit.Store(shaA) // commit B starts but never turns healthy
 	run := f.push(shaB)
 	view := f.finish(run)
-	if view.Status != engine.RunSucceeded {
+	// The rollback is handled and announced, and the run still ends failed.
+	if view.Status != engine.RunFailed || !strings.Contains(view.Error, "did not become healthy within 5m after deploying bbbbbbb. Rolled back to the previous version.") {
 		t.Fatalf("run = %s (%s)", view.Status, view.Error)
 	}
 	if n, _ := view.Node("rolled_back"); n.Status != engine.NodeCompleted {
 		t.Fatalf("rolled_back = %s", n.Status)
+	}
+	if n, _ := view.Node("rolled_back_fail"); n.Status != engine.NodeFailed {
+		t.Fatalf("rolled_back_fail = %s", n.Status)
 	}
 	if n, _ := view.Node("done"); n.Status == engine.NodeCompleted {
 		t.Error("reported success for an unhealthy commit")
@@ -358,7 +362,7 @@ func TestAutoDeployTemplateReportsToKonata(t *testing.T) {
 	f.badBuild.Store(shaB)
 	run := f.push(shaB)
 	view := f.finish(run)
-	if view.Status != engine.RunSucceeded {
+	if view.Status != engine.RunFailed || !strings.Contains(view.Error, "Deploying bbbbbbb failed: deployment failed at build") {
 		t.Fatalf("run = %s (%s)", view.Status, view.Error)
 	}
 	msgs := f.discord.all()
@@ -378,13 +382,16 @@ func TestAutoDeployTemplateDoesNotRollBackAnUpgradeRequest(t *testing.T) {
 	f.needsUpgrade.Store(shaB)
 	run := f.push(shaB)
 	view := f.finish(run)
-	if view.Status != engine.RunSucceeded {
+	if view.Status != engine.RunFailed || !strings.Contains(view.Error, "bbbbbbb needs an operator action and was not installed: ") {
 		t.Fatalf("run = %s (%s)", view.Status, view.Error)
 	}
 	for _, id := range []string{"deploy_failed", "needs_upgrade"} {
 		if n, _ := view.Node(id); n.Status != engine.NodeCompleted {
 			t.Errorf("node %s = %s", id, n.Status)
 		}
+	}
+	if n, _ := view.Node("needs_upgrade_fail"); n.Status != engine.NodeFailed {
+		t.Errorf("needs_upgrade_fail = %s", n.Status)
 	}
 	for _, id := range []string{"rolling_back", "rollback", "rolled_back", "done"} {
 		if n, _ := view.Node(id); n.Status == engine.NodeCompleted {
@@ -428,7 +435,7 @@ func TestAutoDeployTemplateBacksUpFirst(t *testing.T) {
 		return e.Kind == engine.EventRunQueued && e.Policy == "web-auto-deploy" && e.RunID != view.ID
 	})
 	view = f.finish(ev.RunID)
-	if view.Status != engine.RunSucceeded {
+	if view.Status != engine.RunFailed || !strings.Contains(view.Error, "The backup before deploying bbbbbbb failed: ") {
 		t.Fatalf("run = %s (%s)", view.Status, view.Error)
 	}
 	if n, _ := view.Node("backup_failed"); n.Status != engine.NodeCompleted {
@@ -456,9 +463,12 @@ func TestBackupTemplateConfirmsWithHeartbeat(t *testing.T) {
 		heartbeat bool
 		wantNode  string
 		wantNot   string
+		// A missing heartbeat is a failure the policy announces, and the run
+		// still ends failed.
+		wantStatus engine.RunStatus
 	}{
-		{"heartbeat arrives", true, "heartbeat", "heartbeat_missing"},
-		{"heartbeat missing", false, "heartbeat_missing", ""},
+		{"heartbeat arrives", true, "heartbeat", "heartbeat_missing", engine.RunSucceeded},
+		{"heartbeat missing", false, "heartbeat_missing", "", engine.RunFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			discord := newDiscord(t)
@@ -484,7 +494,7 @@ spec:
 			tpl, _ := templates.Get("scheduled-backup")
 			doc, err := tpl.Render("db-backup", map[string]any{
 				"resource": "db", "schedule": "0 15 * * *", "timezone": "UTC", "heartbeatCheck": "dump",
-				"heartbeatTimeout": "10m", "notifySecret": "ops-hook",
+				"heartbeatTimeout": "10m", "notifyTarget": "discord", "notifySecret": "ops-hook",
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -524,8 +534,8 @@ spec:
 			ctx, cancel := context.WithTimeout(context.Background(), waitTimeout)
 			defer cancel()
 			view, err := h.app.Engine.Wait(ctx, run)
-			if err != nil || view.Status != engine.RunSucceeded {
-				t.Fatalf("run = %v, %v", view.Status, err)
+			if err != nil || view.Status != tc.wantStatus {
+				t.Fatalf("run = %v (%s), %v; want %s", view.Status, view.Error, err, tc.wantStatus)
 			}
 			if n, _ := view.Node(tc.wantNode); n.Status != engine.NodeCompleted {
 				t.Errorf("%s = %s", tc.wantNode, n.Status)

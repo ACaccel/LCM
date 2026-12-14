@@ -20,7 +20,7 @@ describe("account panel", () => {
     vi.stubGlobal("fetch", async (req: Request) => {
       const path = new URL(req.url).pathname;
       if (path.endsWith("/auth/sessions")) return jsonResponse({ items: [] });
-      if (path.endsWith("/self-backups")) return jsonResponse({ enabled: false, copyDir: "", items: [] });
+      if (path.endsWith("/self-backups")) return jsonResponse({ enabled: false, dir: "", dataDir: "", policies: [], items: [] });
       return jsonResponse({ actor: { kind: "user", id: "1", name: "admin" } });
     });
     const write = vi.fn().mockResolvedValue(undefined);

@@ -57,7 +57,7 @@ func exists(p string) bool {
 }
 
 func TestRestoreRoundTripKeepsTheReplacedDataAside(t *testing.T) {
-	f := newFixture(t, 7, 0)
+	f := newFixture(t, 7)
 	ctx := context.Background()
 	if err := f.db.Write(ctx, func(tx *sql.Tx) error {
 		_, err := tx.Exec(`INSERT INTO users (username, password_hash, created_at, updated_at) VALUES ('alice', 'h', 1, 1)`)
@@ -123,16 +123,14 @@ func TestRestoreRoundTripKeepsTheReplacedDataAside(t *testing.T) {
 }
 
 func TestRestoreIntoAnEmptyDirectoryAndFromAPath(t *testing.T) {
-	f := newFixture(t, 7, 0)
-	copyDir := t.TempDir()
-	f.withCopy(copyDir, 7)
+	f := newFixture(t, 7)
 	made, err := f.b.Run(context.Background())
-	if err != nil || made.CopyErr != nil {
-		t.Fatalf("%v %v", err, made.CopyErr)
+	if err != nil {
+		t.Fatal(err)
 	}
 	data := t.TempDir()
 	cfg := selfbackup.RestoreConfig{DataDir: data, DBPath: filepath.Join(data, "lcm.db"), SecretsDir: filepath.Join(data, "secrets"), BackupsDir: filepath.Join(data, "backups")}
-	res, err := selfbackup.Restore(cfg, filepath.Join(copyDir, made.BackupID))
+	res, err := selfbackup.Restore(cfg, filepath.Join(f.dir, made.BackupID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +145,7 @@ func TestRestoreIntoAnEmptyDirectoryAndFromAPath(t *testing.T) {
 }
 
 func TestRestoreKeepsTheCurrentSecretsWhenTheBackupHasNone(t *testing.T) {
-	f := newFixture(t, 7, 0)
+	f := newFixture(t, 7)
 	if err := os.RemoveAll(f.secrets); err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +164,7 @@ func TestRestoreKeepsTheCurrentSecretsWhenTheBackupHasNone(t *testing.T) {
 }
 
 func TestRestoreRefusesWhileTheServerRuns(t *testing.T) {
-	f := newFixture(t, 7, 0)
+	f := newFixture(t, 7)
 	made, err := f.b.Run(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -201,7 +199,7 @@ func TestRestoreRefusesABackupThatDoesNotMatchItsManifest(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newFixture(t, 7, 0)
+			f := newFixture(t, 7)
 			f.put("webhook", "hook-1", 0o600)
 			made, err := f.b.Run(context.Background())
 			if err != nil {
@@ -229,7 +227,7 @@ func TestRestoreRefusesABackupThatDoesNotMatchItsManifest(t *testing.T) {
 }
 
 func TestRestoreRefusesANewerSchemaAndUnknownBackups(t *testing.T) {
-	f := newFixture(t, 7, 0)
+	f := newFixture(t, 7)
 	made, err := f.b.Run(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -256,7 +254,7 @@ func TestRestoreRefusesANewerSchemaAndUnknownBackups(t *testing.T) {
 }
 
 func TestListReportsBackupsNewestFirstWithTheirState(t *testing.T) {
-	f := newFixture(t, 7, 0)
+	f := newFixture(t, 7)
 	first, err := f.b.Run(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -281,5 +279,48 @@ func TestListReportsBackupsNewestFirstWithTheirState(t *testing.T) {
 	}
 	if none, err := selfbackup.List(filepath.Join(t.TempDir(), "absent")); err != nil || len(none) != 0 {
 		t.Errorf("absent dir: %v %v", none, err)
+	}
+}
+
+func TestRestoreAsRootHandsTheStagedFilesToTheDataDirectoryOwner(t *testing.T) {
+	f := newFixture(t, 7)
+	f.put("webhook", "hook-1", 0o600)
+	made, err := f.b.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tg := newTarget(t, f)
+	uid, gid, err := selfbackup.OwnerOf(tg.cfg.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var handed []string
+	tg.cfg.Euid = func() int { return 0 }
+	tg.cfg.Lchown = func(path string, u, g int) error {
+		if u != uid || g != gid {
+			t.Errorf("%s was given to %d:%d, want %d:%d", path, u, g, uid, gid)
+		}
+		handed = append(handed, filepath.Base(path))
+		return nil
+	}
+	if _, err := selfbackup.Restore(tg.cfg, made.BackupID); err != nil {
+		t.Fatal(err)
+	}
+	for _, prefix := range []string{"lcm.db.restore-", "secrets.restore-", "webhook", "pre-restore-"} {
+		if !slices.ContainsFunc(handed, func(n string) bool { return strings.HasPrefix(n, prefix) }) {
+			t.Errorf("nothing named %s* was handed over: %v", prefix, handed)
+		}
+	}
+
+	// Anyone else leaves the owner alone.
+	tg = newTarget(t, f)
+	tg.cfg.Clock = clock.NewFake(time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC))
+	tg.cfg.Euid = func() int { return 1000 }
+	tg.cfg.Lchown = func(path string, _, _ int) error {
+		t.Errorf("%s was handed over by a user", path)
+		return nil
+	}
+	if _, err := selfbackup.Restore(tg.cfg, made.BackupID); err != nil {
+		t.Fatal(err)
 	}
 }

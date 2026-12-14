@@ -1,8 +1,9 @@
 // Package selfbackup backs up LCM's own state: a consistent copy of the
 // SQLite database and the secret files, written by the server itself into a
-// private directory of its data directory. It needs no privileges and does
-// not use the deploy helper, so it also works on hosts without the deploy
-// component. Each backup is recorded in the same table as the typed backups
+// private directory (by default inside its data directory, or the directory
+// the operator names, which then must already exist). It needs no privileges
+// and does not use the deploy helper, so it also works on hosts without the
+// deploy component. Each backup is recorded in the same table as the typed backups
 // of services, under the resource name "lcm".
 //
 // Layout of <dir>/<id>/ (mode 0700, id is the UTC time and eight hex
@@ -10,9 +11,6 @@
 // size and SHA-256 of every file. A backup is written to <id>.tmp and
 // renamed when complete. A running server cannot replace its own database,
 // so restoring is the offline command lcm admin restore (restore.go).
-//
-// With CopyDir set, each backup is copied there as well (copy.go) and the
-// outcome is kept on the backup's record.
 package selfbackup
 
 import (
@@ -32,6 +30,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ACaccel/lcm/internal/audit"
@@ -63,8 +62,6 @@ var idPattern = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}$`)
 type Recorder interface {
 	AddBackup(ctx context.Context, r catalog.BackupRecord) (int64, error)
 	MarkBackupsPruned(ctx context.Context, name string, ids []string) error
-	SetBackupCopy(ctx context.Context, id int64, state, copyErr string) error
-	LastSelfBackup(ctx context.Context, name string) (time.Time, error)
 }
 
 var _ Recorder = (*catalog.Catalog)(nil)
@@ -72,29 +69,27 @@ var _ Recorder = (*catalog.Catalog)(nil)
 // Config configures a Backuper.
 type Config struct {
 	DB *store.DB
-	// Dir is the backup directory, created with mode 0700.
+	// Dir is the backup directory, created with mode 0700 unless DirMustExist.
 	Dir string
+	// DirMustExist makes Dir a location the operator provides, typically a
+	// mounted disk: it is never created, and a backup fails when it is not
+	// there, so an unmounted mount point cannot fill the disk below it.
+	DirMustExist bool
 	// SecretsDir holds the secret files to copy; it may not exist.
 	SecretsDir string
-	// CopyDir, when not empty, is an absolute directory that receives a
-	// copy of every backup and keeps the same number of days. It must
-	// exist when a backup is made; it is never created, because a missing
-	// mount point would otherwise be filled on the wrong disk.
-	CopyDir string
 	// Keep is how many UTC days keep their newest backup.
-	Keep int
-	// MinInterval is the shortest time between two backups; Run does
-	// nothing sooner after the last successful one.
-	MinInterval time.Duration
-	Recorder    Recorder
-	Audit       *audit.Log
-	Clock       clock.Clock
-	Log         *slog.Logger
+	Keep     int
+	Recorder Recorder
+	Audit    *audit.Log
+	Clock    clock.Clock
+	Log      *slog.Logger
 }
 
 // Backuper makes the backups.
 type Backuper struct {
 	cfg Config
+	// running keeps two backups from being written at once.
+	running sync.Mutex
 }
 
 // New validates cfg and returns a Backuper.
@@ -106,8 +101,6 @@ func New(cfg Config) (*Backuper, error) {
 		return nil, fmt.Errorf("selfbackup: Dir %q must be a clean absolute path", cfg.Dir)
 	case cfg.Keep < 1:
 		return nil, errors.New("selfbackup: Keep must be at least 1")
-	case cfg.CopyDir != "" && (!filepath.IsAbs(cfg.CopyDir) || filepath.Clean(cfg.CopyDir) != cfg.CopyDir):
-		return nil, fmt.Errorf("selfbackup: CopyDir %q must be a clean absolute path", cfg.CopyDir)
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = clock.Real()
@@ -140,39 +133,24 @@ type Result struct {
 	Pruned         []string
 	// RecordID is the row of the backup's record.
 	RecordID int64
-	// CopyErr is why the second copy failed; nil when it was made or none
-	// is configured. A failed copy does not fail the backup.
-	CopyErr error
 }
 
-// ErrTooSoon is returned by Run when the last backup is younger than
-// MinInterval.
-var ErrTooSoon = errors.New("selfbackup: the last backup is recent enough")
+// ErrBackupRunning is returned by Run while another backup is being made.
+var ErrBackupRunning = errors.New("selfbackup: another backup is running")
 
-// Run makes a backup unless one was made within MinInterval, records it and
-// applies the retention. A failed backup is recorded as failed and
-// audited; it never affects the server.
+// Run makes a backup, records it and applies the retention. A failed backup
+// is recorded as failed and audited; it never affects the server. Only one
+// backup is made at a time: a second call while one runs returns ErrBackupRunning
+// and records nothing.
 func (b *Backuper) Run(ctx context.Context) (Result, error) {
+	if !b.running.TryLock() {
+		return Result{}, ErrBackupRunning
+	}
+	defer b.running.Unlock()
 	ctx = withSystemActor(ctx)
 	now := b.cfg.Clock.Now()
-	if b.cfg.MinInterval > 0 {
-		last, err := b.cfg.Recorder.LastSelfBackup(ctx, Resource)
-		if err != nil {
-			return Result{}, err
-		}
-		if !last.IsZero() && now.Sub(last) < b.cfg.MinInterval {
-			return Result{}, ErrTooSoon
-		}
-	}
 	res, err := b.backup(ctx, now)
 	outcome, details := audit.OutcomeOK, map[string]any{"backupId": res.BackupID, "size": res.Size}
-	if err == nil && b.cfg.CopyDir != "" {
-		b.finishCopy(ctx, &res)
-		details["copy"] = "copied"
-		if res.CopyErr != nil {
-			details["copy"], details["copyError"] = "failed", res.CopyErr.Error()
-		}
-	}
 	if err != nil {
 		outcome, details["error"] = audit.OutcomeError, err.Error()
 		rec := catalog.BackupRecord{Resource: Resource, Kind: catalog.BackupKindSelf, StartedAt: now, Outcome: catalog.OutcomeFailed,
@@ -194,22 +172,6 @@ func (b *Backuper) Run(ctx context.Context) (Result, error) {
 	return res, nil
 }
 
-// finishCopy makes the second copy of the backup res and records how it went.
-func (b *Backuper) finishCopy(ctx context.Context, res *Result) {
-	if b.cfg.CopyDir == "" {
-		return
-	}
-	res.CopyErr = b.copyBackup(res.BackupID)
-	state, msg := catalog.CopyCopied, ""
-	if res.CopyErr != nil {
-		state, msg = catalog.CopyFailed, res.CopyErr.Error()
-		b.cfg.Log.Warn("copy self backup failed", "backup", res.BackupID, "dir", b.cfg.CopyDir, "error", res.CopyErr)
-	}
-	if err := b.cfg.Recorder.SetBackupCopy(ctx, res.RecordID, state, msg); err != nil {
-		b.cfg.Log.Error("record self backup copy failed", "error", err)
-	}
-}
-
 var systemActor = auth.Actor{Kind: auth.KindSystem, ID: "lcm", Name: "lcm"}
 
 func withSystemActor(ctx context.Context) context.Context {
@@ -219,9 +181,24 @@ func withSystemActor(ctx context.Context) context.Context {
 	return auth.WithActor(ctx, systemActor)
 }
 
-// ensureDir creates the backup directory with mode 0700, or checks that it
-// is one: no link, ours, and closed to everybody else.
+// ensureDir prepares the backup directory. The default one is created with
+// mode 0700 or checked to be one: no link, ours, and closed to everybody
+// else. A directory the operator provides must exist and be a directory; its
+// mode is the operator's business, because a mount point may belong to
+// another account.
 func (b *Backuper) ensureDir() error {
+	if b.cfg.DirMustExist {
+		info, err := os.Stat(b.cfg.Dir)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return fmt.Errorf("%s does not exist; mount or create it (LCM never creates a backup directory that was set explicitly)", b.cfg.Dir)
+		case err != nil:
+			return fmt.Errorf("%s is not available: %w", b.cfg.Dir, err)
+		case !info.IsDir():
+			return fmt.Errorf("%s is not a directory", b.cfg.Dir)
+		}
+		return nil
+	}
 	if err := os.MkdirAll(b.cfg.Dir, 0o700); err != nil {
 		return err
 	}
@@ -254,6 +231,9 @@ func (b *Backuper) backup(ctx context.Context, now time.Time) (res Result, err e
 		}
 	}()
 	if err := os.Mkdir(tmp, 0o700); err != nil {
+		if b.cfg.DirMustExist {
+			return res, fmt.Errorf("backup directory %s is not writable: %w", b.cfg.Dir, err)
+		}
 		return res, err
 	}
 	m := manifest{Version: 1, BackupID: id, CreatedAt: now.UnixMilli()}

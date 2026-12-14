@@ -49,7 +49,7 @@ LCM_SECURITY_WEBHOOK_TOKEN_SECRET=security-webhook-token
 
 Sending security notifications is optional. Without a channel, LCM still records every incident and shows it in the console; incidents then show delivery `disabled`. LCM does not depend on any particular destination.
 
-The same channels carry LCM's [system notifications](operations.md#system-notifications) (failed runs, health changes, failed backups, self-deploy failures) and the messages of policies that use the notify node's `system` target, also when the security module is off.
+The same channels carry the messages of policies that use the notify node's `system` target ([system notifications](operations.md#system-notifications)), also when the security module is off.
 
 A channel is one kind of destination. Two kinds exist: [Konata](#konata) and [Webhook](#webhook). Configure either or both. Destinations and credentials live in the host's environment file and secrets, never in the console or in documents, so nobody who can sign in to the console can redirect notifications ([Architecture](architecture.md#key-decisions)).
 
@@ -131,7 +131,7 @@ The webhook channel posts one JSON event per incident revision to a URL of your 
 - `LCM_SECURITY_WEBHOOK_TOKEN_SECRET` is optional and names the secret whose value is sent as the bearer token. It needs the URL secret.
 - LCM reads and validates the secrets at startup and refuses to start when one is missing or the URL is not acceptable. It reads the URL again before every send, so replacing the secret's value rotates the destination without a restart.
 - Incident summaries leave the host over this channel. They are sanitized collector text, not raw logs.
-- The same channel carries the [system notifications](operations.md#system-notifications) with `"type": "system.notice"`; `incident.source` is `lcm` and `incident.fingerprint` starts with `system:`.
+- The same channel carries the [system notifications](operations.md#system-notifications) with `"type": "system.notice"`; `incident.source` is `lcm` and `incident.fingerprint` is `system:policy`.
 
 **Set up.**
 

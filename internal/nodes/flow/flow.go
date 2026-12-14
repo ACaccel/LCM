@@ -1,7 +1,7 @@
-// Package flow provides the waiting nodes: flow.wait and wait.until. Both
-// wait by suspending, so no worker is held while a policy sleeps, and both
-// keep their progress in the suspension output so that a restart resumes
-// them where they were.
+// Package flow provides the waiting nodes, flow.wait and wait.until, and
+// flow.fail. The waiting nodes wait by suspending, so no worker is held while
+// a policy sleeps, and keep their progress in the suspension output so that a
+// restart resumes them where they were.
 package flow
 
 import (
@@ -45,6 +45,7 @@ func Register(r *node.Registry, d Deps) {
 		Validate:    validateWait,
 		Run:         runWait,
 	})
+	registerFail(r)
 	registerUntil(r, d)
 }
 

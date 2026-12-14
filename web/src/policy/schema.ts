@@ -33,13 +33,17 @@ function collectPortValues(props: readonly NodeProp[] | undefined, value: unknow
 /**
  * Output ports of a node: the fixed ones from its schema, those named by its
  * props when the type declares dynamic ports, those already wired in the
- * document, and the implicit `error` port.
+ * document, and the implicit `error` port. A type that declares no output
+ * port at all (flow.fail) shows only the ports already wired, so that nothing
+ * invites an error edge that would turn its failure into a handled one; an
+ * unknown type gets `out`.
  */
 export function portsOf(schema: NodeType | undefined, node: ModelNode, wired: readonly string[] = []): string[] {
+  if (schema && schema.ports.length === 0 && !schema.dynamicPorts) return [...wired];
   const out = new Set<string>(schema?.ports ?? []);
   if (schema?.dynamicPorts) collectPortValues(schema.props, node.props, out);
   for (const p of wired) out.add(p);
-  if (out.size === 0) out.add("out");
+  if (!schema && out.size === 0) out.add("out");
   out.delete("error");
   return [...out, "error"];
 }

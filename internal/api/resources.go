@@ -1119,10 +1119,6 @@ type backupDTO struct {
 	PrunedAt       *time.Time           `json:"prunedAt"`
 	// Restorable: the set exists and can be the target of a restore.
 	Restorable bool `json:"restorable"`
-	// CopyState is the outcome of the second copy of a self backup: empty
-	// when none was configured, copied or failed.
-	CopyState string `json:"copyState"`
-	CopyError string `json:"copyError"`
 }
 
 func toBackupDTO(b catalog.BackupRecord) backupDTO {
@@ -1134,7 +1130,6 @@ func toBackupDTO(b catalog.BackupRecord) backupDTO {
 		ID: b.ID, Resource: b.Resource, Kind: b.Kind, BackupID: b.BackupID, StartedAt: b.StartedAt, FinishedAt: optTime(b.FinishedAt),
 		Outcome: b.Outcome, Size: b.Size, Sources: sources, ManifestSHA256: b.ManifestSHA256, Skipped: b.Skipped,
 		Actor: toActorDTO(b.Actor), RunID: b.RunID, Error: b.Error, PrunedAt: optTime(b.PrunedAt), Restorable: b.Restorable(),
-		CopyState: b.CopyState, CopyError: b.CopyError,
 	}
 }
 
@@ -1145,20 +1140,36 @@ const selfBackupsLimit = 400
 type selfBackupsDTO struct {
 	// Enabled is false when LCM_SELF_BACKUP_KEEP turned the backups off.
 	Enabled bool `json:"enabled"`
-	// CopyDir is the second location, empty when none is configured.
-	CopyDir string      `json:"copyDir"`
-	Items   []backupDTO `json:"items"`
+	// Dir is the directory that holds the backups and DataDir the data
+	// directory a restore replaces; both are the server's own paths.
+	Dir     string `json:"dir"`
+	DataDir string `json:"dataDir"`
+	// Policies are the deployed policies that take the backups, with
+	// whether each is paused. Empty means nothing takes them: no policy
+	// contains the lcm.backup node.
+	Policies []backupPolicyDTO `json:"policies"`
+	Items    []backupDTO       `json:"items"`
+}
+
+type backupPolicyDTO struct {
+	Name   string `json:"name"`
+	Paused bool   `json:"paused"`
 }
 
 // handleSelfBackups lists the backups of LCM's own database and secrets,
-// newest first, with the state of their second copy.
+// newest first, with where they are kept.
 func (s *Server) handleSelfBackups(w http.ResponseWriter, r *http.Request) {
 	recs, err := s.catalog.SelfBackups(r.Context(), selfBackupsLimit)
 	if err != nil {
 		s.fail(w, r, err, nil)
 		return
 	}
-	out := selfBackupsDTO{Enabled: s.selfBackup, CopyDir: s.selfBackupCopy, Items: make([]backupDTO, 0, len(recs))}
+	out := selfBackupsDTO{Enabled: s.selfBackup, Dir: s.selfBackupDir, DataDir: s.dataDir, Policies: []backupPolicyDTO{}, Items: make([]backupDTO, 0, len(recs))}
+	if s.backupPolicies != nil {
+		for _, p := range s.backupPolicies() {
+			out.Policies = append(out.Policies, backupPolicyDTO(p))
+		}
+	}
 	for _, b := range recs {
 		out.Items = append(out.Items, toBackupDTO(b))
 	}

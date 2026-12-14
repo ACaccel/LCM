@@ -25,24 +25,18 @@ import (
 type recorder struct {
 	rows   []catalog.BackupRecord
 	pruned []string
-	last   time.Time
-	// copies holds the copy outcome by row id (the row's index plus one).
-	copies map[int64][2]string
-}
-
-func (r *recorder) SetBackupCopy(_ context.Context, id int64, state, copyErr string) error {
-	if r.copies == nil {
-		r.copies = map[int64][2]string{}
-	}
-	r.copies[id] = [2]string{state, copyErr}
-	return nil
+	// hold, when set, blocks AddBackup until it is closed, after announcing
+	// the call on entered.
+	hold    chan struct{}
+	entered chan struct{}
 }
 
 func (r *recorder) AddBackup(_ context.Context, rec catalog.BackupRecord) (int64, error) {
-	r.rows = append(r.rows, rec)
-	if rec.Outcome == catalog.OutcomeSucceeded {
-		r.last = rec.StartedAt
+	if r.hold != nil {
+		r.entered <- struct{}{}
+		<-r.hold
 	}
+	r.rows = append(r.rows, rec)
 	return int64(len(r.rows)), nil
 }
 
@@ -50,8 +44,6 @@ func (r *recorder) MarkBackupsPruned(_ context.Context, _ string, ids []string) 
 	r.pruned = append(r.pruned, ids...)
 	return nil
 }
-
-func (r *recorder) LastSelfBackup(context.Context, string) (time.Time, error) { return r.last, nil }
 
 type fixture struct {
 	t       *testing.T
@@ -64,14 +56,14 @@ type fixture struct {
 	audit   *audit.Log
 }
 
-func newFixture(t *testing.T, keep int, interval time.Duration) *fixture {
+func newFixture(t *testing.T, keep int) *fixture {
 	t.Helper()
 	f := &fixture{t: t, db: storetest.Open(t), clk: clock.NewFake(time.Date(2026, 11, 10, 3, 0, 0, 0, time.UTC)), rec: &recorder{}}
 	root := t.TempDir()
 	f.dir, f.secrets = filepath.Join(root, "backups"), filepath.Join(root, "secrets")
 	f.audit = audit.New(f.db, audit.WithClock(f.clk.Now))
 	var err error
-	f.b, err = selfbackup.New(selfbackup.Config{DB: f.db, Dir: f.dir, SecretsDir: f.secrets, Keep: keep, MinInterval: interval,
+	f.b, err = selfbackup.New(selfbackup.Config{DB: f.db, Dir: f.dir, SecretsDir: f.secrets, Keep: keep,
 		Recorder: f.rec, Audit: f.audit, Clock: f.clk})
 	if err != nil {
 		t.Fatal(err)
@@ -91,7 +83,7 @@ func (f *fixture) put(rel, data string, perm os.FileMode) {
 }
 
 func TestBackupCopiesTheDatabaseAndSecrets(t *testing.T) {
-	f := newFixture(t, 7, 0)
+	f := newFixture(t, 7)
 	ctx := context.Background()
 	if err := f.db.Write(ctx, func(tx *sql.Tx) error {
 		_, err := tx.Exec(`INSERT INTO users (username, password_hash, created_at, updated_at) VALUES ('alice', 'h', 1, 1)`)
@@ -203,7 +195,7 @@ func mustJSON(t *testing.T, v any) []byte {
 }
 
 func TestBackupWithoutSecrets(t *testing.T) {
-	f := newFixture(t, 7, 0)
+	f := newFixture(t, 7)
 	res, err := f.b.Run(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -213,8 +205,37 @@ func TestBackupWithoutSecrets(t *testing.T) {
 	}
 }
 
-func TestBackupIsDailyAndKeepsTheNewestPerDay(t *testing.T) {
-	f := newFixture(t, 3, 20*time.Hour)
+// A second Run while one is being made is refused and leaves no record, so
+// two policy runs can never write the same directory.
+func TestBackupDoesNotRunConcurrently(t *testing.T) {
+	f := newFixture(t, 3)
+	f.rec.hold, f.rec.entered = make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.b.Run(context.Background())
+		done <- err
+	}()
+	<-f.rec.entered
+	if _, err := f.b.Run(context.Background()); !errors.Is(err, selfbackup.ErrBackupRunning) {
+		t.Fatalf("second run = %v, want ErrBackupRunning", err)
+	}
+	close(f.rec.hold)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if len(f.rec.rows) != 1 {
+		t.Fatalf("records = %d, want 1", len(f.rec.rows))
+	}
+	// The lock is released: the next run goes through.
+	f.rec.hold = nil
+	f.clk.Advance(time.Minute)
+	if _, err := f.b.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBackupKeepsTheNewestPerDay(t *testing.T) {
+	f := newFixture(t, 3)
 	ctx := context.Background()
 	var ids []string
 	run := func() selfbackup.Result {
@@ -227,11 +248,6 @@ func TestBackupIsDailyAndKeepsTheNewestPerDay(t *testing.T) {
 		return res
 	}
 	run()
-	// Not again within the interval.
-	f.clk.Advance(time.Hour)
-	if _, err := f.b.Run(ctx); !errors.Is(err, selfbackup.ErrTooSoon) {
-		t.Fatalf("second run = %v", err)
-	}
 	for range 5 {
 		f.clk.Advance(24 * time.Hour)
 		run()
@@ -240,9 +256,7 @@ func TestBackupIsDailyAndKeepsTheNewestPerDay(t *testing.T) {
 	f.clk.Advance(21 * time.Hour)
 	run()
 	f.clk.Advance(2 * time.Hour)
-	if _, err := f.b.Run(ctx); !errors.Is(err, selfbackup.ErrTooSoon) {
-		t.Fatalf("run = %v", err)
-	}
+	run()
 
 	entries, _ := os.ReadDir(f.dir)
 	var left []string
@@ -282,7 +296,7 @@ func TestBackupIsDailyAndKeepsTheNewestPerDay(t *testing.T) {
 }
 
 func TestBackupDirectoryIsPrivateAndNotALink(t *testing.T) {
-	f := newFixture(t, 7, 0)
+	f := newFixture(t, 7)
 	if err := os.Mkdir(f.dir, 0o755); err != nil { //nolint:gosec // a directory that is too open, to be closed
 		t.Fatal(err)
 	}
@@ -293,7 +307,7 @@ func TestBackupDirectoryIsPrivateAndNotALink(t *testing.T) {
 		t.Errorf("mode %v", fi.Mode())
 	}
 
-	g := newFixture(t, 7, 0)
+	g := newFixture(t, 7)
 	elsewhere := t.TempDir()
 	if err := os.Symlink(elsewhere, g.dir); err != nil {
 		t.Fatal(err)
@@ -311,5 +325,126 @@ func TestBackupDirectoryIsPrivateAndNotALink(t *testing.T) {
 	entries, err := g.audit.Search(context.Background(), audit.Query{Action: "lcm.backup"})
 	if err != nil || len(entries) != 1 || entries[0].Outcome != audit.OutcomeError {
 		t.Errorf("audit %+v %v", entries, err)
+	}
+}
+
+func names(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range entries {
+		out = append(out, e.Name())
+	}
+	slices.Sort(out)
+	return out
+}
+
+// useDir makes the fixture back up into dir, which must already exist.
+func (f *fixture) useDir(dir string, keep int) {
+	f.t.Helper()
+	var err error
+	f.b, err = selfbackup.New(selfbackup.Config{DB: f.db, Dir: dir, DirMustExist: true, SecretsDir: f.secrets, Keep: keep,
+		Recorder: f.rec, Audit: f.audit, Clock: f.clk})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func TestExplicitDirectoryThatIsMissingFailsWithoutBeingCreated(t *testing.T) {
+	cases := map[string]struct {
+		prepare func(t *testing.T) string
+		want    string
+	}{
+		"missing": {func(t *testing.T) string { return filepath.Join(t.TempDir(), "mount") }, "does not exist"},
+		"not a directory": {func(t *testing.T) string {
+			p := filepath.Join(t.TempDir(), "file")
+			if err := os.WriteFile(p, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return p
+		}, "is not a directory"},
+		"not writable": {func(t *testing.T) string {
+			if os.Geteuid() == 0 {
+				t.Skip("root writes anywhere")
+			}
+			d := t.TempDir()
+			if err := os.Chmod(d, 0o500); err != nil { //nolint:gosec // a directory the test makes unwritable
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(d, 0o700) }) //nolint:gosec // lets the temp dir be removed
+			return d
+		}, "not writable"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, 7)
+			dir := tc.prepare(t)
+			f.useDir(dir, 7)
+			_, err := f.b.Run(context.Background())
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), dir) {
+				t.Fatalf("err = %v, want it to name %s and say %q", err, dir, tc.want)
+			}
+			if len(f.rec.rows) != 1 || f.rec.rows[0].Outcome != catalog.OutcomeFailed || !strings.Contains(f.rec.rows[0].Error, tc.want) {
+				t.Errorf("the failure was not recorded with its reason: %+v", f.rec.rows)
+			}
+			if name == "missing" {
+				if _, err := os.Stat(dir); err == nil {
+					t.Error("the backup directory was created")
+				}
+				if _, err := os.Stat(f.dir); err == nil {
+					t.Error("the default directory was created")
+				}
+			}
+		})
+	}
+}
+
+func TestExplicitDirectoryReceivesBackupsAndKeepsTheRetention(t *testing.T) {
+	f := newFixture(t, 2)
+	dir := filepath.Join(t.TempDir(), "mount")
+	if err := os.Mkdir(dir, 0o755); err != nil { //nolint:gosec // a mount point owned by someone else keeps its mode
+		t.Fatal(err)
+	}
+	unrelated := filepath.Join(dir, "photos")
+	if err := os.Mkdir(unrelated, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(dir, "20260101T000000Z-deadbeef.tmp")
+	if err := os.Mkdir(stale, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.useDir(dir, 2)
+	var ids []string
+	for range 4 {
+		res, err := f.b.Run(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, res.BackupID)
+		f.clk.Advance(24 * time.Hour)
+	}
+	want := append([]string{"photos"}, ids[2:]...)
+	slices.Sort(want)
+	if got := names(t, dir); !slices.Equal(got, want) {
+		t.Errorf("directory holds %v, want %v", got, want)
+	}
+	if exists(stale) || exists(f.dir) {
+		t.Error("a leftover stayed or the default directory was created")
+	}
+	if fi, _ := os.Stat(dir); fi.Mode().Perm() != 0o755 {
+		t.Errorf("the directory's mode was changed to %v", fi.Mode().Perm())
+	}
+	set := filepath.Join(dir, ids[3])
+	for p, mode := range map[string]os.FileMode{set: 0o700, set + "/lcm.db": 0o600, set + "/manifest.json": 0o600} {
+		if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != mode {
+			t.Errorf("%s: %v %v, want %04o", p, fi, err, mode)
+		}
+	}
+	list, err := selfbackup.List(dir)
+	if err != nil || len(list) != 2 || !list[0].Verified() {
+		t.Errorf("list = %+v %v", list, err)
 	}
 }

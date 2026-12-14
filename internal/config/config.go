@@ -57,7 +57,7 @@ const (
 	EnvRunRetentionAge           = "LCM_RUN_RETENTION_AGE"
 	EnvDeploymentKeep            = "LCM_DEPLOYMENT_RETENTION_KEEP"
 	EnvSelfBackupKeep            = "LCM_SELF_BACKUP_KEEP"
-	EnvSelfBackupCopyDir         = "LCM_SELF_BACKUP_COPY_DIR"
+	EnvSelfBackupDir             = "LCM_SELF_BACKUP_DIR"
 	EnvVersionKeep               = "LCM_VERSION_RETENTION_KEEP"
 	EnvOperationRetention        = "LCM_OPERATION_RETENTION"
 	EnvFailedLoginKeep           = "LCM_FAILED_LOGIN_RETENTION_KEEP"
@@ -209,13 +209,16 @@ type Config struct {
 	// DeploymentKeep is how many deployment records are kept per service.
 	DeploymentKeep int
 	// SelfBackupKeep is how many days of LCM's own database backups are
-	// kept in <data dir>/backups, one per day; 0 turns the backups off.
+	// kept in the self backup directory, one per day; 0 turns the backups off:
+	// the default backup policy is not deployed and the lcm.backup node
+	// refuses. The policy engine decides when a backup is made.
 	SelfBackupKeep int
-	// SelfBackupCopyDir is an absolute directory that receives a copy of
-	// every self backup, typically a mounted external or network disk. Empty
-	// means no second copy. It need not exist at startup: a mount may come
-	// later, and a copy into a missing directory fails and is reported.
-	SelfBackupCopyDir string
+	// SelfBackupDir is the absolute directory that holds LCM's own backups;
+	// empty means <data dir>/backups, which LCM creates. A directory set
+	// here, typically a mounted disk, is never created: it must exist when a
+	// backup is made, so an unmounted mount point makes the backup fail
+	// instead of filling the disk below it.
+	SelfBackupDir string
 	// VersionKeep is how many versions of each Resource, Policy and Module
 	// document are kept; versions still in use are kept beyond it.
 	VersionKeep int
@@ -427,7 +430,7 @@ func (c *Config) componentsFromEnv(getenv func(string) string) error {
 	dur(&c.RunRetentionAge, EnvRunRetentionAge)
 	num(&c.DeploymentKeep, EnvDeploymentKeep)
 	num(&c.SelfBackupKeep, EnvSelfBackupKeep)
-	str(&c.SelfBackupCopyDir, EnvSelfBackupCopyDir)
+	str(&c.SelfBackupDir, EnvSelfBackupDir)
 	num(&c.VersionKeep, EnvVersionKeep)
 	dur(&c.OperationRetention, EnvOperationRetention)
 	num(&c.FailedLoginKeep, EnvFailedLoginKeep)
@@ -522,8 +525,8 @@ func (c *Config) RegisterFlags(fs *flag.FlagSet) {
 	fs.DurationVar(&c.TimelineRetention, "timeline-retention", c.TimelineRetention, "how long timeline entries are kept ("+EnvTimelineRetention+")")
 	fs.IntVar(&c.RunRetentionKeep, "run-retention-keep", c.RunRetentionKeep, "finished runs kept per policy regardless of age ("+EnvRunRetentionKeep+")")
 	fs.IntVar(&c.DeploymentKeep, "deployment-retention-keep", c.DeploymentKeep, "deployment records kept per service ("+EnvDeploymentKeep+")")
-	fs.IntVar(&c.SelfBackupKeep, "self-backup-keep", c.SelfBackupKeep, "days of backups of LCM's own database kept in <data dir>/backups, 0 turns them off ("+EnvSelfBackupKeep+")")
-	fs.StringVar(&c.SelfBackupCopyDir, "self-backup-copy-dir", c.SelfBackupCopyDir, "absolute directory that receives a second copy of every self backup, for example a mounted disk; it need not exist at startup ("+EnvSelfBackupCopyDir+")")
+	fs.IntVar(&c.SelfBackupKeep, "self-backup-keep", c.SelfBackupKeep, "days of backups of LCM's own database kept in the self backup directory, 0 turns them off: no default backup policy, and the lcm.backup node refuses ("+EnvSelfBackupKeep+")")
+	fs.StringVar(&c.SelfBackupDir, "self-backup-dir", c.SelfBackupDir, "absolute directory that holds the backups of LCM's own database, for example a mounted disk; it must exist and is never created (default <data dir>/backups, "+EnvSelfBackupDir+")")
 	fs.DurationVar(&c.RunRetentionAge, "run-retention-age", c.RunRetentionAge, "finished runs younger than this are kept ("+EnvRunRetentionAge+")")
 	fs.IntVar(&c.VersionKeep, "version-retention-keep", c.VersionKeep, "versions kept per Resource, Policy and Module document ("+EnvVersionKeep+")")
 	fs.DurationVar(&c.OperationRetention, "operation-retention", c.OperationRetention, "how long finished operations are kept ("+EnvOperationRetention+")")
@@ -618,7 +621,7 @@ func (c Config) validateComponents() []error {
 	if c.SelfBackupKeep < 0 || c.SelfBackupKeep > 366 {
 		errs = append(errs, fmt.Errorf("self backup keep %d: must be between 0 and 366", c.SelfBackupKeep))
 	}
-	if err := c.validateSelfBackupCopyDir(); err != nil {
+	if err := c.validateSelfBackupDir(); err != nil {
 		errs = append(errs, err)
 	}
 	if c.DeploymentKeep < 1 {
@@ -733,20 +736,43 @@ func (c Config) Privilege() []string {
 	return fields
 }
 
-// validateSelfBackupCopyDir checks the second backup location without
-// touching the filesystem. It must be a clean absolute path outside the
-// primary backup directory, because a copy on the same disk protects nothing.
-func (c Config) validateSelfBackupCopyDir() error {
-	dir := c.SelfBackupCopyDir
+// systemDirs are directories LCM must never write backups into.
+var systemDirs = []string{"/proc", "/sys", "/dev", "/boot", "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64"}
+
+// validateSelfBackupDir checks an explicit backup directory without touching
+// the filesystem: a clean absolute path that is neither a system directory,
+// nor the data directory or a parent of it, nor inside the secrets directory.
+// The directory itself is checked when a backup is made, because a mount
+// may come after the server starts.
+func (c Config) validateSelfBackupDir() error {
+	dir := c.SelfBackupDir
 	if dir == "" {
 		return nil
 	}
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
-		return fmt.Errorf("self backup copy dir %q: must be a clean absolute path", dir)
+		return fmt.Errorf("self backup dir %q: must be a clean absolute path", dir)
 	}
-	primary := c.SelfBackupPath()
-	if rel, err := filepath.Rel(primary, dir); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("self backup copy dir %q: must not be the primary backup directory %q or inside it", dir, primary)
+	within := func(path, root string) bool {
+		rel, err := filepath.Rel(root, path)
+		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	}
+	if dir == string(filepath.Separator) {
+		return fmt.Errorf("self backup dir %q: must not be the root directory", dir)
+	}
+	for _, sys := range systemDirs {
+		if within(dir, sys) {
+			return fmt.Errorf("self backup dir %q: must not be inside %s", dir, sys)
+		}
+	}
+	data, err := filepath.Abs(c.DataDir)
+	if err != nil {
+		return fmt.Errorf("self backup dir %q: %w", dir, err)
+	}
+	if within(data, dir) {
+		return fmt.Errorf("self backup dir %q: must not be the data directory %q or contain it", dir, data)
+	}
+	if secrets, err := filepath.Abs(c.SecretsPath()); err == nil && within(dir, secrets) {
+		return fmt.Errorf("self backup dir %q: must not be inside the secrets directory %q", dir, secrets)
 	}
 	return nil
 }
@@ -887,8 +913,12 @@ func (c Config) EnsureDataDir() error {
 	return nil
 }
 
-// SelfBackupPath returns the directory of LCM's own backups.
+// SelfBackupPath returns the directory of LCM's own backups: the explicit
+// SelfBackupDir, else <data dir>/backups.
 func (c Config) SelfBackupPath() string {
+	if c.SelfBackupDir != "" {
+		return c.SelfBackupDir
+	}
 	return filepath.Join(c.DataDir, SelfBackupDirName)
 }
 

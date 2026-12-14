@@ -123,9 +123,13 @@ func TestInvalidValues(t *testing.T) {
 		{"zero run keep", nil, []string{"--run-retention-keep", "0"}, "run retention keep"},
 		{"zero deployment keep", map[string]string{EnvDeploymentKeep: "0"}, nil, "deployment retention keep"},
 		{"negative self backup keep", map[string]string{EnvSelfBackupKeep: "-1"}, nil, "self backup keep"},
-		{"relative copy dir", map[string]string{EnvSelfBackupCopyDir: "mnt/backup"}, nil, "self backup copy dir"},
-		{"unclean copy dir", nil, []string{"--self-backup-copy-dir", "/mnt/../backup"}, "self backup copy dir"},
-		{"copy dir in the primary backups", map[string]string{EnvSelfBackupCopyDir: "/var/lib/lcm/backups/second", EnvDataDir: "/var/lib/lcm"}, nil, "primary backup directory"},
+		{"relative self backup dir", map[string]string{EnvSelfBackupDir: "mnt/backup"}, nil, "self backup dir"},
+		{"unclean self backup dir", nil, []string{"--self-backup-dir", "/mnt/../backup"}, "self backup dir"},
+		{"self backup dir is the data dir", map[string]string{EnvSelfBackupDir: "/var/lib/lcm", EnvDataDir: "/var/lib/lcm"}, nil, "data directory"},
+		{"self backup dir contains the data dir", map[string]string{EnvSelfBackupDir: "/var/lib", EnvDataDir: "/var/lib/lcm"}, nil, "data directory"},
+		{"self backup dir in the secrets dir", map[string]string{EnvSelfBackupDir: "/var/lib/lcm/secrets/b", EnvDataDir: "/var/lib/lcm"}, nil, "secrets directory"},
+		{"self backup dir in a system directory", map[string]string{EnvSelfBackupDir: "/etc/backups"}, nil, "must not be inside /etc"},
+		{"self backup dir is the root", map[string]string{EnvSelfBackupDir: "/"}, nil, "root directory"},
 		{"zero version keep", map[string]string{EnvVersionKeep: "0"}, nil, "version retention keep"},
 		{"bad version keep", map[string]string{EnvVersionKeep: "many"}, nil, EnvVersionKeep},
 		{"zero operation retention", nil, []string{"--operation-retention", "0s"}, "operation retention"},
@@ -222,7 +226,7 @@ func TestComponentSettings(t *testing.T) {
 		EnvMonitorConcurrency: "2", EnvMonitorRawRetention: "24h", EnvMonitorRollupRetention: "48h",
 		EnvAlertResourceLabels: "svc, app ,", EnvTimelineRetention: "720h", EnvRunRetentionKeep: "5",
 		EnvRunRetentionAge: "48h", EnvDeploymentKeep: "7", EnvPruneInterval: "10m", EnvGitHubWebhookSecret: "gh-hook",
-		EnvVersionKeep: "9", EnvOperationRetention: "240h", EnvFailedLoginKeep: "30", EnvSelfBackupKeep: "3", EnvSelfBackupCopyDir: "/mnt/backup/lcm", EnvHostConfig: "/srv/host.json",
+		EnvVersionKeep: "9", EnvOperationRetention: "240h", EnvFailedLoginKeep: "30", EnvSelfBackupKeep: "3", EnvSelfBackupDir: "/mnt/backup/lcm", EnvHostConfig: "/srv/host.json",
 	}, "--git", "/usr/bin/git", "--alert-resource-labels", "a,b")
 	if err != nil {
 		t.Fatal(err)
@@ -248,7 +252,7 @@ func TestComponentSettings(t *testing.T) {
 	if c.LockTTL != 30*time.Minute || c.MonitorConcurrency != 2 || c.RunRetentionKeep != 5 || c.DeploymentKeep != 7 || c.PruneInterval != 10*time.Minute {
 		t.Errorf("values: %+v", c)
 	}
-	if c.VersionKeep != 9 || c.OperationRetention != 240*time.Hour || c.FailedLoginKeep != 30 || c.SelfBackupKeep != 3 || c.SelfBackupCopyDir != "/mnt/backup/lcm" {
+	if c.VersionKeep != 9 || c.OperationRetention != 240*time.Hour || c.FailedLoginKeep != 30 || c.SelfBackupKeep != 3 || c.SelfBackupDir != "/mnt/backup/lcm" || c.SelfBackupPath() != "/mnt/backup/lcm" {
 		t.Errorf("retention: %+v", c)
 	}
 
@@ -533,5 +537,15 @@ func TestEnvSecretReferencesCoverSettingsNotListedAnywhere(t *testing.T) {
 	merged := MergeSecretReferences(got, map[string][]string{"shared": {"LCM_OTHER_SECRET", "LCM_A_SECRET"}})
 	if !reflect.DeepEqual(merged["shared"], []string{"LCM_A_SECRET", "LCM_OTHER_SECRET", "LCM_SOMETHING_NEW_SECRET"}) {
 		t.Fatalf("merged = %v", merged)
+	}
+}
+
+func TestSelfBackupPathDefaultsToTheDataDirectory(t *testing.T) {
+	c, err := load(t, map[string]string{EnvDataDir: "/var/lib/lcm"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.SelfBackupDir != "" || c.SelfBackupPath() != "/var/lib/lcm/backups" {
+		t.Errorf("default = %q (set %q)", c.SelfBackupPath(), c.SelfBackupDir)
 	}
 }

@@ -116,7 +116,7 @@ func TestBootstrapWrapper(t *testing.T) {
 var deployPolicyParams = map[string]any{ //nolint:gosec // notifyTokenSecret is a secret name, not a value
 	"resource": "lcm", "repo": "https://github.com/ACaccel/LCM.git", "branch": "main",
 	"requireCI": true, "ciRepo": "ACaccel/LCM", "ciWorkflows": []any{"ci.yml"}, "healthTimeout": "3m",
-	"notifyTarget": "konata", "notifyUrl": "", "notifyTokenSecret": "",
+	"notifyTarget": "system", "notifyUrl": "", "notifyTokenSecret": "",
 }
 
 func TestDeployPolicyIsTheTemplateRendering(t *testing.T) {

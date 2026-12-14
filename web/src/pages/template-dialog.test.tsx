@@ -35,7 +35,7 @@ const template: Template = {
     { name: "repo", type: "string", description: "", required: true, prefill: "source.url" },
     { name: "branch", type: "string", description: "", required: false, default: "main", prefill: "source.branch" },
     { name: "windows", type: "windows", description: "", required: false, default: [{ start: "00:00", end: "24:00" }] },
-    { name: "notifyTarget", type: "string", description: "", required: false, default: "discord", enum: ["discord", "konata"] },
+    { name: "notifyTarget", type: "string", description: "", required: false, default: "system", enum: ["system", "discord", "konata", "none"] },
     { name: "notifySecret", type: "secret", description: "", required: false, default: "", visibleIf: { param: "notifyTarget", equals: "discord" } },
     { name: "notifyUrl", type: "string", description: "", required: false, default: "", visibleIf: { param: "notifyTarget", equals: "konata" } },
     { name: "notifyTokenSecret", type: "secret", description: "", required: false, default: "", visibleIf: { param: "notifyTarget", equals: "konata" } },
@@ -97,9 +97,10 @@ describe("TemplateDialog", () => {
     expect(screen.getByRole("list", { name: strings.templates.stepsLabel }).querySelector("[aria-current=step]")!.textContent).toContain(strings.templates.steps.pick);
     await user.click(screen.getByRole("button", { name: strings.templates.next }));
     expect(screen.getByRole("list", { name: strings.templates.stepsLabel }).querySelector("[aria-current=step]")!.textContent).toContain(strings.templates.steps.fill);
-    const target = screen.getByLabelText(/通知管道/) as HTMLSelectElement;
-    expect(target.value).toBe("discord");
-    expect(within(target).getByRole("option", { name: "konata 通知轉送" })).toBeTruthy();
+    // The destination is an explicit choice; the default is LCM's own notification channels.
+    const target = screen.getByLabelText(/通知目的地/) as HTMLSelectElement;
+    expect(target.value).toBe("system");
+    expect([...target.options].map((o) => o.textContent)).toEqual(["LCM 通知管道", "Webhook", "konata 通知轉送", "不通知"]);
 
     // The default window shows as a row; 24:00 shows as 00:00.
     const first = screen.getByRole("group", { name: "時段 1" });
@@ -107,7 +108,7 @@ describe("TemplateDialog", () => {
     expect((within(first).getByLabelText("結束") as HTMLInputElement).value).toBe("00:00");
 
     // Only the fields of the chosen notification target are shown.
-    expect(screen.getByLabelText(/Discord webhook/)).toBeTruthy();
+    expect(screen.queryByLabelText(/Webhook URL/)).toBeNull();
     expect(screen.queryByLabelText(/konata 通知路由/)).toBeNull();
     expect(screen.queryByLabelText(/konata 金鑰/)).toBeNull();
 
@@ -134,9 +135,10 @@ describe("TemplateDialog", () => {
     await user.clear(within(second).getByLabelText("結束"));
     await user.type(within(second).getByLabelText("結束"), "05:00");
     // A value typed for one target is not sent once another target is chosen.
-    await user.type(screen.getByLabelText(/Discord webhook/), "ops-hook");
+    await user.selectOptions(target, "discord");
+    await user.type(screen.getByLabelText(/Webhook URL/), "ops-hook");
     await user.selectOptions(target, "konata");
-    expect(screen.queryByLabelText(/Discord webhook/)).toBeNull();
+    expect(screen.queryByLabelText(/Webhook URL/)).toBeNull();
     await user.type(screen.getByLabelText(/konata 通知路由/), "http://127.0.0.1:4100/n");
     expect(screen.getByLabelText(/konata 金鑰/)).toBeTruthy();
     await user.clear(repo);
@@ -354,6 +356,7 @@ describe("TemplateDialog preview and deployment", () => {
     setup();
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: strings.templates.next }));
+    await user.selectOptions(await screen.findByLabelText(/通知目的地/), "discord");
     const field = (await screen.findByLabelText(strings.templates.params["notifySecret"] ?? "notifySecret")) as HTMLInputElement;
     await waitFor(() => {
       const list = document.getElementById(field.getAttribute("list") ?? "")!;

@@ -54,18 +54,7 @@ type BackupRecord struct {
 	Error       string
 	// PrunedAt is set when retention removed the set from disk.
 	PrunedAt time.Time
-	// CopyState is the outcome of the second copy of a self backup: empty
-	// when none was configured, CopyCopied or CopyFailed. CopyError says why
-	// a copy failed.
-	CopyState string
-	CopyError string
 }
-
-// States of the second copy of a self backup.
-const (
-	CopyCopied = "copied"
-	CopyFailed = "failed"
-)
 
 // Restorable reports whether the set can be restored: a finished backup
 // that retention has not removed.
@@ -170,7 +159,7 @@ func (c *Catalog) FinishBackup(ctx context.Context, id int64, outcome string, r 
 var ErrBackupNotFound = errors.New("catalog: backup not found")
 
 const backupColumns = `id, resource, kind, backup_id, started_at, finished_at, outcome, size, sources, manifest_sha256, skipped,
-	operation_id, actor_kind, actor_id, actor_name, run_id, error, pruned_at, copy_state, copy_error`
+	operation_id, actor_kind, actor_id, actor_name, run_id, error, pruned_at`
 
 func scanBackup(sc interface{ Scan(...any) error }) (BackupRecord, error) {
 	var (
@@ -182,7 +171,7 @@ func scanBackup(sc interface{ Scan(...any) error }) (BackupRecord, error) {
 		sources  string
 	)
 	if err := sc.Scan(&r.ID, &r.Resource, &r.Kind, &r.BackupID, &started, &finished, &r.Outcome, &r.Size, &sources, &r.ManifestSHA256,
-		&r.Skipped, &r.OperationID, &kind, &r.Actor.ID, &r.Actor.Name, &r.RunID, &r.Error, &pruned, &r.CopyState, &r.CopyError); err != nil {
+		&r.Skipped, &r.OperationID, &kind, &r.Actor.ID, &r.Actor.Name, &r.RunID, &r.Error, &pruned); err != nil {
 		return r, err
 	}
 	r.StartedAt = time.UnixMilli(started).UTC()
@@ -261,23 +250,6 @@ func (c *Catalog) LatestBackup(ctx context.Context, name string) (BackupRecord, 
 		return r, fmt.Errorf("catalog: read backup: %w", err)
 	}
 	return r, nil
-}
-
-// SetBackupCopy records the outcome of the second copy of the self backup
-// with the row id AddBackup returned.
-func (c *Catalog) SetBackupCopy(ctx context.Context, id int64, state, copyErr string) error {
-	if state != CopyCopied && state != CopyFailed {
-		return fmt.Errorf("catalog: invalid backup copy state %q", state)
-	}
-	err := c.db.Write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE backups SET copy_state = ?, copy_error = ? WHERE id = ? AND kind = 'self'`,
-			state, headCap(copyErr, maxBackupError), id)
-		return err
-	})
-	if err != nil {
-		return fmt.Errorf("catalog: record backup copy: %w", err)
-	}
-	return nil
 }
 
 // SelfBackups lists the records of LCM's own backups newest first, including

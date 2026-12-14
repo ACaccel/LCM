@@ -41,8 +41,8 @@ Server errors are printed as one line. A validation failure (422) lists each iss
 |---|---|
 | `lcm serve [flags]` | Run the HTTP server. Every setting of [operations.md](operations.md#configuration) has a flag of the same meaning; `lcm serve -h` lists them. A flag overrides its environment variable. |
 | `lcm admin set-password [--username admin] [--data-dir dir]` | Create the admin user or change its password. On a terminal it prompts twice without echo (minimum 8 characters); when stdin is piped it reads one line. |
-| `lcm admin backups [--data-dir dir] [--secrets-dir dir]` | List LCM's own backups in `<data dir>/backups` and in `LCM_SELF_BACKUP_COPY_DIR`: ID, time (UTC), size and `verified`, or `DAMAGED` with the reason when a file no longer matches its manifest. It reads files only. |
-| `lcm admin restore <backup-id\|path> [--data-dir dir] [--secrets-dir dir]` | Replace the database and secrets with those of a backup, with LCM stopped; run as root or as the `lcm` account. It refuses while a server runs, verifies the manifest, sets the current data aside in `<data dir>/pre-restore-<time>` and prints how to undo ([operations.md](operations.md#restore)). |
+| `lcm admin backups [--data-dir dir] [--secrets-dir dir] [--self-backup-dir dir]` | List LCM's own backups in the backup directory (`--self-backup-dir`, `LCM_SELF_BACKUP_DIR`, else `<data dir>/backups`; an explicit `--data-dir` ignores the environment's value): ID, time (UTC), size and `verified`, or `DAMAGED` with the reason when a file no longer matches its manifest. It reads files only. |
+| `lcm admin restore <backup-id\|path> [--data-dir dir] [--secrets-dir dir] [--self-backup-dir dir]` | Replace the database and secrets with those of a backup, with LCM stopped; run as root or as the `lcm` account. It refuses while a server runs, verifies the manifest, sets the current data aside in `<data dir>/pre-restore-<time>` and prints how to undo ([operations.md](operations.md#restore)). |
 | `lcm token create --name <name> [--scope admin\|ingest] [--data-dir dir]` | Create an API token and print it once on standard output. The default scope is `admin`; `ingest` tokens may only call the alert, heartbeat, webhook and security-event endpoints ([api.md](api.md#authentication)). |
 | `lcm token list [--data-dir dir]` | List tokens: ID, name, scope, created, last used, status (`active` or `revoked`). |
 | `lcm token revoke <id> [--data-dir dir]` | Revoke a token. |
@@ -141,7 +141,7 @@ Lists a system unit in `components.journal` of `host.json`, so the console can r
 
 ### host status
 
-`lcm host status` compares the installed host files with this build ([operations.md](operations.md#component-status)). It runs as any user and only reads; rendering the ingress site needs root.
+`lcm host status` compares the installed host files with this build ([operations.md](operations.md#component-status)). It runs as any user and only reads; rendering the ingress site needs root. Under the `deploy` component it also prints the units of `components.journal`, which the console may show as service output.
 
 ### host cert and host ingress
 

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/ACaccel/lcm/internal/store"
 	"github.com/ACaccel/lcm/internal/store/storetest"
@@ -255,4 +256,21 @@ func TestOpenExistingRefusesAnotherSchema(t *testing.T) {
 			t.Fatalf("database without an LCM schema: %v", err)
 		}
 	})
+}
+
+func TestMarkerKeepsItsFirstTime(t *testing.T) {
+	db := storetest.Open(t)
+	ctx := context.Background()
+	if _, ok, err := db.Marker(ctx, "m"); err != nil || ok {
+		t.Fatalf("unset marker = %v, %v", ok, err)
+	}
+	first := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+	for _, at := range []time.Time{first, first.Add(time.Hour)} {
+		if err := db.SetMarker(ctx, "m", at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, ok, err := db.Marker(ctx, "m"); err != nil || !ok || !got.Equal(first) {
+		t.Fatalf("marker = %v, %v, %v; want %v", got, ok, err, first)
+	}
 }

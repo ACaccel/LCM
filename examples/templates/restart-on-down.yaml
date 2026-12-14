@@ -4,9 +4,10 @@
 # service is not restarted forever. The time of the last restart lives in
 # this policy's state, so instantiate one policy per service.
 #
-# Every outcome ends in a notification: to the Discord webhook that
-# notifySecret names, or through the system notification channels (the
-# destinations of the LCM server configuration) while it is empty.
+# Every outcome ends in a notify step. notifyTarget chooses where it goes:
+# system (the notification channels of the LCM server configuration), discord
+# (the webhook that notifySecret names) or none. An empty notifySecret sends
+# nothing.
 #
 # The trigger takes its values when the template is instantiated; every
 # other node reads params.*.
@@ -19,6 +20,7 @@ spec:
     resource: my-service
     healthTimeout: 5m
     cooldown: 15m
+    notifyTarget: system
     notifySecret: ""
   nodes:
     - id: down
@@ -61,38 +63,63 @@ spec:
     - id: recovered
       type: notify
       props:
-        target: "{{ params.notifySecret == '' ? 'system' : 'discord' }}"
-        urlSecret: "{{ params.notifySecret }}"
+        target: "{{ params.notifyTarget == 'none' ? 'discord' : params.notifyTarget }}"
+        optional: true
+        urlSecret: "{{ params.notifyTarget == 'discord' ? params.notifySecret : '' }}"
         title: "{{ params.resource }}"
         message: "The service went down, was restarted and is healthy again."
     - id: still_down
       type: notify
       props:
-        target: "{{ params.notifySecret == '' ? 'system' : 'discord' }}"
-        urlSecret: "{{ params.notifySecret }}"
+        target: "{{ params.notifyTarget == 'none' ? 'discord' : params.notifyTarget }}"
+        optional: true
+        urlSecret: "{{ params.notifyTarget == 'discord' ? params.notifySecret : '' }}"
         title: "{{ params.resource }}"
         message: "The service went down and is still not healthy after a restart."
+      next: { out: [still_down_fail] }
+    - id: still_down_fail
+      type: flow.fail
+      props:
+        message: "The service did not become healthy within {{ params.healthTimeout }} after the restart."
     - id: gave_up
       type: notify
       props:
-        target: "{{ params.notifySecret == '' ? 'system' : 'discord' }}"
-        urlSecret: "{{ params.notifySecret }}"
+        target: "{{ params.notifyTarget == 'none' ? 'discord' : params.notifyTarget }}"
+        optional: true
+        urlSecret: "{{ params.notifyTarget == 'discord' ? params.notifySecret : '' }}"
         title: "{{ params.resource }}"
         message: "The service went down again within {{ params.cooldown }} of the last restart. It is not restarted again; check it by hand."
+      next: { out: [gave_up_fail] }
+    - id: gave_up_fail
+      type: flow.fail
+      props:
+        message: "The service went down again within {{ params.cooldown }} of the last restart and was not restarted."
     - id: restart_failed
       type: notify
       props:
-        target: "{{ params.notifySecret == '' ? 'system' : 'discord' }}"
-        urlSecret: "{{ params.notifySecret }}"
+        target: "{{ params.notifyTarget == 'none' ? 'discord' : params.notifyTarget }}"
+        optional: true
+        urlSecret: "{{ params.notifyTarget == 'discord' ? params.notifySecret : '' }}"
         title: "{{ params.resource }}"
         message: "The service went down and the restart failed: {{ nodes.restart.message }}"
+      next: { out: [restart_failed_fail] }
+    - id: restart_failed_fail
+      type: flow.fail
+      props:
+        message: "The restart failed: {{ nodes.restart.message }}"
     # Any other step failing (a condition that cannot be evaluated) stops
     # the run; say so.
     - id: failed
       type: notify
       props:
-        target: "{{ params.notifySecret == '' ? 'system' : 'discord' }}"
-        urlSecret: "{{ params.notifySecret }}"
+        target: "{{ params.notifyTarget == 'none' ? 'discord' : params.notifyTarget }}"
+        optional: true
+        urlSecret: "{{ params.notifyTarget == 'discord' ? params.notifySecret : '' }}"
         title: "{{ params.resource }}"
         message: "A step of the policy failed unexpectedly and the run stopped. Open the run in the console."
         status: failed
+      next: { out: [failed_stop] }
+    - id: failed_stop
+      type: flow.fail
+      props:
+        message: "A step of the policy failed unexpectedly."

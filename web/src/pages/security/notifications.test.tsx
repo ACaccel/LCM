@@ -222,17 +222,29 @@ describe("other notifications", () => {
     expect(row.destination).toBe(sec.notify.other.secret("Discord", "ops"));
     expect(row.muted).toBe(false);
   });
-  it("names the system channels for a system target and for a template that falls back to them", () => {
-    const direct = policyNotifications(policy("p", [{ id: "n", type: "notify", props: { target: "system" } }]).document as Doc).steps;
-    const rowDirect = notifyRow("p", false, direct);
-    expect(rowDirect.destination).toBe(sec.notify.other.destinations["system"]);
-    expect(rowDirect.muted).toBe(false);
-    const template = policyNotifications(
-      policy("t", [{ id: "n", type: "notify", props: { target: "{{ params.s == '' ? 'system' : 'discord' }}", urlSecret: "{{ params.s }}" } }], { s: "" }).document as Doc,
-    ).steps;
-    const rowTemplate = notifyRow("t", false, template);
-    expect(rowTemplate.destination).toBe(sec.notify.other.systemFallback);
-    expect(rowTemplate.muted).toBe(false);
+  it("states the real destination of a step, whether it is written out or chosen by a template parameter", () => {
+    const row = (name: string, props: Record<string, unknown>, params: Record<string, unknown> = {}) =>
+      notifyRow(name, false, policyNotifications(policy(name, [{ id: "n", type: "notify", props }], params).document as Doc).steps);
+    const direct = row("p", { target: "system" });
+    expect(direct.destination).toBe(sec.notify.other.destinations["system"]);
+    expect(direct.muted).toBe(false);
+    // The expressions the built-in templates use, over their notifyTarget and notifySecret parameters.
+    const props = {
+      target: "{{ params.notifyTarget == 'none' ? 'discord' : params.notifyTarget }}",
+      optional: true,
+      urlSecret: "{{ params.notifyTarget == 'discord' ? params.notifySecret : '' }}",
+    };
+    const system = row("t", props, { notifyTarget: "system", notifySecret: "" });
+    expect(system.destination).toBe(sec.notify.other.destinations["system"]);
+    expect(system.muted).toBe(false);
+    const webhook = row("t", props, { notifyTarget: "discord", notifySecret: "ops" });
+    expect(webhook.destination).toBe(sec.notify.other.secret("Discord", "ops"));
+    expect(webhook.muted).toBe(false);
+    for (const params of [{ notifyTarget: "none", notifySecret: "ignored" }, { notifyTarget: "discord", notifySecret: "" }]) {
+      const none = row("t", props, params);
+      expect(none.destination).toBe(sec.notify.other.none);
+      expect(none.muted).toBe(true);
+    }
   });
   it("lists deployed policies that have a notify step, links them and shows a missing destination in grey", async () => {
     const withNotify = policy("nightly", [{ id: "n", type: "notify", props: { target: "discord", urlSecret: "ops" } }]);

@@ -15,13 +15,9 @@ import (
 // the key, so a retry or a restart repeats the same message key and a relay
 // edits or drops it instead of posting twice.
 func (m *Manager) incident(n notice, at time.Time) security.Incident {
-	state := "firing"
-	if n.code == "health.up" {
-		state = "resolved"
-	}
 	return security.Incident{
 		ID: incidentID(n.key), MachineID: m.cfg.MachineID, Service: n.resource, Source: "lcm",
-		Fingerprint: security.SystemPrefix + n.code, State: state, Severity: n.severity, Summary: n.summary,
+		Fingerprint: security.SystemPrefix + policyCode, State: "firing", Severity: n.severity, Summary: n.summary,
 		OpenedAt: at, ObservedAt: at, UpdatedAt: at, Occurrences: 1, Revision: 1, Tier: security.TierImmediate,
 	}
 }
@@ -64,7 +60,7 @@ func (m *Manager) Deliver(ctx context.Context) error {
 		if expired || sendErr != nil {
 			outcome = audit.OutcomeError
 		}
-		if err := m.cfg.Audit.Record(ctx, "system.notify", row.n.key, outcome, map[string]any{"kind": string(row.n.kind), "code": row.n.code, "attempt": row.attempts + 1, "expired": expired}); err != nil {
+		if err := m.cfg.Audit.Record(ctx, "system.notify", row.n.key, outcome, map[string]any{"attempt": row.attempts + 1, "expired": expired}); err != nil {
 			return err
 		}
 		if err := m.cfg.DB.Write(ctx, func(tx *sql.Tx) error { return m.finish(ctx, tx, row, expired, sendErr, now) }); err != nil {
@@ -77,14 +73,12 @@ func (m *Manager) Deliver(ctx context.Context) error {
 func (m *Manager) nextDue(ctx context.Context) (dueRow, bool, error) {
 	var r dueRow
 	var created int64
-	var kind string
-	err := m.cfg.DB.Reader().QueryRowContext(ctx, `SELECT id, key, kind, severity, code, resource, summary, created_at, attempts
+	err := m.cfg.DB.Reader().QueryRowContext(ctx, `SELECT id, key, severity, resource, summary, created_at, attempts
 		FROM system_notices WHERE state = 'pending' AND next_at <= ? ORDER BY next_at, id LIMIT 1`, m.cfg.Clock.Now().UnixMilli()).
-		Scan(&r.id, &r.n.key, &kind, &r.n.severity, &r.n.code, &r.n.resource, &r.n.summary, &created, &r.attempts)
+		Scan(&r.id, &r.n.key, &r.n.severity, &r.n.resource, &r.n.summary, &created, &r.attempts)
 	if errors.Is(err, sql.ErrNoRows) {
 		return dueRow{}, false, nil
 	}
-	r.n.kind = Kind(kind)
 	r.created = time.UnixMilli(created).UTC()
 	return r, err == nil, err
 }
@@ -118,15 +112,11 @@ func (m *Manager) finish(ctx context.Context, tx *sql.Tx, r dueRow, expired bool
 }
 
 // Prune deletes delivered, expired and dropped notices older than the
-// retention, in a bounded batch, and the episodes of resources that are no
-// longer observed. Pending notices are never pruned.
+// retention, in a bounded batch. Pending notices are never pruned.
 func (m *Manager) Prune(ctx context.Context) error {
 	cutoff := m.cfg.Clock.Now().Add(-m.cfg.Retention).UnixMilli()
 	return m.cfg.DB.Write(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM system_notices WHERE id IN (SELECT id FROM system_notices WHERE state <> 'pending' AND created_at < ? LIMIT 1000)`, cutoff); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM system_health_episodes WHERE recovered = 1 AND resource NOT IN (SELECT resource FROM monitor_resources)`)
+		_, err := tx.ExecContext(ctx, `DELETE FROM system_notices WHERE id IN (SELECT id FROM system_notices WHERE state <> 'pending' AND created_at < ? LIMIT 1000)`, cutoff)
 		return err
 	})
 }
