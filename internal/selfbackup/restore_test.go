@@ -324,3 +324,83 @@ func TestRestoreAsRootHandsTheStagedFilesToTheDataDirectoryOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAgentCAIsBackedUpAndRestored(t *testing.T) {
+	f := newFixture(t, 7)
+	f.putCA("ca.pem", "ca certificate")
+	f.putCA("ca.key", "ca key")
+	made, err := f.b.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := filepath.Join(f.dir, made.BackupID)
+	for _, name := range []string{"ca.pem", "ca.key"} {
+		fi, err := os.Stat(filepath.Join(set, "agent-ca", name))
+		if err != nil || fi.Mode().Perm() != 0o600 {
+			t.Errorf("%s in the backup: %v %v", name, fi, err)
+		}
+	}
+	if fi, err := os.Stat(filepath.Join(set, "agent-ca")); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("agent-ca directory: %v %v", fi, err)
+	}
+	var withCA bool
+	for _, rec := range f.rec.rows {
+		for _, src := range rec.Sources {
+			withCA = withCA || src.Path == "agent-ca"
+		}
+	}
+	if !withCA {
+		t.Error("the backup record does not list the agent CA")
+	}
+
+	tg := newTarget(t, f)
+	tg.cfg.CADir = filepath.Join(tg.cfg.DataDir, "agent-ca")
+	if err := os.Mkdir(tg.cfg.CADir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tg.cfg.CADir, "ca.pem"), []byte("other ca"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := selfbackup.Restore(tg.cfg, made.BackupID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, filepath.Join(tg.cfg.CADir, "ca.key")); got != "ca key" {
+		t.Errorf("restored key %q", got)
+	}
+	if got := readFile(t, filepath.Join(tg.cfg.DataDir, "pre-restore-20261201T083000Z", "agent-ca", "ca.pem")); got != "other ca" {
+		t.Errorf("the replaced CA is not set aside: %q", got)
+	}
+	if !slices.Contains(res.Restored, tg.cfg.CADir) {
+		t.Errorf("restored %v", res.Restored)
+	}
+
+	// Restored into a data directory that has no CA yet.
+	empty := newTarget(t, f)
+	empty.cfg.CADir = filepath.Join(empty.cfg.DataDir, "agent-ca")
+	if _, err := selfbackup.Restore(empty.cfg, made.BackupID); err != nil || readFile(t, filepath.Join(empty.cfg.CADir, "ca.pem")) != "ca certificate" {
+		t.Fatalf("restore into a data directory without a CA: %v", err)
+	}
+}
+
+func TestRestoreLeavesTheCurrentAgentCAWhenTheBackupHasNone(t *testing.T) {
+	f := newFixture(t, 7)
+	made, err := f.b.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tg := newTarget(t, f)
+	tg.cfg.CADir = filepath.Join(tg.cfg.DataDir, "agent-ca")
+	if err := os.Mkdir(tg.cfg.CADir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tg.cfg.CADir, "ca.pem"), []byte("current ca"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := selfbackup.Restore(tg.cfg, made.BackupID); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, filepath.Join(tg.cfg.CADir, "ca.pem")); got != "current ca" {
+		t.Errorf("the CA of the host was replaced: %q", got)
+	}
+}

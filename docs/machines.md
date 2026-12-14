@@ -368,9 +368,11 @@ The console shows the same state, the join command and *Revoke…* on the machin
 
 The address in the command is LCM's address as the machine reaches it: `--server-url`, `LCM_AGENT_URL`, or the address the request came to ([Configuration](operations.md#components)). A loopback address is never taken from the request, because on the machine it would name the machine itself: an administrator who reaches LCM through an SSH tunnel passes the address explicitly.
 
+With the [agent channel](operations.md#agent-channel) (`LCM_AGENT_LISTEN`) the address is always `LCM_AGENT_URL`, `--server-url` may only repeat it, and the command also carries the pin of LCM's own CA, so remote machines need neither Tailscale nor a public certificate. The agent then trusts exactly that CA and no other.
+
 ### The agent
 
-- The agent observes with the same bounded probes as the local machine and pushes one report per interval to LCM over HTTPS: the snapshot, the device identity hash and the journal events of the selected units.
+- The agent observes with the same bounded probes as the local machine and pushes one report per interval to LCM over HTTPS (verified against the CA stored at join when LCM uses the agent channel): the snapshot, the device identity hash and the journal events of the selected units.
 - It runs as a dynamic unprivileged user that may read the journal. Its credential is readable by root only; systemd hands it to the service.
 - While LCM is unreachable it keeps observing into a buffer of 120 reports and retries with backoff from 5 seconds to 5 minutes. When the buffer is full the oldest report is dropped and counted. Journal events are read again from the last accepted position, so a dropped report loses no journal event that is still in the journal.
 - A refused credential (revoked, or the machine unmanaged) makes it retry every 5 minutes.

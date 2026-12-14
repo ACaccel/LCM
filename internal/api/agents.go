@@ -1,12 +1,15 @@
 package api
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -49,6 +52,63 @@ type AgentBinary struct {
 	Size    int64
 	ModTime time.Time
 	Content io.ReaderAt
+}
+
+// agentRoute is a route that remote machines call.
+type agentRoute struct {
+	method, path string
+	handler      http.HandlerFunc
+}
+
+// agentRoutes are the routes of remote machines: the join code, the
+// machine credential and the binary download. The main listener serves them
+// with the rest of the API, and the agent channel serves only these.
+func (s *Server) agentRoutes() []agentRoute {
+	const v1 = "/api/v1"
+	return []agentRoute{
+		{"POST", v1 + "/agent/join", s.handleAgentJoin},
+		{"POST", v1 + "/agent/report", s.requireAgent(s.handleAgentReport)},
+		{"POST", v1 + "/agent/security/events", s.requireAgent(s.handleAgentSecurityEvent)},
+		{"POST", v1 + "/agent/security/traffic", s.requireAgent(s.handleAgentSecurityTraffic)},
+		{"GET", v1 + "/agent/binary/{platform}", s.handleAgentBinary},
+	}
+}
+
+// channelKey marks a request that came in on the agent channel.
+type channelKey struct{}
+
+// channelInfo is what the agent channel changes for its requests: the
+// client is the direct peer, whatever forwarding headers say, and the
+// binary is served to the networks the operator named, or to everyone when
+// there are none.
+type channelInfo struct{ binaryNetworks []netip.Prefix }
+
+// AgentHandler is the handler of the agent channel: the agent routes of
+// the API behind the same middleware, and 404 for everything else. A
+// request is never forwarded by a proxy of ours, so the peer address is the
+// client address and X-Forwarded-For is ignored. binaryNetworks limits who
+// downloads the binary; empty allows every client, because the default
+// networks (the tailnet) describe the main listener only.
+func (s *Server) AgentHandler(binaryNetworks []netip.Prefix) http.Handler {
+	mux := http.NewServeMux()
+	methods := map[string][]string{}
+	for _, r := range s.agentRoutes() {
+		mux.HandleFunc(r.method+" "+r.path, r.handler)
+		methods[r.path] = append(methods[r.path], r.method)
+	}
+	for path, ms := range methods {
+		if contains(ms, "GET") {
+			ms = append(ms, "HEAD")
+		}
+		sort.Strings(ms)
+		mux.HandleFunc(path, methodNotAllowedHandler(strings.Join(ms, ", ")))
+	}
+	mux.HandleFunc("/", notFoundHandler)
+	h := s.chain(mux)
+	info := channelInfo{binaryNetworks: binaryNetworks}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), channelKey{}, info)))
+	})
 }
 
 // agentsAvailable answers 503 when the server has no enroller.
@@ -131,7 +191,11 @@ func (s *Server) handleCreateEnrollment(w http.ResponseWriter, r *http.Request) 
 	}
 	server, err := s.agentServerURL(r, req.ServerURL)
 	if err != nil {
-		s.fail(w, r, model.Issues{{Path: "serverUrl", Message: err.Error() + "; pass serverUrl or set LCM_AGENT_URL"}}, nil)
+		msg := err.Error()
+		if !errors.Is(err, errChannelURL) {
+			msg += "; pass serverUrl or set LCM_AGENT_URL"
+		}
+		s.fail(w, r, model.Issues{{Path: "serverUrl", Message: msg}}, nil)
 		return
 	}
 	bin, ok := s.binary(w, r)
@@ -143,7 +207,7 @@ func (s *Server) handleCreateEnrollment(w http.ResponseWriter, r *http.Request) 
 		s.fail(w, r, err, nil)
 		return
 	}
-	command, err := enroll.JoinCommand(server, bin.Platform, bin.SHA256, code, enroll.JoinOptions{Security: req.Security})
+	command, err := enroll.JoinCommand(server, bin.Platform, bin.SHA256, code, enroll.JoinOptions{Security: req.Security, CAHash: s.agentCAHash})
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -154,14 +218,32 @@ func (s *Server) handleCreateEnrollment(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-// agentServerURL picks the address a joining machine reaches LCM at:
-// the request's choice, then LCM_AGENT_URL, then the address this request
-// came to. The scheme is https when the request is TLS or a trusted proxy
+// errChannelURL marks a serverUrl the agent channel cannot serve.
+var errChannelURL = errors.New("the agent channel is on")
+
+// agentServerURL picks the address a joining machine reaches LCM at.
+// With the agent channel on it is always LCM_AGENT_URL, the address of the
+// channel: the command carries the pin of the channel's CA, which no other
+// address presents, so a serverUrl is accepted only when it names the same
+// address. Otherwise it is the request's choice, then LCM_AGENT_URL, then
+// the address this request came to. The scheme is https when the request is TLS or a trusted proxy
 // says so. A loopback address is never taken from the request: it would
 // name the joining machine itself, where a local user could answer in
 // LCM's place and receive the code (an administrator who reaches LCM
 // through an SSH tunnel sends such a request).
 func (s *Server) agentServerURL(r *http.Request, requested string) (*url.URL, error) {
+	if s.agentCAHash != "" {
+		channel, err := enroll.ParseServerURL(s.agentURL)
+		if err != nil {
+			return nil, err
+		}
+		if requested != "" {
+			if u, err := enroll.ParseServerURL(requested); err != nil || u.String() != channel.String() {
+				return nil, fmt.Errorf("%w, so machines join at %s (LCM_AGENT_URL); leave serverUrl out or pass that address", errChannelURL, channel)
+			}
+		}
+		return channel, nil
+	}
 	switch {
 	case requested != "":
 		return enroll.ParseServerURL(requested)
@@ -432,7 +514,7 @@ func (s *Server) handleAgentSecurityTraffic(w http.ResponseWriter, r *http.Reque
 // command checks the SHA-256 it was given before running the file.
 func (s *Server) handleAgentBinary(w http.ResponseWriter, r *http.Request) {
 	client, err := netip.ParseAddr(s.clientIP(r))
-	if err != nil || !s.agentNetwork(client) {
+	if err != nil || !s.agentNetwork(r, client) {
 		writeError(w, http.StatusForbidden, codeForbidden, "the binary is served to the agent networks only", nil)
 		return
 	}
@@ -464,9 +546,18 @@ func (s *Server) binary(w http.ResponseWriter, r *http.Request) (*AgentBinary, b
 	return bin, true
 }
 
-func (s *Server) agentNetwork(a netip.Addr) bool {
+// agentNetwork reports whether a may download the binary. On the agent
+// channel that is every client unless the operator named networks.
+func (s *Server) agentNetwork(r *http.Request, a netip.Addr) bool {
 	a = a.Unmap()
-	for _, p := range s.agentNetworks {
+	networks := s.agentNetworks
+	if ch, ok := r.Context().Value(channelKey{}).(channelInfo); ok {
+		if len(ch.binaryNetworks) == 0 {
+			return true
+		}
+		networks = ch.binaryNetworks
+	}
+	for _, p := range networks {
 		if p.Contains(a) {
 			return true
 		}

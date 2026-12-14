@@ -10,7 +10,7 @@ Examples use `example.org` as the domain, `<svc>` as a managed service and `alic
 
 | What | Where | How it moves |
 |---|---|---|
-| LCM state, secrets, calendars | `/var/lib/lcm/{lcm.db,secrets,calendars}` | Copy from the stopped controller. The daily self backup in `/var/lib/lcm/backups` is the fallback |
+| LCM state, secrets, calendars, agent CA | `/var/lib/lcm/{lcm.db,secrets,calendars}` and `agent-ca` when the [agent channel](operations.md#agent-channel) is on | Copy from the stopped controller. The daily self backup in `/var/lib/lcm/backups` is the fallback |
 | Host configuration | `/etc/lcm/host.json` | Copy, then review: operator, toolchain paths, ports and `ingress.listen` addresses are host specific |
 | Server settings, connections file | `/etc/lcm/lcm.env`, the file named by `LCM_CONNECTIONS_FILE` | Copy the settings you changed by hand. The connections file stays root-owned in root-owned directories ([resources.md](resources.md#connections)) |
 | Service secrets | `/etc/<svc>/env`, `<instance>.env`, `backup.env` | Copy by hand as root (root:`<svc>` 0640; `backup.env` root:root 0600). They are not in any backup set |
@@ -57,7 +57,7 @@ The numbering is continuous across the groups below; "step 5" always means the s
    ```
 
    The new host has no backup directory yet, and `tar` would create the missing `<svc>` directory with mode 0755, which the helper refuses (`must be accessible by root only`). `install -d` creates both as root 0700, the mode `host apply` requires of an existing `backup.dir`. Afterwards the set directory must be root 0700 with root 0600 files and an unchanged `manifest.json`.
-5. Stop LCM with `sudo systemctl stop lcm.service`. Copy `lcm.db` with any `-wal` and `-shm` files (a clean stop leaves none), `secrets/` and `calendars/` with `tar --numeric-owner` or `rsync` to a root-only (0700) staging directory on the new host. Do not restart the old LCM: this is the rollback point.
+5. Stop LCM with `sudo systemctl stop lcm.service`. Copy `lcm.db` with any `-wal` and `-shm` files (a clean stop leaves none), `secrets/`, `calendars/` and `agent-ca/` (when it exists) with `tar --numeric-owner` or `rsync` to a root-only (0700) staging directory on the new host. Do not restart the old LCM: this is the rollback point.
 
 ### New host: install
 
@@ -72,7 +72,7 @@ The numbering is continuous across the groups below; "step 5" always means the s
 
 7. Restore LCM's state:
    1. Stop `lcm.service`.
-   2. Replace `lcm.db` (removing stale `-wal` and `-shm` files), `secrets/` and `calendars/` from the staging directory.
+   2. Replace `lcm.db` (removing stale `-wal` and `-shm` files), `secrets/`, `calendars/` and `agent-ca/` from the staging directory.
    3. Set the owner to the new host's `lcm` account with `chown -R lcm:lcm`. User IDs differ between hosts, so do not extract with `--same-owner`. Use modes 0600 for files and 0700 for directories.
    4. Start LCM.
 

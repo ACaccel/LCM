@@ -1190,7 +1190,10 @@ export interface paths {
          *     here. An open code of the machine is cancelled; while the machine has an active
          *     credential the request is 409 `precondition_failed` (revoke it first). The command names
          *     `serverUrl` (else `LCM_AGENT_URL`, else the address of this request; https, or http on a
-         *     loopback address) and the SHA-256 of the binary it downloads.
+         *     loopback address) and the SHA-256 of the binary it downloads. With the agent channel on
+         *     (`LCM_AGENT_LISTEN`), the server is always `LCM_AGENT_URL`, a `serverUrl` naming another
+         *     address is 422 `validation_failed`, and the command also carries the pin of LCM's agent CA
+         *     (`--ca-cert-hash`) that the machine verifies the channel with.
          */
         post: operations["createEnrollment"];
         delete?: never;
@@ -2803,7 +2806,7 @@ export interface components {
             }[];
         };
         EnrollmentRequest: {
-            /** @description https://host[:port] the machine reaches LCM at; http only for a loopback address. */
+            /** @description https://host[:port] the machine reaches LCM at; http only for a loopback address. With the agent channel on, omit it or pass `LCM_AGENT_URL`. */
             serverUrl?: string;
             /** @description Install the security component on the machine (adds `--security`). */
             security?: boolean;

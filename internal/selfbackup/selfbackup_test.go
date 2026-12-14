@@ -52,6 +52,7 @@ type fixture struct {
 	rec     *recorder
 	dir     string
 	secrets string
+	ca      string
 	b       *selfbackup.Backuper
 	audit   *audit.Log
 }
@@ -60,15 +61,26 @@ func newFixture(t *testing.T, keep int) *fixture {
 	t.Helper()
 	f := &fixture{t: t, db: storetest.Open(t), clk: clock.NewFake(time.Date(2026, 11, 10, 3, 0, 0, 0, time.UTC)), rec: &recorder{}}
 	root := t.TempDir()
-	f.dir, f.secrets = filepath.Join(root, "backups"), filepath.Join(root, "secrets")
+	f.dir, f.secrets, f.ca = filepath.Join(root, "backups"), filepath.Join(root, "secrets"), filepath.Join(root, "agent-ca")
 	f.audit = audit.New(f.db, audit.WithClock(f.clk.Now))
 	var err error
-	f.b, err = selfbackup.New(selfbackup.Config{DB: f.db, Dir: f.dir, SecretsDir: f.secrets, Keep: keep,
+	f.b, err = selfbackup.New(selfbackup.Config{DB: f.db, Dir: f.dir, SecretsDir: f.secrets, CADir: f.ca, Keep: keep,
 		Recorder: f.rec, Audit: f.audit, Clock: f.clk})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return f
+}
+
+// putCA writes a file of the agent CA directory.
+func (f *fixture) putCA(name, data string) {
+	f.t.Helper()
+	if err := os.MkdirAll(f.ca, 0o700); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.ca, name), []byte(data), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 func (f *fixture) put(rel, data string, perm os.FileMode) {

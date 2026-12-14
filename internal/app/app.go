@@ -12,11 +12,13 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/ACaccel/lcm/internal/agentca"
 	"github.com/ACaccel/lcm/internal/api"
 	"github.com/ACaccel/lcm/internal/audit"
 	"github.com/ACaccel/lcm/internal/auth"
@@ -231,6 +233,12 @@ type App struct {
 	log      *slog.Logger
 	listener net.Listener
 	server   *http.Server
+	// The agent channel exists only when LCM_AGENT_LISTEN is set: its own
+	// listener and server, and the CA that signs the server certificate.
+	agentListener net.Listener
+	agentServer   *http.Server
+	agentCA       *agentca.CA
+	agentTLS      *agentca.Server
 	// pprofListener and pprofServer exist only when profiling is enabled.
 	pprofListener net.Listener
 	pprofServer   *http.Server
@@ -319,6 +327,14 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err er
 	// runs or touches services.
 	if a.listener, err = net.Listen("tcp", cfg.Listen); err != nil {
 		return nil, fmt.Errorf("listen: %w", err)
+	}
+
+	if cfg.AgentListen != "" {
+		// The CA is opened before anything else is built, so a CA that
+		// cannot be used stops the start with its own message.
+		if err = a.openAgentChannel(); err != nil {
+			return nil, err
+		}
 	}
 
 	if cfg.PprofListen != "" {
@@ -477,7 +493,7 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err er
 	ready("catalog", "work", workDir)
 	if cfg.SelfBackupKeep > 0 {
 		if a.SelfBackup, err = selfbackup.New(selfbackup.Config{
-			DB: a.DB, Dir: cfg.SelfBackupPath(), DirMustExist: cfg.SelfBackupDir != "", SecretsDir: cfg.SecretsPath(), Keep: cfg.SelfBackupKeep,
+			DB: a.DB, Dir: cfg.SelfBackupPath(), DirMustExist: cfg.SelfBackupDir != "", SecretsDir: cfg.SecretsPath(), CADir: cfg.AgentCAPath(), Keep: cfg.SelfBackupKeep,
 			Recorder: a.Catalog, Audit: a.Audit, Clock: clk, Log: log.With("component", "selfbackup"),
 		}); err != nil {
 			return nil, err
@@ -662,7 +678,7 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err er
 	a.api = api.New(api.Deps{
 		SecretAdmin:    secretAdmin,
 		TrustedProxies: proxies,
-		Agents:         a.Agents, AgentBinary: agentBinary, AgentURL: cfg.AgentURL, AgentNetworks: agentNetworks,
+		Agents:         a.Agents, AgentBinary: agentBinary, AgentURL: cfg.AgentURL, AgentNetworks: agentNetworks, AgentCAHash: a.agentCAHash(),
 		Build:         buildinfo.Info{Version: buildinfo.Get().Version, Commit: commit},
 		Machines:      a.Machines,
 		Connections:   a.Connections,
@@ -701,7 +717,82 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err er
 	// Event streams never go idle on their own, so a graceful shutdown would
 	// wait for them until its timeout; closing the hub ends them at once.
 	a.server.RegisterOnShutdown(a.Events.Close)
+	if a.agentListener != nil {
+		// The default networks (the tailnet) describe the main listener
+		// only: on the channel the binary goes to every client unless the
+		// operator named networks.
+		var binaryNetworks []netip.Prefix
+		if cfg.AgentNetworksSet {
+			binaryNetworks = agentNetworks
+		}
+		a.agentServer = &http.Server{
+			Handler:           a.api.AgentHandler(binaryNetworks),
+			TLSConfig:         a.agentTLS.TLSConfig(),
+			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       30 * time.Second,
+			WriteTimeout:      60 * time.Second,
+			IdleTimeout:       120 * time.Second,
+			ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelError),
+		}
+	}
 	return a, nil
+}
+
+// openAgentChannel opens the CA, issues the first server certificate for the
+// host of LCM_AGENT_URL and binds the channel's address.
+func (a *App) openAgentChannel() error {
+	cfg := a.Config
+	u, err := enroll.ParseServerURL(cfg.AgentURL)
+	if err != nil {
+		return fmt.Errorf("invalid configuration: agent url: %w", err)
+	}
+	if a.agentCA, err = agentca.Open(cfg.AgentCAPath(), a.Clock); err != nil {
+		return err
+	}
+	if a.agentTLS, err = agentca.NewServer(a.agentCA, u.Hostname()); err != nil {
+		return err
+	}
+	if a.agentListener, err = net.Listen("tcp", cfg.AgentListen); err != nil {
+		return fmt.Errorf("agent listen: %w", err)
+	}
+	a.log.Info("agent channel ready", "listen", a.agentListener.Addr().String(), "url", cfg.AgentURL,
+		"ca_pin", a.agentCA.Pin(), "server_certificate_until", a.agentTLS.NotAfter().UTC().Format(time.DateOnly))
+	return nil
+}
+
+// agentCAHash is the pin join commands carry; empty without the channel.
+func (a *App) agentCAHash() string {
+	if a.agentCA == nil {
+		return ""
+	}
+	return a.agentCA.Pin()
+}
+
+// AgentHandler returns the handler of the agent channel, or nil when it is
+// off, for tests that drive it without a TLS listener.
+func (a *App) AgentHandler() http.Handler {
+	if a.agentServer == nil {
+		return nil
+	}
+	return a.agentServer.Handler
+}
+
+// AgentAddr returns the bound address of the agent channel, or nil when it
+// is off.
+func (a *App) AgentAddr() net.Addr {
+	if a.agentListener == nil {
+		return nil
+	}
+	return a.agentListener.Addr()
+}
+
+// AgentCAPEM is the CA certificate of the agent channel in PEM form, or nil
+// when it is off.
+func (a *App) AgentCAPEM() []byte {
+	if a.agentCA == nil {
+		return nil
+	}
+	return a.agentCA.CertPEM()
 }
 
 // Handler returns the HTTP handler of the whole server (API and web console),
@@ -850,6 +941,24 @@ func (a *App) Run(ctx context.Context) error {
 
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- a.server.Serve(a.listener) }()
+	// A nil channel never fires: without the agent channel nothing is waited for.
+	var agentServeErr chan error
+	if a.agentServer != nil {
+		agentServeErr = make(chan error, 1)
+		go func() { agentServeErr <- a.agentServer.ServeTLS(a.agentListener, "", "") }()
+		spawn("agent certificate", func() {
+			every(runCtx, a.Clock, agentCertificateCheck, nil, func(context.Context) {
+				renewed, err := a.agentTLS.Renew()
+				switch {
+				case err != nil:
+					a.log.Error("renew the agent channel certificate failed", "error", err)
+				case renewed:
+					a.log.Info("agent channel certificate renewed", "until", a.agentTLS.NotAfter().UTC().Format(time.DateOnly))
+				}
+			})
+		})
+		a.log.Info("agent channel started", "addr", a.agentListener.Addr().String())
+	}
 	if a.pprofServer != nil {
 		spawn("pprof", func() {
 			if err := a.pprofServer.Serve(a.pprofListener); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -864,16 +973,27 @@ func (a *App) Run(ctx context.Context) error {
 	select {
 	case err := <-serveErr:
 		result = fmt.Errorf("serve: %w", err)
+	case err := <-agentServeErr:
+		result = fmt.Errorf("serve the agent channel: %w", err)
 	case <-runCtx.Done():
 		a.log.Info("shutting down", "timeout", shutdownTimeout)
 		shutdownCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 		defer stop()
+		if a.agentServer != nil {
+			if err := a.agentServer.Shutdown(shutdownCtx); err != nil {
+				_ = a.agentServer.Close()
+				result = fmt.Errorf("shutdown the agent channel: %w", err)
+			}
+		}
 		if err := a.server.Shutdown(shutdownCtx); err != nil {
 			_ = a.server.Close()
-			result = fmt.Errorf("shutdown: %w", err)
+			result = errors.Join(result, fmt.Errorf("shutdown: %w", err))
 		} else if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
-			result = fmt.Errorf("serve: %w", err)
+			result = errors.Join(result, fmt.Errorf("serve: %w", err))
 		}
+	}
+	if a.agentServer != nil {
+		_ = a.agentServer.Close()
 	}
 
 	if a.pprofServer != nil {
@@ -903,6 +1023,12 @@ func (a *App) Close(ctx context.Context) error {
 			if err := a.server.Close(); err != nil {
 				errs = append(errs, fmt.Errorf("close http server: %w", err))
 			}
+		}
+		if a.agentServer != nil {
+			_ = a.agentServer.Close()
+		}
+		if a.agentListener != nil {
+			_ = a.agentListener.Close()
 		}
 		if a.pprofServer != nil {
 			_ = a.pprofServer.Close()

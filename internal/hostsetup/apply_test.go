@@ -267,7 +267,7 @@ func TestRefusedBeforeAnyWrite(t *testing.T) {
 		{"http repository", func(th *testHost) { th.cfg.Repository = "http://example.com/x.git"; th.writeConfig(th.cfg) }, "repository must be an https URL"},
 		{"credentials in repository", func(th *testHost) { th.cfg.Repository = "https://u:p@example.com/x.git"; th.writeConfig(th.cfg) }, "repository must be an https URL"},
 		{"relative toolchain", func(th *testHost) { th.cfg.Toolchains.Go = "go"; th.writeConfig(th.cfg) }, "toolchains.go must be an absolute"},
-		{"port", func(th *testHost) { th.cfg.Tailscale.Port = 0; th.writeConfig(th.cfg) }, "tailscale.port must be between"},
+		{"port", func(th *testHost) { th.cfg.Tailscale = &Tailscale{Port: 0}; th.writeConfig(th.cfg) }, "tailscale.port must be between"},
 		{"machine id", func(th *testHost) {
 			th.cfg.Components.Security = &Security{MachineID: "../x"}
 			th.writeConfig(th.cfg)

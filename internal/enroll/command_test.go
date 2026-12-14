@@ -91,6 +91,47 @@ func TestJoinCommand(t *testing.T) {
 	}
 }
 
+func TestJoinCommandWithCAPin(t *testing.T) {
+	sha := strings.Repeat("ab", 32)
+	pin := "sha256:" + strings.Repeat("cd", 32)
+	u, _ := url.Parse("https://lcm.example.org:7950")
+	line, err := enroll.JoinCommand(u, "linux-amd64", sha, testCode, enroll.JoinOptions{CAHash: pin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`curl -q -fsS --proto =https --insecure -o "$d/lcm" https://lcm.example.org:7950/api/v1/agent/binary/linux-amd64 </dev/null; `,
+		`"$d/lcm" host join --server https://lcm.example.org:7950 --ca-cert-hash ` + pin + `'`,
+	} {
+		if !strings.Contains(line, want) {
+			t.Errorf("command lacks %q:\n%s", want, line)
+		}
+	}
+	// --insecure belongs to the download only, whose request carries no code.
+	if i := strings.Index(line, " | sudo sh -c '"); strings.Contains(line[i:], testCode) || strings.Count(line, "--insecure") != 1 {
+		t.Errorf("the code or the flag is misplaced: %s", line)
+	}
+	if sh, err := exec.LookPath("sh"); err == nil {
+		//nolint:gosec // sh -n only parses the rendered command, it runs nothing
+		if out, err := exec.CommandContext(t.Context(), sh, "-n", "-c", line).CombinedOutput(); err != nil {
+			t.Fatalf("sh -n: %v: %s", err, out)
+		}
+	}
+	plain, _ := url.Parse("http://127.0.0.1:7950")
+	for name, call := range map[string]func() (string, error){
+		"malformed": func() (string, error) {
+			return enroll.JoinCommand(u, "linux-amd64", sha, testCode, enroll.JoinOptions{CAHash: "sha256:abc'; id"})
+		},
+		"plain http": func() (string, error) {
+			return enroll.JoinCommand(plain, "linux-amd64", sha, testCode, enroll.JoinOptions{CAHash: pin})
+		},
+	} {
+		if line, err := call(); err == nil {
+			t.Errorf("%s: rendered %s", name, line)
+		}
+	}
+}
+
 func TestPlatform(t *testing.T) {
 	if enroll.Platform("linux", "amd64") != "linux-amd64" || enroll.Platform("darwin", "arm64") != "" {
 		t.Fatal("platform names")

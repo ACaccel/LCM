@@ -266,7 +266,7 @@ func (c Config) checkPort(at string, port int, ports map[int]string) error {
 	switch {
 	case port < 1024 || port > 65535:
 		return fmt.Errorf("%s.port must be between 1024 and 65535 (got %d)", at, port)
-	case port == ServePort || port == c.Tailscale.Port:
+	case c.ownsPort(port):
 		return fmt.Errorf("%s.port %d is LCM's own", at, port)
 	case dup:
 		return fmt.Errorf("%s.port %d is also the port of %s", at, port, other)

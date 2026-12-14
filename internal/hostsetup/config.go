@@ -31,7 +31,10 @@ type Config struct {
 	Operator   string     `json:"operator"`
 	Repository string     `json:"repository"`
 	Toolchains Toolchains `json:"toolchains"`
-	Tailscale  Tailscale  `json:"tailscale"`
+	// Tailscale publishes LCM on the tailnet. Nil (null or absent) installs
+	// no tailnet proxy: LCM then stays on 127.0.0.1 and reaching it is the
+	// operator's job.
+	Tailscale  *Tailscale `json:"tailscale,omitempty"`
 	Components Components `json:"components"`
 	// Runtimes are the named execution environments that managed services
 	// may use, by name, with the directory host setup copies to
@@ -119,6 +122,12 @@ type Tailscale struct {
 	Port int `json:"port"`
 }
 
+// ownsPort reports whether port is one of LCM's own listening ports: the
+// local console and, when configured, the tailnet proxy.
+func (c Config) ownsPort(port int) bool {
+	return port == ServePort || (c.Tailscale != nil && port == c.Tailscale.Port)
+}
+
 // Components selects the optional host components. Turning one off never
 // removes it, except the security component with "host apply --remove".
 type Components struct {
@@ -178,7 +187,7 @@ func (c Config) Validate() error {
 			errs = append(errs, fmt.Errorf("%s must be an absolute, clean directory path (got %q)", tc.name, tc.dir))
 		}
 	}
-	if c.Tailscale.Port < 1 || c.Tailscale.Port > 65535 {
+	if c.Tailscale != nil && (c.Tailscale.Port < 1 || c.Tailscale.Port > 65535) {
 		errs = append(errs, fmt.Errorf("tailscale.port must be between 1 and 65535 (got %d)", c.Tailscale.Port))
 	}
 	if len(c.Components.LegacySecurityHost) > 0 && string(c.Components.LegacySecurityHost) != "null" {

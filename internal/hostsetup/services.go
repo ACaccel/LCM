@@ -212,7 +212,7 @@ func (c Config) validateDeploy() []error {
 			errs = append(errs, fmt.Errorf("%s.port is required unless the service only publishes static content (route.static %s) or has instances", at, ServicePublishDir(name)))
 		case g.Port < 1024 || g.Port > 65535:
 			errs = append(errs, fmt.Errorf("%s.port must be between 1024 and 65535 (got %d)", at, g.Port))
-		case g.Port == ServePort || g.Port == c.Tailscale.Port:
+		case c.ownsPort(g.Port):
 			errs = append(errs, fmt.Errorf("%s.port %d is LCM's own", at, g.Port))
 		case dup:
 			errs = append(errs, fmt.Errorf("%s.port %d is also the port of %s", at, g.Port, other))

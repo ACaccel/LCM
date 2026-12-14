@@ -244,6 +244,7 @@ lcm ALL=(root) NOPASSWD: LCM_UNITS
 [遠端機器](machines.md#遠端機器)主動推送給 LCM；LCM 從不連進這些機器，agent 也不接受指令。
 
 - 加入指令帶有 agent 執行檔的 SHA-256，下載的檔案在執行前就會被核對。LCM 只把執行檔提供給 `LCM_AGENT_NETWORKS`（tailnet），且從不經由公開的 ingress 站台提供。
+- 使用 [agent channel](operations.md#agent-channel) 時，第二個 TLS 監聽只提供 agent 路由，憑證來自 LCM 自己的 CA，加入指令以公開金鑰雜湊釘選它。那裡的用戶端位址是直接連線的對端，轉送標頭一律不信任，`LCM_AGENT_NETWORKS` 只在明確設定時才過濾。CA 金鑰放在資料目錄（0600），屬於自動備份的一部分；驗證每份報告的是機器的憑證，而不是用戶端憑證。
 - 加入代號是隨機值（256 位元），只存雜湊，效期一小時且只能用一次。換到的憑證同樣只存雜湊。錯誤的代號依用戶端位址限流。
 - 機器憑證只在 `/agent/*` 路由有效，API token 與 session 在這些路由一律無效，所以機器無法讀取或變更其他任何東西。每份報告與資安事件所屬的機器都取自憑證，不取自內容。
 - 在機器上，憑證只有 root 能讀；systemd 把它交給以無 capability 動態使用者執行的 agent。機器授予的項目（`monitor`、`security`）由 root 加入指令寫進 root 擁有的檔案，LCM 與文件都無法擴大。
@@ -290,6 +291,11 @@ lcm ALL=(root) NOPASSWD: LCM_UNITS
 - 決策：`lcm admin restore` 在伺服器停止時，於主機上取代資料庫與機密；沒有對應的 API 或 console 操作（[operations.md](operations.md#還原)）。
 - 原因：執行中的伺服器無法取代它開著的資料庫，而且任何 session 都能啟動的還原，會讓被竊取的 session 回溯稽核日誌與憑證。
 - 否決的替代方案：透過 API 還原再重新啟動。Console 改為顯示備份的狀態與要執行的指令。
+
+**遠端機器釘選 LCM 自己的 CA。**
+- 決策：設定 `LCM_AGENT_LISTEN` 時，agent channel 出示的憑證來自 LCM 在資料目錄建立的 CA，加入指令帶有該 CA 公開金鑰的 SHA-256（`--ca-cert-hash`，做法與 `kubeadm join` 相同）。之後每台機器用自己的 bearer 憑證在這個 channel 上驗證身分（[operations.md](operations.md#agent-channel)）。
+- 原因：遠端機器不需要 Tailscale 或公開 CA 簽發的憑證就能加入，而且第一次連線就已經過驗證，所以代號與憑證不會送到冒充者手上。
+- 否決：要求每台機器都使用 Tailscale 或公開憑證，以及目前先不做的用戶端憑證：它在已經能立即撤銷的憑證旁邊，又多了簽發與撤銷憑證的負擔。
 
 **通知目的地來自主機。**
 - 決策：投遞會把每個到期的通知至少一次送往所有已設定的管道（Konata、webhook）。目的地與憑證來自主機的環境變數與 secret，不來自主控台或文件（[security.md](security.md#通知管道)）。

@@ -72,7 +72,12 @@ type Deps struct {
 	// AgentURL is the address join commands name; empty takes the address
 	// of the request that creates the enrollment.
 	AgentURL string
-	// AgentNetworks are the client networks the binary is served to.
+	// AgentCAHash is the pin of the agent channel's CA, "sha256:<hex>";
+	// empty when the channel is off. Join commands then always name
+	// AgentURL and carry the pin.
+	AgentCAHash string
+	// AgentNetworks are the client networks the binary is served to on the
+	// main listener.
 	AgentNetworks []netip.Prefix
 	// Build is the server's own build, compared with each agent's.
 	Build   buildinfo.Info
@@ -173,6 +178,7 @@ type Server struct {
 	agents        *enroll.Enroller
 	agentBinary   func() (*AgentBinary, error)
 	agentURL      string
+	agentCAHash   string
 	agentNetworks []netip.Prefix
 	build         buildinfo.Info
 	joinLimiter   *failureLimiter
@@ -237,7 +243,7 @@ func New(d Deps) *Server {
 		connections: d.Connections,
 		hostStatus:  d.HostStatus,
 		onboardHost: d.Onboarding,
-		agents:      d.Agents, agentBinary: d.AgentBinary, agentURL: d.AgentURL, agentNetworks: d.AgentNetworks, build: d.Build,
+		agents:      d.Agents, agentBinary: d.AgentBinary, agentURL: d.AgentURL, agentCAHash: d.AgentCAHash, agentNetworks: d.AgentNetworks, build: d.Build,
 		security:     d.Security,
 		securityHost: d.SecurityHost,
 		sysNotify:    d.SystemNotify,
@@ -300,7 +306,11 @@ func New(d Deps) *Server {
 
 // Handler returns the full handler chain.
 func (s *Server) Handler() http.Handler {
-	h := s.routes()
+	return s.chain(s.routes())
+}
+
+// chain wraps routes in the middleware every listener shares.
+func (s *Server) chain(h http.Handler) http.Handler {
 	h = s.authenticate(h)
 	h = s.crossOrigin(h)
 	h = s.recoverPanic(h)

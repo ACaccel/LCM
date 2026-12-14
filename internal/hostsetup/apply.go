@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -53,7 +54,7 @@ const healthWait = 60 * time.Second
 // requiredTools are the programs apply runs, followed by those that
 // self-install and self-deploy run later as root and as lcm.
 var requiredTools = []string{
-	"getent", "useradd", "visudo", "systemctl", "systemd-analyze", "git", "tailscale", "sh",
+	"getent", "useradd", "visudo", "systemctl", "systemd-analyze", "git", "sh",
 	"systemd-run", "setpriv", "curl", "flock", "timeout", "stat", "make",
 }
 
@@ -190,8 +191,10 @@ func Apply(ctx context.Context, h Host, o Options) (Result, error) {
 		{ComponentSecurity, a.securityComponent},
 		{"admin password", a.adminPassword},
 		{"token", a.token},
-		{"tailscale serve", a.tailscaleServe},
 	}...)
+	if a.cfg.Tailscale != nil {
+		steps = append(steps, namedStep{"tailscale serve", a.tailscaleServe})
+	}
 	if a.downgrade != "" {
 		_, _ = fmt.Fprintf(o.Out, "warning: %s\n", a.downgrade)
 	}
@@ -203,8 +206,11 @@ func Apply(ctx context.Context, h Host, o Options) (Result, error) {
 		s.finish()
 	}
 	if !o.Check {
-		_, _ = fmt.Fprintf(o.Out, "\nLCM is running at https://%s:%d (tailnet only).\nNext, as %s, seed the self-deploy documents: deploy/seed.sh\n",
-			a.dnsName, a.cfg.Tailscale.Port, a.operator.Name)
+		where := "http://127.0.0.1:" + strconv.Itoa(ServePort) + " (this host only; reach it through an SSH tunnel or your own reverse proxy)"
+		if a.cfg.Tailscale != nil {
+			where = fmt.Sprintf("https://%s:%d (tailnet only)", a.dnsName, a.cfg.Tailscale.Port)
+		}
+		_, _ = fmt.Fprintf(o.Out, "\nLCM is running at %s.\nNext, as %s, seed the self-deploy documents: deploy/seed.sh\n", where, a.operator.Name)
 	}
 	return a.res, nil
 }
@@ -296,7 +302,11 @@ func (a *applier) preflight(ctx context.Context) error {
 	}
 	a.cfg = cfg
 	var missing []string
-	for _, t := range requiredTools {
+	tools := requiredTools
+	if cfg.Tailscale != nil {
+		tools = append(slices.Clone(tools), "tailscale")
+	}
+	for _, t := range tools {
 		if _, err := h.Runner.LookPath(t); err != nil {
 			missing = append(missing, t)
 		}
@@ -321,8 +331,10 @@ func (a *applier) preflight(ctx context.Context) error {
 	if err := a.preflightDeploy(ctx); err != nil {
 		return err
 	}
-	if err := a.preflightTailscale(ctx); err != nil {
-		return err
+	if a.cfg.Tailscale != nil {
+		if err := a.preflightTailscale(ctx); err != nil {
+			return err
+		}
 	}
 	if err := a.preflightStage(ctx); err != nil {
 		return err

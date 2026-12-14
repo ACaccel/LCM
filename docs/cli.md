@@ -39,7 +39,7 @@ Server errors are printed as one line. A validation failure (422) lists each iss
 
 | Command | Purpose |
 |---|---|
-| `lcm serve [flags]` | Run the HTTP server. Every setting of [operations.md](operations.md#configuration) has a flag of the same meaning; `lcm serve -h` lists them. A flag overrides its environment variable. |
+| `lcm serve [flags]` | Run the HTTP server. Every setting of [operations.md](operations.md#configuration) has a flag of the same meaning (`--agent-listen` starts the [agent channel](operations.md#agent-channel)); `lcm serve -h` lists them. A flag overrides its environment variable. |
 | `lcm admin set-password [--username admin] [--data-dir dir]` | Create the admin user or change its password. On a terminal it prompts twice without echo (minimum 8 characters); when stdin is piped it reads one line. |
 | `lcm admin backups [--data-dir dir] [--secrets-dir dir] [--self-backup-dir dir]` | List LCM's own backups in the backup directory (`--self-backup-dir`, `LCM_SELF_BACKUP_DIR`, else `<data dir>/backups`; an explicit `--data-dir` ignores the environment's value): ID, time (UTC), size and `verified`, or `DAMAGED` with the reason when a file no longer matches its manifest. It reads files only. |
 | `lcm admin restore <backup-id\|path> [--data-dir dir] [--secrets-dir dir] [--self-backup-dir dir]` | Replace the database and secrets with those of a backup, with LCM stopped; run as root or as the `lcm` account. It refuses while a server runs, verifies the manifest, sets the current data aside in `<data dir>/pre-restore-<time>` and prints how to undo ([operations.md](operations.md#restore)). |
@@ -71,6 +71,7 @@ sudo bin/lcm host init --operator alice --deploy --backup-dir /var/backups/lcm
 | `--repository <url>` | the LCM repository | Repository LCM deploys itself from (https, no credentials). |
 | `--go-root <dir>`, `--node-root <dir>` | `~OPERATOR/.local/go`, `~OPERATOR/.local/node` | Go and Node.js toolchains to copy. |
 | `--ts-port <port>` | `9443` | HTTPS port of `tailscale serve`. |
+| `--no-tailscale` | off | Write no `tailscale` entry: LCM stays on `127.0.0.1:7800` and `host apply` neither needs Tailscale nor installs the proxy. Cannot be combined with `--ts-port`. |
 | `--machine-power` | off | Install the machine power helper ([host-components.md](host-components.md#machine-power-helper)). |
 | `--security-machine-id <id>` | none | Install the security component for the Machine with this immutable ID ([host-components.md](host-components.md#security-component)). |
 | `--deploy` | off | Install the deploy helper and the build account that `managed` services need ([host-components.md](host-components.md#deploy-helper)). |
@@ -156,7 +157,9 @@ Lists a system unit in `components.journal` of `host.json`, so the console can r
 
 ### host join
 
-`lcm host join --server URL [--security]` joins this machine to an LCM as a [remote machine](machines.md#remote-machines). It runs as root, from the binary the join command downloaded and verified; `lcm resource enroll` prints that whole command. It reads the one-time code from standard input (without echo from a terminal), never from an argument. It installs and starts the `lcm-agent` service and waits for the first report ([What host join does](install.md#what-host-join-does)). `--security` also installs the security component and the agent's relay socket for its collector.
+`lcm host join --server URL [--ca-cert-hash sha256:<hash>] [--security]` joins this machine to an LCM as a [remote machine](machines.md#remote-machines). It runs as root, from the binary the join command downloaded and verified; `lcm resource enroll` prints that whole command. It reads the one-time code from standard input (without echo from a terminal), never from an argument. It installs and starts the `lcm-agent` service and waits for the first report ([What host join does](install.md#what-host-join-does)). `--security` also installs the security component and the agent's relay socket for its collector.
+
+`--ca-cert-hash` is the pin of LCM's [agent channel](operations.md#agent-channel) CA, put in the command by LCM: `--server` must then be `https`, the command trusts only a CA with that public-key hash, stores it in `/etc/lcm-agent/ca.pem` and sets `caFile` in `agent.json`.
 
 ## lcm add
 

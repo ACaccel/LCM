@@ -108,11 +108,9 @@ func (s *Server) routes() http.Handler {
 	handle("POST", v1+"/resources/{resource}/enrollments", admin(s.handleCreateEnrollment))
 	handle("GET", v1+"/resources/{resource}/agent", admin(s.handleAgentState))
 	handle("POST", v1+"/resources/{resource}/agent/revoke", admin(s.handleRevokeAgent))
-	handle("POST", v1+"/agent/join", s.handleAgentJoin)
-	handle("POST", v1+"/agent/report", s.requireAgent(s.handleAgentReport))
-	handle("POST", v1+"/agent/security/events", s.requireAgent(s.handleAgentSecurityEvent))
-	handle("POST", v1+"/agent/security/traffic", s.requireAgent(s.handleAgentSecurityTraffic))
-	handle("GET", v1+"/agent/binary/{platform}", s.handleAgentBinary)
+	for _, r := range s.agentRoutes() {
+		handle(r.method, r.path, r.handler)
+	}
 
 	// Security incident state is admin-only; collectors can only submit.
 	handle("POST", v1+"/hooks/security", ingest(s.handleSecurityHook))

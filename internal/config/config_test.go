@@ -489,6 +489,57 @@ func TestAgentSettings(t *testing.T) {
 	}
 }
 
+func TestAgentChannelSettings(t *testing.T) {
+	c, err := load(t, nil)
+	if err != nil || c.AgentListen != "" || c.AgentNetworksSet {
+		t.Fatalf("defaults = %q %v, %v", c.AgentListen, c.AgentNetworksSet, err)
+	}
+	good := map[string]string{EnvAgentListen: "0.0.0.0:7950", EnvAgentURL: "https://lcm.example.org:7950"}
+	c, err = load(t, good)
+	if err != nil || c.AgentListen != "0.0.0.0:7950" || c.AgentNetworksSet {
+		t.Fatalf("channel on: %+v, %v", c, err)
+	}
+	// The channel is reached directly: no trusted proxy is needed although
+	// the console listens on a loopback address.
+	if c.TrustedProxies != nil || !c.IsLoopback() {
+		t.Fatalf("test setup: %+v", c)
+	}
+	if c, err = load(t, nil, "--agent-listen", "192.0.2.7:7950", "--agent-url", "https://192.0.2.7:7950"); err != nil || c.AgentListen != "192.0.2.7:7950" {
+		t.Fatalf("flags: %+v, %v", c, err)
+	}
+	if c, err = load(t, good, "--agent-networks", "192.0.2.0/24"); err != nil || !c.AgentNetworksSet {
+		t.Fatalf("explicit networks by flag: %+v, %v", c, err)
+	}
+	if c, err = load(t, map[string]string{EnvAgentListen: "0.0.0.0:7950", EnvAgentURL: "https://lcm.example.org:7950", EnvAgentNetworks: "100.64.0.0/10"}); err != nil || !c.AgentNetworksSet {
+		t.Fatalf("explicit networks by variable: %+v, %v", c, err)
+	}
+	if got, _ := c.AgentNetworkPrefixes(); len(got) != 1 {
+		t.Fatalf("prefixes %v", got)
+	}
+	if want := filepath.Join(c.DataDir, "agent-ca"); c.AgentCAPath() != want {
+		t.Errorf("CA path %q", c.AgentCAPath())
+	}
+
+	for name, tc := range map[string]struct {
+		env  map[string]string
+		want string
+	}{
+		"no url":         {map[string]string{EnvAgentListen: "0.0.0.0:7950"}, EnvAgentURL + " is required"},
+		"plain http":     {map[string]string{EnvAgentListen: "0.0.0.0:7950", EnvAgentURL: "http://127.0.0.1:7950"}, "must be https"},
+		"bad listen":     {map[string]string{EnvAgentListen: "7950", EnvAgentURL: "https://lcm.example.org"}, "agent listen"},
+		"same as the UI": {map[string]string{EnvAgentListen: "127.0.0.1:7800", EnvAgentURL: "https://lcm.example.org"}, "must differ"},
+		"url with path":  {map[string]string{EnvAgentListen: "0.0.0.0:7950", EnvAgentURL: "https://lcm.example.org/x"}, "agent url"},
+	} {
+		if _, err := load(t, tc.env); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want %q", name, err, tc.want)
+		}
+	}
+	// With the channel off, http with a loopback IP stays accepted.
+	if _, err := load(t, map[string]string{EnvAgentURL: "http://127.0.0.1:7950"}); err != nil {
+		t.Errorf("loopback http agent url: %v", err)
+	}
+}
+
 func TestRemovedAlertLabelVariable(t *testing.T) {
 	_, err := FromEnv(func(k string) string {
 		return map[string]string{"LCM_ALERT_SERVICE_LABELS": "service"}[k]

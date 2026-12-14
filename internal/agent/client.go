@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -27,9 +29,36 @@ const (
 // verified against the system roots, no proxy from the environment and no
 // redirects, so the credential only ever goes to the configured server.
 func NewHTTPClient() *http.Client {
+	return newHTTPClient(&tls.Config{MinVersion: tls.VersionTLS12})
+}
+
+// NewHTTPClientFor is NewHTTPClient for the server of conf: with a CAFile
+// the client trusts exactly that CA, not the system's authorities, and still
+// verifies the server's host name.
+func NewHTTPClientFor(conf Config) (*http.Client, error) {
+	if conf.CAFile == "" {
+		return NewHTTPClient(), nil
+	}
+	pem, err := os.ReadFile(conf.CAFile)
+	if err != nil {
+		return nil, fmt.Errorf("CA certificate: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("CA certificate: %s holds no PEM certificate", conf.CAFile)
+	}
+	return newHTTPClient(&tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}), nil
+}
+
+// NewHTTPClientTLS is NewHTTPClient with the given TLS configuration, for a
+// client that verifies the server itself, as `lcm host join` does with a
+// pinned CA before it has stored the CA.
+func NewHTTPClientTLS(cfg *tls.Config) *http.Client { return newHTTPClient(cfg) }
+
+func newHTTPClient(cfg *tls.Config) *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil
-	tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	tr.TLSClientConfig = cfg
 	return &http.Client{
 		Transport: tr,
 		Timeout:   requestTimeout,

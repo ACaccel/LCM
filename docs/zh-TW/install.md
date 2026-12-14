@@ -8,9 +8,9 @@
 
 ## 概觀
 
-標準安裝需要 Tailscale：console 透過 `tailscale serve` 發布在 tailnet 上。沒有 Tailscale 時請見[手動安裝](#手動安裝)與[遠端存取](#遠端存取)。
+Tailscale 是選用的。標準安裝透過 `tailscale serve` 把 console 發布在 tailnet 上。加上 `--no-tailscale` 的安裝不會裝任何 proxy：console 維持在 `127.0.0.1:7800`，如何連到它（SSH tunnel、自己的 reverse proxy、[ingress 元件](host-components.md#ingress)）由你決定，見[遠端存取](#遠端存取)。Tailscale 只決定誰能連到 console：遠端機器沒有它也能透過 [agent channel](operations.md#agent-channel) 回報給 LCM。
 
-`lcm host apply` 會在以 `tailscale serve` 發布 console 的 systemd 主機上安裝 LCM，之後由 LCM 自己從 `main` 部署自己。它安裝內嵌在二進位檔中的主機檔案（也就是 [`deploy/`](../../deploy/) 中經過審查的檔案），依據 root 擁有的[主機設定](#主機設定)執行，並且可以隨時重新執行。
+`lcm host apply` 會在 systemd 主機上安裝 LCM；除非主機設定沒有 `tailscale` 項目，否則以 `tailscale serve` 發布 console，之後由 LCM 自己從 `main` 部署自己。它安裝內嵌在二進位檔中的主機檔案（也就是 [`deploy/`](../../deploy/) 中經過審查的檔案），依據 root 擁有的[主機設定](#主機設定)執行，並且可以隨時重新執行。
 
 LCM 以無特權的系統帳號 `lcm` 執行。標準安裝只授予該帳號一個 root 指令：[`self-install`](#self-deploy)。
 
@@ -30,7 +30,7 @@ LCM 以無特權的系統帳號 `lcm` 執行。標準安裝只授予該帳號一
 - 使用 systemd 的 Linux，以及 `sudo`、`git`、`curl`、`make` 和 `jq`（`seed.sh` 與 `--ts-host` 會用到）。選用元件假設主機屬於 Debian 或 Ubuntu 系列：ingress 站台沿用 Debian 的 nginx 配置（`sites-available` 與 `sites-enabled`），資安元件則用 `apt-get` 安裝套件。
 - 一個非 root 的 operator 帳號。
 - Go 1.26+ 與 Node.js 24 工具鏈，預設放在 operator 的 `~/.local/{go,node}`。它們用來建置 LCM，並複製到 `/opt/lcm/toolchain` 供 self-deploy 使用。
-- Tailscale，已登入並啟用 HTTPS 憑證：console 透過 `tailscale serve` 發布，沒有 `tailscale` 指令時 `host apply` 會拒絕執行。其他架構請見[手動安裝](#手動安裝)。
+- Tailscale，已登入並啟用 HTTPS 憑證（使用 `--no-tailscale` 安裝時不需要）：console 透過 `tailscale serve` 發布，主機設定有 `tailscale` 項目時，沒有 `tailscale` 指令的話 `host apply` 會拒絕執行。沒有 Tailscale 就沒有 proxy，也沒有 tailnet 名稱。
 - 一個公開的儲存庫作為部署來源（`repository` 鍵，見 [Self-deploy](#self-deploy)）：clone 與 CI 檢查都不使用憑證。
 
 只有選用元件才需要：
@@ -52,7 +52,7 @@ LCM 以無特權的系統帳號 `lcm` 執行。標準安裝只授予該帳號一
    sudo deploy/bootstrap.sh
    ```
 
-   第一次執行時，它會以預設值寫入[主機設定](#主機設定)（`lcm host init`，operator 取自 `$SUDO_USER`），再安裝所有內容（`lcm host apply`）。先加 `--check` 可以看會有哪些變更。`host apply` 會在變更任何東西之前先驗證全部內容；驗證出錯時不會變更任何東西。`apply` 做了哪些事，列在[host apply 做了什麼](#host-apply-做了什麼)。
+   第一次執行時，它會以預設值寫入[主機設定](#主機設定)（`lcm host init`，operator 取自 `$SUDO_USER`），再安裝所有內容（`lcm host apply`）。加上 `--no-tailscale` 可以不用 Tailscale 安裝。先加 `--check` 可以看會有哪些變更。`host apply` 會在變更任何東西之前先驗證全部內容；驗證出錯時不會變更任何東西。`apply` 做了哪些事，列在[host apply 做了什麼](#host-apply-做了什麼)。
 3. 在 `apply` 詢問時設定 console 的管理員密碼，並記下第一個 API token 的位置（見[首次登入](#首次登入)）。
 4. 以 operator 身分建立 self-deploy 服務與 policy 的初始資料：
 
@@ -61,7 +61,7 @@ LCM 以無特權的系統帳號 `lcm` 執行。標準安裝只授予該帳號一
    ```
 
    它從主機設定讀取 `repository`，套用 self-deploy 服務與 policy，並記錄第一次部署；細節見[安裝新主機](#安裝新主機)的步驟 5。
-5. 開啟 `https://<host>:9443`（`<host>` 是這個節點的 tailnet 名稱），以 `admin` 登入。
+5. 開啟 `https://<host>:9443`（`<host>` 是這個節點的 tailnet 名稱），以 `admin` 登入。沒有 Tailscale 時，console 是主機本身的 `http://127.0.0.1:7800`，例如透過 `ssh -L 7800:127.0.0.1:7800 <host>`。
 6. 驗證：`sudo bin/lcm host status` 中每個元件都顯示 `up to date`，`curl http://127.0.0.1:7800/api/v1/health` 回傳 `{"status":"ok",...}`。
 
 此時 console 只列出 LCM 自己。接著依[安裝新主機](#安裝新主機)加入這台機器、被管理的服務與選用元件。
@@ -130,7 +130,7 @@ LCM 以無特權的系統帳號 `lcm` 執行。標準安裝只授予該帳號一
 6. 以 `lcm` 身分透過 HTTPS clone `work/lcm`，啟用並啟動服務（unit 有變動時會重新啟動），並等待最多 60 秒讓它回報健康。
 7. 安裝已啟用的選用元件：機器電源、deploy helper、ingress，最後是資安元件。
 8. 當 operator 的 `~/.config/lcm/token` 不存在時，建立一個管理員 API token，並由 operator 自己的行程把它寫到該處（權限 0600）。
-9. 最後加入 `tailscale serve` 的 handler。如果埠已被其他東西使用，就會拒絕。
+9. 最後加入 `tailscale serve` 的 handler，除非主機設定沒有 `tailscale` 項目。如果埠已被其他東西使用，就會拒絕。
 
 ### 安裝的檔案
 
@@ -144,7 +144,7 @@ LCM 以無特權的系統帳號 `lcm` 執行。標準安裝只授予該帳號一
 | `/usr/local/libexec/lcm/self-install` | root 0755 | [`deploy/self-install`](../../deploy/self-install) |
 | `/etc/sudoers.d/lcm` | root 0440 | [`deploy/sudoers`](../../deploy/sudoers)：只讓 `lcm` 執行 `self-install /var/lib/lcm/work/lcm/bin/lcm` |
 | `/etc/systemd/system/lcm.service` | root 0644 | [`deploy/lcm.service`](../../deploy/lcm.service) |
-| `https://<host>:9443` | `tailscale serve` | 僅限 tailnet 的 HTTPS proxy，指向 `http://127.0.0.1:7800` |
+| `https://<host>:9443` | `tailscale serve` | 僅限 tailnet 的 HTTPS proxy，指向 `http://127.0.0.1:7800`；沒有 Tailscale 時不存在 |
 
 ### 僅監控服務
 
@@ -162,7 +162,7 @@ LCM 以無特權的系統帳號 `lcm` 執行。標準安裝只授予該帳號一
 
 ## 主機設定
 
-`/etc/lcm/host.json` 決定 `lcm host apply` 要安裝什麼。它不含機密，也不含主機名稱；tailnet 名稱來自 `tailscale status`。
+`/etc/lcm/host.json` 決定 `lcm host apply` 要安裝什麼。它不含機密，也不含主機名稱；tailnet 名稱來自 `tailscale status`。`tailscale` 可以是 `null` 或不存在：此時 `host apply` 既不需要 `tailscale` 指令，也不會安裝 proxy，`host status` 也不會報告它。
 
 - 它必須是 root 擁有的一般檔案，群組與其他人不可寫入，且位於 root 擁有、不是符號連結、群組與其他人不可寫入的目錄中。
 - 解碼採嚴格模式：未知、重複或大小寫不同的 key，以及結尾多出的資料都會被拒絕。
@@ -198,7 +198,8 @@ sudo bin/lcm host init --operator alice --deploy \
 | `operator` | `--operator`（`$SUDO_USER`） | 非 root 的管理員帳號：擁有要複製的工具鏈，並取得第一個 API token |
 | `repository` | `--repository`（`https://github.com/ACaccel/LCM.git`） | 不含憑證的 https URL，self-deploy 會 clone 到 `work/lcm` 並從它部署，分支為 `main`（見 [Self-deploy](#self-deploy)） |
 | `toolchains.go`、`toolchains.node` | `--go-root`、`--node-root`（`~OPERATOR/.local/{go,node}`） | 工具鏈的絕對路徑目錄。它們與其上層目錄不可是符號連結，必須由 root 或 operator 擁有，且其他人不可寫入。會複製到 `/opt/lcm/toolchain` |
-| `tailscale.port` | `--ts-port`（`9443`） | `tailscale serve` 的 HTTPS 埠 |
+| `tailscale` | `--no-tailscale`（一個物件） | `null` 或不存在時不安裝 tailnet proxy，也不需要 Tailscale；這個旗標不能和 `--ts-port` 一起用 |
+| `tailscale.port` | `--ts-port`（`9443`） | `tailscale serve` 的 HTTPS 埠；有這一項時，LCM 自己的埠是 7800 和這個埠，服務不能使用 |
 | `components.machinePower` | `--machine-power`（`false`） | 安裝[機器電源 helper](host-components.md#machine-power-helper) |
 | `components.security` | `--security-machine-id`（`null`） | `{"machineId": "<immutable Machine ID>", "watch": {"deploy": ["/opt/extra"]}}` 會安裝[資安元件](host-components.md#security-component)。`watch` 為選填，每個類別最多加入 32 個絕對路徑：`accounts`、`ssh`、`sudoers`、`cron`、`systemd`、`deploy`、`nginx` |
 | `components.deploy` | `--deploy`（`false`） | 安裝 [deploy helper](host-components.md#deploy-helper) 與建置帳號 |
@@ -232,7 +233,7 @@ sudo bin/lcm host init --operator alice --deploy \
 
 ## 首次登入
 
-Console 監聽在 `https://<host>:9443`，其中 `<host>` 是節點的 tailnet 名稱（主機設定中的 `tailscale.port`）。
+Console 監聽在 `https://<host>:9443`，其中 `<host>` 是節點的 tailnet 名稱（主機設定中的 `tailscale.port`）。沒有 Tailscale 時，它只監聽 `http://127.0.0.1:7800`。
 
 1. 當 `host apply` 建立了資料庫並且在終端機中執行時，它會詢問 console 的管理員密碼（至少 8 個字元），輸入時不回顯，並透過 pipe 傳給 `lcm admin set-password`。其他帳號的行程無法取得這個終端機。
 2. 沒有終端機時，`apply` 會略過詢問。之後再設定密碼：`sudo -u lcm /usr/local/bin/lcm admin set-password --data-dir /var/lib/lcm`。同一個指令也可用來再次變更密碼，在 console 用「變更密碼…」也可以（[console.md](console.md#帳號與偏好)）。
@@ -263,11 +264,11 @@ Console 監聽在 `https://<host>:9443`，其中 `<host>` 是節點的 tailnet �
 | 2 | 使用方式錯誤 |
 | 3 | 使用 `--check` 且仍有待處理的變更或手動項目 |
 
-`--check` 不會變更任何東西；它會把二進位檔放到暫存目錄中驗證。`bootstrap.sh` 會把 `--replace-binary` 與 `--check` 傳給 `host apply`。它的首次執行旗標在 `host.json` 已存在後會失敗，而 `--ts-host NAME` 只在節點的 tailnet 名稱不同時才拒絕執行。
+`--check` 不會變更任何東西；它會把二進位檔放到暫存目錄中驗證。`bootstrap.sh` 會把 `--replace-binary` 與 `--check` 傳給 `host apply`。它的首次執行旗標在 `host.json` 已存在後會失敗，而 `--ts-host NAME` 只在節點的 tailnet 名稱不同時才拒絕執行（它與 `--no-tailscale` 互斥）。
 
 ### 它修正什麼、保留什麼
 
-- 修正：被變更、遺失或被取代的 root 檔案（由他人擁有的檔案會被取代，不會被接管）、它們的權限、目錄的擁有者與權限、與來源不同的工具鏈副本、遺失的 checkout、token 檔案或 `tailscale serve` handler，以及被停用、已停止或尚未重新載入的 unit。
+- 修正：被變更、遺失或被取代的 root 檔案（由他人擁有的檔案會被取代，不會被接管）、它們的權限、目錄的擁有者與權限、與來源不同的工具鏈副本、遺失的 checkout、token 檔案或 `tailscale serve` handler（設定了 `tailscale` 時），以及被停用、已停止或尚未重新載入的 unit。
 - 保留：既有的 `lcm.env`。它與內嵌版本不同時會回報，由 root 以外的人擁有時需要手動處理。
 - 保留：已安裝的 `/usr/local/bin/lcm`，因為 self-deploy 會讓它保持在最新版。`--replace-binary` 則改為安裝這次建置的版本。
 - 保留：在 `host.json` 中關閉的元件。它們會回報為 `installed but disabled`，而且絕不會被移除。資安元件是例外：關閉後需要手動處理，直到 `apply --remove` 將它移除為止（見 [host-components.md](host-components.md#security-component)）。
@@ -349,13 +350,15 @@ CI 閘門使用 GitHub API，所以需要位於 `https://github.com/OWNER/REPO` 
 
 ## 加入另一台機器
 
-另一台 Linux 機器的管理者執行 LCM 印出的一行 root 指令後，這台機器就會以[遠端機器](machines.md#遠端機器)的身分回報給 LCM。機器需要 systemd、`curl`、`sha256sum`，並且能連到 LCM 的 `tailscale serve` 位址；`--security` 另外需要 Python 3 與 Debian 或 Ubuntu 系列的系統，條件和[資安元件](host-components.md#security-component)相同。
+另一台 Linux 機器的管理者執行 LCM 印出的一行 root 指令後，這台機器就會以[遠端機器](machines.md#遠端機器)的身分回報給 LCM。機器需要 systemd、`curl`、`sha256sum`，並且有通往 LCM 的網路路徑：LCM 的 `tailscale serve` 位址，或在沒有 Tailscale 時，[agent channel](operations.md#agent-channel) 的 TCP 連接埠（`LCM_AGENT_LISTEN`，需要 `LCM_AGENT_URL`；在防火牆開放這一個連接埠）；`--security` 另外需要 Python 3 與 Debian 或 Ubuntu 系列的系統，條件和[資安元件](host-components.md#security-component)相同。
 
 1. 在 LCM 建立 `adapter: agent` 的機器文件（[遠端機器文件](machines.md#遠端機器文件)），再建立加入代號：`lcm resource enroll <name>`，加上 `--security` 會一併安裝資安元件。代號只能用一次，效期一小時。
 2. 檢查印出的指令，格式是 `echo <code> | sudo sh -c '...'`：把 `lcm` 從 LCM 下載到暫存目錄，執行前先核對指令裡寫的 SHA-256，再執行 `lcm host join`，由它從標準輸入讀取代號。`echo` 是 shell 內建指令，所以代號不會出現在任何程序的參數裡（下載期間本機每個使用者都讀得到程序參數），也不會出現在 sudo 的紀錄。和任何指令一樣，它會留在 shell 歷史紀錄中；代號用過或過期後就沒有作用。
 3. 在那台機器上執行。LCM 接受 agent 的第一份報告後指令就會結束；60 秒內沒有成功則顯示 agent 最後的錯誤。
 
 LCM 只把執行檔提供給 `LCM_AGENT_NETWORKS` 內的用戶端，預設是 tailnet（[設定](operations.md#元件)）。不要讓任何公開的 proxy 轉發 `/api/v1/agent/`。
+
+使用 agent channel 時，指令還會帶有 `--ca-cert-hash sha256:<hash>`（LCM 自己的憑證授權單位的釘選值），並以 `curl --insecure` 下載。這是安全的，因為機器只有在指令中的 SHA-256 相符後才會執行執行檔，而且這個請求不含機密：代號只會交給 `lcm host join`，它在送出任何東西之前會先檢查釘選值。
 
 ### host join 做了什麼
 
@@ -366,12 +369,13 @@ LCM 只把執行檔提供給 `LCM_AGENT_NETWORKS` 內的用戶端，預設是 ta
 - `/etc`、`/etc/systemd/system`、`/usr/local/lib` 或既有的 agent 檔案不是 root 擁有。
 - 這台機器已經加入另一個 LCM。
 
-代號透過 HTTPS 交換，使用系統的憑證機構，不採用環境變數中的 proxy，也不跟隨重新導向。接著寫入以下檔案，擁有者都是 root：
+代號透過 HTTPS 交換，不採用環境變數中的 proxy，也不跟隨重新導向。沒有釘選值時使用系統的憑證機構；有 `--ca-cert-hash` 時，它從 TLS 交握取得 CA，只有在 CA 公開金鑰的 SHA-256 等於釘選值、且伺服器憑證在 `--server` 指定的主機名稱上鏈結到該 CA 時才接受；此時伺服器必須是 `https`，檢查通過之前不會送出任何東西。接著寫入以下檔案，擁有者都是 root：
 
 | 路徑 | 權限 | 內容 |
 |---|---|---|
 | `/etc/lcm-agent/` | 0755 | 設定目錄 |
-| `/etc/lcm-agent/agent.json` | 0644 | LCM 的位址、機器的 ID 與名稱、relay socket 與已授予的項目 |
+| `/etc/lcm-agent/agent.json` | 0644 | LCM 的位址、機器的 ID 與名稱、relay socket、已授予的項目，有釘選值時還有 `ca.pem` 的路徑 |
+| `/etc/lcm-agent/ca.pem` | 0644 | 有 `--ca-cert-hash` 時：LCM 的 agent CA 憑證，agent 唯一信任的憑證授權單位 |
 | `/etc/lcm-agent/credential` | 0600 | 這台機器的憑證 |
 | `/etc/lcm-agent/relay-token` | 0600 | 使用 `--security` 時：collector 連到 agent relay 用的 token |
 | `/usr/local/lib/lcm-agent/lcm` | 0755 | 核對過的執行檔 |
@@ -401,8 +405,9 @@ sudo systemctl daemon-reload
 
 ## 遠端存取
 
-LCM 提供純 HTTP 服務。標準安裝透過 `tailscale serve` 發布它。若要超出這個範圍或 localhost 之外的存取，請在前面放一個會終止 TLS 的 reverse proxy（nginx、Caddy），讓 LCM 維持在 `127.0.0.1`，並設定 `LCM_COOKIE_SECURE=true`。
+LCM 提供純 HTTP 服務。標準安裝透過 `tailscale serve` 發布它；沒有 Tailscale 的安裝則讓它只留在 localhost。若要超出這個範圍或 localhost 之外的存取，請在前面放一個會終止 TLS 的 reverse proxy（nginx、Caddy），讓 LCM 維持在 `127.0.0.1`，並設定 `LCM_COOKIE_SECURE=true`。
 
+- 已安裝的 `lcm.env` 設定了 `LCM_COOKIE_SECURE=true`，適用於 LCM 前面有 HTTPS 的情況。部分瀏覽器（例如 Safari）可能拒絕在純 `http://127.0.0.1` 的 tunnel 上接受 session cookie；這時請在 `/etc/lcm/lcm.env` 改成 `false` 並重新啟動 LCM。
 - 登入速率限制依用戶端位址計算失敗次數。在 proxy 後面時，每個用戶端都是 proxy 的位址，所以一個用戶端可能把全部用戶端都鎖住。
 - 當 proxy 設定 `X-Forwarded-For`（取代或附加在用戶端提供的值之後）時，把 `LCM_TRUSTED_PROXIES` 設為它的位址，例如本機 proxy 用 `127.0.0.1/32,::1/128`。見 [operations.md](operations.md#設定)。
 - 事件串流（`/api/v1/events`）需要在 proxy 中關閉回應緩衝。
@@ -427,7 +432,7 @@ sudo deploy/uninstall.sh            # keeps data
 sudo deploy/uninstall.sh --purge    # removes data and the account as well
 ```
 
-- 不帶 `--purge` 時，腳本會停止並停用 LCM，並移除 unit、sudoers 規則、`self-install`、二進位檔與 LCM 的 `tailscale serve` handler。資料庫、機密與 checkout 會保留，所以再次執行 `bootstrap.sh` 就能還原安裝。
+- 不帶 `--purge` 時，腳本會停止並停用 LCM，並移除 unit、sudoers 規則、`self-install`、二進位檔與 LCM 的 `tailscale serve` handler（未安裝 `tailscale` 或 `jq` 時略過）。資料庫、機密與 checkout 會保留，所以再次執行 `bootstrap.sh` 就能還原安裝。
 - 帶 `--purge` 時，它還會移除 `/var/lib/lcm`、`/etc/lcm`、`/opt/lcm` 與 `lcm` 帳號。
 - 只有在 `tailscale serve` handler 仍然指向 `http://127.0.0.1:7800` 時才會移除它。如果埠不是 9443，請傳入 `--ts-port`。
 - Operator 的 token 檔案（`~/.config/lcm/token`）不會處理；請自行刪除。

@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ACaccel/lcm/internal/agentca"
 	"github.com/ACaccel/lcm/internal/enroll"
 	"github.com/ACaccel/lcm/internal/lock"
 	"github.com/ACaccel/lcm/internal/secret"
@@ -71,6 +72,7 @@ const (
 	EnvConnectionsFile           = "LCM_CONNECTIONS_FILE"
 	EnvHostConfig                = "LCM_HOST_CONFIG"
 	EnvTrustedProxies            = "LCM_TRUSTED_PROXIES"
+	EnvAgentListen               = "LCM_AGENT_LISTEN"
 	EnvAgentURL                  = "LCM_AGENT_URL"
 	EnvAgentNetworks             = "LCM_AGENT_NETWORKS"
 )
@@ -262,13 +264,21 @@ type Config struct {
 	// trusts no proxy: the peer address is the client.
 	TrustedProxies []string
 
+	// AgentListen, when set, serves the agent routes on this address over
+	// TLS with a certificate of LCM's own CA (the agent channel), next to
+	// the main listener. Empty is off. It needs AgentURL.
+	AgentListen string
 	// AgentURL is the address remote machines reach LCM at, placed in join
 	// commands; empty takes it from the request that creates the
-	// enrollment.
+	// enrollment. With AgentListen set it is required and names the
+	// listener of the agent channel.
 	AgentURL string
 	// AgentNetworks are the client networks LCM's own binary is served to
-	// for joining machines.
-	AgentNetworks []string
+	// for joining machines. The default, the Tailscale ranges, applies to the
+	// main listener only; AgentNetworksSet says the operator chose the
+	// networks, which then apply to the agent channel as well.
+	AgentNetworks    []string
+	AgentNetworksSet bool
 }
 
 // Default returns the configuration used when nothing is set.
@@ -448,9 +458,11 @@ func (c *Config) componentsFromEnv(getenv func(string) string) error {
 	if v := getenv(EnvTrustedProxies); v != "" {
 		c.TrustedProxies = splitList(v)
 	}
+	str(&c.AgentListen, EnvAgentListen)
 	str(&c.AgentURL, EnvAgentURL)
 	if v := getenv(EnvAgentNetworks); v != "" {
 		c.AgentNetworks = splitList(v)
+		c.AgentNetworksSet = true
 	}
 	return errors.Join(errs...)
 }
@@ -492,6 +504,23 @@ func (l stringList) String() string {
 
 func (l stringList) Set(s string) error {
 	*l.p = splitList(s)
+	return nil
+}
+
+// agentNetworksFlag is the flag of AgentNetworks; it records that the
+// operator chose the networks.
+type agentNetworksFlag struct{ c *Config }
+
+func (f agentNetworksFlag) String() string {
+	if f.c == nil {
+		return ""
+	}
+	return strings.Join(f.c.AgentNetworks, ",")
+}
+
+func (f agentNetworksFlag) Set(s string) error {
+	f.c.AgentNetworks = splitList(s)
+	f.c.AgentNetworksSet = true
 	return nil
 }
 
@@ -543,10 +572,12 @@ func (c *Config) RegisterFlags(fs *flag.FlagSet) {
 		"name of the secret that verifies GitHub push webhooks ("+EnvGitHubWebhookSecret+")")
 	fs.Var(stringList{&c.TrustedProxies}, "trusted-proxies",
 		"comma-separated CIDR prefixes of reverse proxies whose X-Forwarded-For is trusted ("+EnvTrustedProxies+")")
+	fs.StringVar(&c.AgentListen, "agent-listen", c.AgentListen,
+		"host:port of the TLS agent channel that remote machines reach without Tailscale; off when empty, needs the agent url ("+EnvAgentListen+")")
 	fs.StringVar(&c.AgentURL, "agent-url", c.AgentURL,
-		"https address remote machines reach LCM at, for join commands; empty takes the request's ("+EnvAgentURL+")")
-	fs.Var(stringList{&c.AgentNetworks}, "agent-networks",
-		"comma-separated CIDR prefixes of clients that may download the agent binary ("+EnvAgentNetworks+")")
+		"https address remote machines reach LCM at, for join commands; empty takes the request's, required with the agent channel ("+EnvAgentURL+")")
+	fs.Var(agentNetworksFlag{c}, "agent-networks",
+		"comma-separated CIDR prefixes of clients that may download the agent binary; the default (the Tailscale ranges) does not apply to the agent channel ("+EnvAgentNetworks+")")
 }
 
 // RegisterDataDirFlag registers only the data directory flag, for commands
@@ -651,10 +682,11 @@ func (c Config) validateComponents() []error {
 	if _, err := c.AgentNetworkPrefixes(); err != nil {
 		errs = append(errs, err)
 	}
+	errs = append(errs, c.validateAgentChannel()...)
 	if c.AgentURL != "" {
 		if u, err := enroll.ParseServerURL(c.AgentURL); err != nil {
 			errs = append(errs, fmt.Errorf("agent url: %w", err))
-		} else if host, _, lerr := splitListen(c.Listen); lerr == nil && isLoopbackHost(host) && !isLoopbackHost(u.Hostname()) && len(c.TrustedProxies) == 0 {
+		} else if host, _, lerr := splitListen(c.Listen); lerr == nil && c.AgentListen == "" && isLoopbackHost(host) && !isLoopbackHost(u.Hostname()) && len(c.TrustedProxies) == 0 {
 			// Machines reach a loopback-only server through a proxy, so
 			// every client address is the proxy's unless it is trusted:
 			// 20 wrong join codes would lock every machine out and the
@@ -694,6 +726,29 @@ func (c Config) validateComponents() []error {
 	}
 	if c.SecurityWebhookTokenSecret != "" && c.SecurityWebhookURLSecret == "" {
 		errs = append(errs, errors.New("security: a webhook token secret needs a webhook URL secret"))
+	}
+	return errs
+}
+
+// validateAgentChannel checks the settings of the agent channel. Its listener
+// is reached directly, so the rule that a loopback listener needs a trusted
+// proxy for a non-loopback agent URL applies to the main listener only.
+func (c Config) validateAgentChannel() []error {
+	if c.AgentListen == "" {
+		return nil
+	}
+	var errs []error
+	if _, _, err := splitListen(c.AgentListen); err != nil {
+		errs = append(errs, fmt.Errorf("agent listen: %w", err))
+	}
+	if !strings.HasSuffix(c.AgentListen, ":0") && (c.AgentListen == c.Listen || c.AgentListen == c.PprofListen) {
+		errs = append(errs, fmt.Errorf("agent listen %q: must differ from the console and pprof listen addresses", c.AgentListen))
+	}
+	switch u, err := url.Parse(c.AgentURL); {
+	case c.AgentURL == "":
+		errs = append(errs, fmt.Errorf("%s is required with %s: the https address remote machines reach the channel at, whose host the certificate is issued for", EnvAgentURL, EnvAgentListen))
+	case err != nil || u.Scheme != "https":
+		errs = append(errs, fmt.Errorf("agent url %q: the agent channel is TLS, so it must be https://host[:port]", c.AgentURL))
 	}
 	return errs
 }
@@ -791,6 +846,11 @@ func (c Config) SecretsPath() string {
 		return c.SecretsDir
 	}
 	return filepath.Join(c.DataDir, SecretsDirName)
+}
+
+// AgentCAPath is the directory of the agent channel's CA files.
+func (c Config) AgentCAPath() string {
+	return filepath.Join(c.DataDir, agentca.DirName)
 }
 
 // SecretReferences returns the secrets that server settings name, each with

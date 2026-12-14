@@ -110,7 +110,10 @@ func (a *app) agentRun(ctx context.Context, fs *flag.FlagSet, args []string) err
 	version, commit, platform := agentBuild()
 	log := slog.New(slog.NewTextHandler(a.stderr, nil))
 	clk := clock.Real()
-	hc := agent.NewHTTPClient()
+	hc, err := agent.NewHTTPClientFor(conf)
+	if err != nil {
+		return err
+	}
 	ag, err := agent.New(agent.Options{
 		Config: conf, Credential: cred, StateDir: *stateDir,
 		Observer: local.Observer{Runner: local.Runner{Runner: execx.New(), Systemctl: *systemctl, Journalctl: *journalctl}, Clock: clk},

@@ -10,7 +10,7 @@
 
 | 項目 | 位置 | 如何搬移 |
 |---|---|---|
-| LCM 狀態、機密、行事曆 | `/var/lib/lcm/{lcm.db,secrets,calendars}` | 從已停止的 controller 複製。`/var/lib/lcm/backups` 中每天的自動備份是備援 |
+| LCM 狀態、機密、行事曆、agent CA | `/var/lib/lcm/{lcm.db,secrets,calendars}`，以及啟用 [agent channel](operations.md#agent-channel) 時的 `agent-ca` | 從已停止的 controller 複製。`/var/lib/lcm/backups` 中每天的自動備份是備援 |
 | 主機設定 | `/etc/lcm/host.json` | 複製後檢查：operator、工具鏈路徑、埠與 `ingress.listen` 位址都與主機相關 |
 | 伺服器設定、連線檔案 | `/etc/lcm/lcm.env`、`LCM_CONNECTIONS_FILE` 所指的檔案 | 複製你手動修改過的設定。連線檔案維持由 root 擁有，並位於 root 擁有的目錄中（[resources.md](resources.md#連線)） |
 | 服務機密 | `/etc/<svc>/env`、`<instance>.env`、`backup.env` | 以 root 手動複製（root:`<svc>` 0640；`backup.env` 為 root:root 0600）。它們不在任何備份集中 |
@@ -57,7 +57,7 @@
    ```
 
    新主機還沒有備份目錄，而 `tar` 會以權限 0755 建立缺少的 `<svc>` 目錄，helper 會拒絕這種目錄（`must be accessible by root only`）。`install -d` 會把兩者都建立為 root 0700，這也是 `host apply` 對既有 `backup.dir` 所要求的權限。之後備份集目錄必須是 root 0700，檔案為 root 0600，且 `manifest.json` 不變。
-5. 用 `sudo systemctl stop lcm.service` 停止 LCM。用 `tar --numeric-owner` 或 `rsync`，把 `lcm.db` 連同任何 `-wal` 與 `-shm` 檔案（正常停止後不會有），以及 `secrets/` 與 `calendars/`，複製到新主機上只有 root 能用的（0700）暫存目錄。不要重新啟動舊的 LCM：這是回復點。
+5. 用 `sudo systemctl stop lcm.service` 停止 LCM。用 `tar --numeric-owner` 或 `rsync`，把 `lcm.db` 連同任何 `-wal` 與 `-shm` 檔案（正常停止後不會有），以及 `secrets/`、`calendars/` 與 `agent-ca/`（存在時），複製到新主機上只有 root 能用的（0700）暫存目錄。不要重新啟動舊的 LCM：這是回復點。
 
 ### 新主機：安裝
 
@@ -72,7 +72,7 @@
 
 7. 還原 LCM 的狀態：
    1. 停止 `lcm.service`。
-   2. 用暫存目錄中的內容取代 `lcm.db`（並移除過時的 `-wal` 與 `-shm` 檔案）、`secrets/` 與 `calendars/`。
+   2. 用暫存目錄中的內容取代 `lcm.db`（並移除過時的 `-wal` 與 `-shm` 檔案）、`secrets/`、`calendars/` 與 `agent-ca/`。
    3. 用 `chown -R lcm:lcm` 把擁有者設為新主機的 `lcm` 帳號。各主機的使用者 ID 不同，所以不要用 `--same-owner` 解壓。檔案使用權限 0600，目錄使用 0700。
    4. 啟動 LCM。
 

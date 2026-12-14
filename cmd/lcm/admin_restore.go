@@ -112,7 +112,7 @@ func (a *app) adminRestore(ctx context.Context, args []string) error {
 	}
 	_, _ = fmt.Fprintf(a.stdout, "Data directory: %s\nSecrets: %s\n", dataDir, secretsDir)
 	res, err := selfbackup.Restore(selfbackup.RestoreConfig{
-		DataDir: dataDir, DBPath: cfg.DBPath(), SecretsDir: secretsDir, BackupsDir: cfg.SelfBackupPath(),
+		DataDir: dataDir, DBPath: cfg.DBPath(), SecretsDir: secretsDir, CADir: cfg.AgentCAPath(), BackupsDir: cfg.SelfBackupPath(),
 		Euid: a.euid, Lchown: a.lchown,
 	}, fs.Arg(0))
 	if err != nil {

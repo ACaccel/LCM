@@ -244,6 +244,7 @@ Network-reached resources (routers) use connections from the host's `LCM_CONNECT
 [Remote machines](machines.md#remote-machines) push to LCM; LCM never connects to them and the agent accepts no commands.
 
 - The join command carries the SHA-256 of the agent binary, so the download is checked before it runs. LCM serves the binary only to `LCM_AGENT_NETWORKS` (the tailnet) and never through the public ingress site.
+- With the [agent channel](operations.md#agent-channel), a second TLS listener serves only the agent routes with a certificate from LCM's own CA, which the join command pins by public-key hash. There the client address is the direct peer, forwarded headers are never trusted, and `LCM_AGENT_NETWORKS` filters only when set explicitly. The CA key lives in the data directory (0600) and is part of the self backups; the machine's credential, not a client certificate, authenticates each report.
 - A join code is random (256 bits), stored hashed, valid for one hour and usable once. Trading it yields a credential that is also stored only as a hash. Wrong codes are rate limited per client address.
 - Machine credentials work only on the `/agent/*` routes and API tokens and sessions never do, so a machine cannot read or change anything else. The machine of every report and security event comes from the credential, never from the body.
 - On the machine the credential is root-only; systemd hands it to the agent, which runs as a dynamic user without capabilities. What the machine grants (`monitor`, `security`) is written by the root join command into a root-owned file; LCM and documents cannot widen it.
@@ -290,6 +291,11 @@ Choices that are costly to reverse, or that a maintainer would likely undo witho
 - Decision: `lcm admin restore` replaces the database and secrets on the host with the server stopped; there is no API or console operation for it ([operations.md](operations.md#restore)).
 - Reason: a running server cannot replace the database it holds open, and a restore that any session could start would let a stolen session rewind the audit log and the credentials.
 - Rejected: restoring through the API with a restart. The console shows the state of the backups and the command to run instead.
+
+**Remote machines pin LCM's own CA.**
+- Decision: with `LCM_AGENT_LISTEN`, the agent channel presents certificates from a CA that LCM creates in its data directory, and the join command carries the SHA-256 of that CA's public key (`--ca-cert-hash`, as `kubeadm join` does). Each machine then authenticates with its own bearer credential over that channel ([operations.md](operations.md#agent-channel)).
+- Reason: remote machines can join without Tailscale or a certificate from a public authority, and the first connection is still verified, so the code and credential never go to an impostor.
+- Rejected: requiring Tailscale or a public certificate for every machine, and client certificates for now, which would add issuing and revoking certificates beside the credential that already revokes at once.
 
 **Notification destinations come from the host.**
 - Decision: delivery sends every due notification to all configured channels (Konata, webhook) at least once. Destinations and credentials come from host environment variables and secrets, never from the console or documents ([security.md](security.md#notification-channels)).

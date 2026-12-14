@@ -27,14 +27,18 @@ systemctl reset-failed 'lcm-self-update-*' 2>/dev/null || true
 systemctl disable --now lcm.service 2>/dev/null || true
 
 log "tailscale serve on port $ts_port"
-# Only the handler bootstrap.sh added is removed.
-handler=$(tailscale serve status --json | jq -c --arg port "$ts_port" \
-	'[.Web // {} | to_entries[] | select(.key | endswith(":" + $port)) | .value.Handlers] | first // null')
-if [[ $handler == '{"/":{"Proxy":"http://127.0.0.1:7800"}}' ]]; then
-	tailscale serve --https="$ts_port" off >/dev/null
-	echo "    removed"
+if command -v tailscale >/dev/null && command -v jq >/dev/null; then
+	# Only the handler bootstrap.sh added is removed.
+	handler=$(tailscale serve status --json | jq -c --arg port "$ts_port" \
+		'[.Web // {} | to_entries[] | select(.key | endswith(":" + $port)) | .value.Handlers] | first // null')
+	if [[ $handler == '{"/":{"Proxy":"http://127.0.0.1:7800"}}' ]]; then
+		tailscale serve --https="$ts_port" off >/dev/null
+		echo "    removed"
+	else
+		echo "    left alone (not LCM's handler: $handler)"
+	fi
 else
-	echo "    left alone (not LCM's handler: $handler)"
+	echo "    skipped (tailscale or jq is not installed, so LCM installed no tailnet proxy)"
 fi
 
 log "unit, sudoers rule, self-install and binaries"

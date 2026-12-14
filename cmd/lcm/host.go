@@ -63,6 +63,7 @@ func (a *app) hostInit(ctx context.Context, fs *flag.FlagSet, args []string) err
 	goRoot := fs.String("go-root", "", "Go toolchain to copy (default: ~OPERATOR/.local/go)")
 	nodeRoot := fs.String("node-root", "", "Node.js toolchain to copy (default: ~OPERATOR/.local/node)")
 	port := fs.Int("ts-port", hostsetup.DefaultTailscalePort, "HTTPS port of tailscale serve")
+	noTailscale := fs.Bool("no-tailscale", false, "install without Tailscale: LCM stays on 127.0.0.1 and you provide the way to reach it (excludes --ts-port)")
 	power := fs.Bool("machine-power", false, "install the machine power helper component")
 	machineID := fs.String("security-machine-id", "", "install the security component for the Machine with this immutable ID")
 	deploy := fs.Bool("deploy", false, "install the deploy helper and the build account, which managed services need")
@@ -84,7 +85,11 @@ func (a *app) hostInit(ctx context.Context, fs *flag.FlagSet, args []string) err
 	if *operator == "" {
 		return usagef("host init: --operator is required")
 	}
+	tsPortGiven := false
+	fs.Visit(func(f *flag.Flag) { tsPortGiven = tsPortGiven || f.Name == "ts-port" })
 	switch {
+	case *noTailscale && tsPortGiven:
+		return usagef("host init: --no-tailscale and --ts-port exclude each other")
 	case *backupDir != "" && !*deploy:
 		return usagef("host init: --backup-dir needs --deploy: only the deploy component runs backups")
 	case len(backupTools) > 0 && *backupDir == "":
@@ -114,7 +119,11 @@ func (a *app) hostInit(ctx context.Context, fs *flag.FlagSet, args []string) err
 		return err
 	}
 	cfg.Repository = *repository
-	cfg.Tailscale.Port = *port
+	if *noTailscale {
+		cfg.Tailscale = nil
+	} else {
+		cfg.Tailscale = &hostsetup.Tailscale{Port: *port}
+	}
 	cfg.Components.MachinePower = *power
 	if *goRoot != "" {
 		cfg.Toolchains.Go = *goRoot
@@ -176,6 +185,7 @@ func (a *app) hostApply(ctx context.Context, fs *flag.FlagSet, args []string) er
 func (a *app) hostJoin(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	server := fs.String("server", "", "LCM's address from the join command, https://host[:port] (required)")
 	security := fs.Bool("security", false, "also install the security component, whose collector reports through the agent")
+	caHash := fs.String("ca-cert-hash", "", "pin of LCM's agent channel CA, sha256:<hex> of its public key (from the join command): the server must present a chain that ends in it; without it the system's certificate authorities apply")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return err
@@ -198,7 +208,7 @@ func (a *app) hostJoin(ctx context.Context, fs *flag.FlagSet, args []string) err
 	_, err = hostsetup.Join(ctx, h, hostsetup.JoinOptions{
 		Server: *server, Code: code, Security: *security,
 		Version: version, Commit: commit, Platform: platform,
-		Exchange: hostsetup.ExchangeHTTP, Out: a.stdout,
+		Exchange: hostsetup.ExchangeHTTP, CAHash: *caHash, ExchangePinned: hostsetup.ExchangeHTTPPinned, Out: a.stdout,
 	})
 	return err
 }

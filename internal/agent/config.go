@@ -56,6 +56,10 @@ type Config struct {
 	Relay string `json:"relay,omitempty"`
 	// Grants are the management items granted on this machine.
 	Grants []string `json:"grants"`
+	// CAFile is the absolute path of the CA certificate the agent trusts
+	// instead of the system's authorities: the CA of LCM's agent channel,
+	// pinned when the machine joined. Empty uses the system's authorities.
+	CAFile string `json:"caFile,omitempty"`
 }
 
 // Validate checks the configuration before anything uses it.
@@ -69,6 +73,9 @@ func (c Config) Validate() error {
 	}
 	if len(c.Machine) > 253 {
 		errs = append(errs, errors.New("machine name is too long"))
+	}
+	if c.CAFile != "" && (!filepath.IsAbs(c.CAFile) || filepath.Clean(c.CAFile) != c.CAFile || strings.ContainsFunc(c.CAFile, func(r rune) bool { return r <= ' ' || r > '~' })) {
+		errs = append(errs, fmt.Errorf("caFile %q must be an absolute, clean path of plain characters", c.CAFile))
 	}
 	if c.Relay != "" {
 		if err := validRelay(c.Relay); err != nil {

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/ACaccel/lcm/internal/agent"
+	"github.com/ACaccel/lcm/internal/agentca"
 	"github.com/ACaccel/lcm/internal/enroll"
 )
 
@@ -25,6 +26,7 @@ import (
 const (
 	AgentDir            = "/etc/lcm-agent"
 	AgentConfig         = AgentDir + "/agent.json"
+	AgentCA             = AgentDir + "/ca.pem"
 	AgentCredential     = AgentDir + "/" + agent.CredentialName
 	AgentRelayToken     = AgentDir + "/" + agent.RelayTokenName
 	AgentLibDir         = "/usr/local/lib/lcm-agent"
@@ -58,7 +60,15 @@ type JoinOptions struct {
 	Version, Commit, Platform string
 	// Exchange trades the code for the machine's credential.
 	Exchange func(ctx context.Context, server, code string, info enroll.AgentInfo) (agent.Joined, error)
-	Out      io.Writer
+	// CAHash is the pin of LCM's agent channel CA, "sha256:<hex>" (--ca-cert-hash).
+	// With it the server is verified against that CA, which is then stored in
+	// AgentCA and trusted by the agent, and ExchangePinned replaces Exchange.
+	CAHash string
+	// ExchangePinned is Exchange over a connection verified against CAHash;
+	// it also returns the CA certificate (PEM) the server presented, which
+	// it has verified, whether or not LCM accepted the code.
+	ExchangePinned func(ctx context.Context, server, pin, code string, info enroll.AgentInfo) (agent.Joined, []byte, error)
+	Out            io.Writer
 }
 
 // ExchangeHTTP is the production Exchange: LCM's join route over TLS.
@@ -70,12 +80,34 @@ func ExchangeHTTP(ctx context.Context, server, code string, info enroll.AgentInf
 	return c.Join(ctx, code, info)
 }
 
+// ExchangeHTTPPinned is the production ExchangePinned: LCM's join route over
+// TLS with the CA found in the handshake and checked against the pin, not
+// against the system's authorities.
+func ExchangeHTTPPinned(ctx context.Context, server, pin, code string, info enroll.AgentInfo) (agent.Joined, []byte, error) {
+	u, err := enroll.ParseServerURL(server)
+	if err != nil {
+		return agent.Joined{}, nil, err
+	}
+	p, err := agentca.NewPinned(pin, nil)
+	if err != nil {
+		return agent.Joined{}, nil, err
+	}
+	c, err := agent.NewClient(server, "", agent.NewHTTPClientTLS(p.TLSConfig(u.Hostname())), info.Version)
+	if err != nil {
+		return agent.Joined{}, nil, err
+	}
+	joined, err := c.Join(ctx, code, info)
+	return joined, p.CAPEM(), err
+}
+
 type joiner struct {
 	*applier
 	jo     JoinOptions
 	conf   agent.Config
 	secret string
 	grants []string
+	// caPEM is the pinned CA certificate to store; nil without CAHash.
+	caPEM []byte
 	// resumed is set when an earlier join installed the credential and the
 	// code was already used.
 	resumed bool
@@ -134,8 +166,17 @@ func (j *joiner) preflight() error {
 	if err := CheckExecutable(h.Executable); err != nil {
 		return err
 	}
-	if _, err := enroll.ParseServerURL(j.jo.Server); err != nil {
+	server, err := enroll.ParseServerURL(j.jo.Server)
+	if err != nil {
 		return fmt.Errorf("--server: %w", err)
+	}
+	if j.jo.CAHash != "" {
+		if !agentca.ValidPin(j.jo.CAHash) {
+			return fmt.Errorf("--ca-cert-hash %q must be sha256: followed by 64 lowercase hexadecimal digits; copy the whole join command from LCM again", j.jo.CAHash)
+		}
+		if server.Scheme != "https" {
+			return errors.New("--ca-cert-hash needs an https --server")
+		}
 	}
 	if !enroll.ValidCode(j.jo.Code) {
 		return errors.New("the join code on standard input is not an enrollment code; copy the whole join command from LCM again")
@@ -190,7 +231,7 @@ func (j *joiner) preflight() error {
 			}
 		}
 	}
-	for _, f := range []string{AgentConfig, AgentCredential, AgentRelayToken, AgentBinary, AgentUnit, AgentSocket} {
+	for _, f := range []string{AgentConfig, AgentCA, AgentCredential, AgentRelayToken, AgentBinary, AgentUnit, AgentSocket} {
 		info, err := h.FS.Lstat(f)
 		if err == nil && !info.IsRegular() {
 			return fmt.Errorf("%s exists but is not a regular file; move it away", f)
@@ -200,7 +241,7 @@ func (j *joiner) preflight() error {
 	// until its administrator removes it.
 	if prev, err := j.installedConfig(); err != nil {
 		return err
-	} else if server, _ := enroll.ParseServerURL(j.jo.Server); prev != nil && prev.Server != server.String() {
+	} else if prev != nil && prev.Server != server.String() {
 		return fmt.Errorf("this machine already reports to %s as %q; remove that agent first (docs/install.md#removing-a-joined-machine)", prev.Server, prev.Machine)
 	}
 	return nil
@@ -240,7 +281,16 @@ func (j *joiner) installedConfig() (*agent.Config, error) {
 func (j *joiner) exchange(ctx context.Context) error {
 	server, _ := enroll.ParseServerURL(j.jo.Server)
 	info := enroll.AgentInfo{Version: j.jo.Version, Commit: j.jo.Commit, Platform: j.jo.Platform, Grants: j.grants}
-	joined, err := j.jo.Exchange(ctx, server.String(), j.jo.Code, info)
+	var joined agent.Joined
+	var err error
+	if j.jo.CAHash != "" {
+		joined, j.caPEM, err = j.jo.ExchangePinned(ctx, server.String(), j.jo.CAHash, j.jo.Code, info)
+		if err != nil && j.caPEM == nil {
+			return fmt.Errorf("connect to %s and verify its CA: %w", server, err)
+		}
+	} else {
+		joined, err = j.jo.Exchange(ctx, server.String(), j.jo.Code, info)
+	}
 	if err == nil {
 		j.secret = joined.Credential
 		j.conf = agent.Config{Server: server.String(), MachineID: joined.MachineID, Machine: joined.Machine, Grants: j.grants}
@@ -261,6 +311,9 @@ func (j *joiner) exchange(ctx context.Context) error {
 	}
 	if j.jo.Security {
 		j.conf.Relay = agent.DefaultRelay
+	}
+	if j.caPEM != nil {
+		j.conf.CAFile = AgentCA
 	}
 	return j.conf.Validate()
 }
@@ -315,6 +368,11 @@ func (j *joiner) credential(_ context.Context, s *step) error {
 }
 
 func (j *joiner) configuration(_ context.Context, s *step) error {
+	if j.caPEM != nil {
+		if _, err := j.ensureFile(s, AgentCA, bytesContent(j.caPEM), 0o644); err != nil {
+			return err
+		}
+	}
 	_, err := j.ensureFile(s, AgentConfig, bytesContent(j.conf.Marshal()), 0o644)
 	return err
 }

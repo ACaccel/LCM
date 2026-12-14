@@ -8,9 +8,9 @@ Examples use `alice` as the operator account, `example.org` as the domain and `<
 
 ## Overview
 
-The standard installation requires Tailscale: the console is published on the tailnet with `tailscale serve`. Without Tailscale see [Manual install](#manual-install) and [Remote access](#remote-access).
+Tailscale is optional. The standard installation publishes the console on the tailnet with `tailscale serve`. An installation made with `--no-tailscale` installs no proxy: the console stays on `127.0.0.1:7800` and reaching it (an SSH tunnel, your own reverse proxy, the [ingress component](host-components.md#ingress)) is up to you; see [Remote access](#remote-access). Tailscale only decides who can reach the console: remote machines can report to LCM without it through the [agent channel](operations.md#agent-channel).
 
-`lcm host apply` installs LCM on a systemd host whose console is published with `tailscale serve`, and lets LCM deploy itself from `main` afterwards. It installs the host files embedded in the binary (the reviewed files in [`deploy/`](../deploy/)) as described by the root-owned [host configuration](#host-configuration), and can be rerun at any time.
+`lcm host apply` installs LCM on a systemd host, publishes the console with `tailscale serve` unless the host configuration has no `tailscale` entry, and lets LCM deploy itself from `main` afterwards. It installs the host files embedded in the binary (the reviewed files in [`deploy/`](../deploy/)) as described by the root-owned [host configuration](#host-configuration), and can be rerun at any time.
 
 LCM runs as the unprivileged system account `lcm`. The standard installation grants that account exactly one root command, [`self-install`](#self-deploy).
 
@@ -30,7 +30,7 @@ Four components are off by default and switched on in the host configuration. Ea
 - Linux with systemd, `sudo`, `git`, `curl`, `make`, and `jq` (needed by `seed.sh` and `--ts-host`). The optional components assume a Debian or Ubuntu family host: the ingress site follows Debian's nginx layout (`sites-available` and `sites-enabled`) and the security component installs its packages with `apt-get`.
 - An operator account that is not root.
 - Go 1.26+ and Node.js 24 toolchains, by default in the operator's `~/.local/{go,node}`. They build LCM and are copied to `/opt/lcm/toolchain` for self-deploy.
-- Tailscale, signed in with HTTPS certificates enabled: the console is published with `tailscale serve`, and `host apply` refuses to run without the `tailscale` command. For other layouts see [Manual install](#manual-install).
+- Tailscale, signed in with HTTPS certificates enabled, unless you install with `--no-tailscale`: the console is published with `tailscale serve`, and `host apply` refuses to run without the `tailscale` command when the host configuration has a `tailscale` entry. Without Tailscale there is no proxy and no tailnet name.
 - A public repository to deploy from (the `repository` key, see [Self-deploy](#self-deploy)): neither the clone nor the CI check uses credentials.
 
 Needed only for optional components:
@@ -52,7 +52,7 @@ The shortest path to a running console with self-deploy and none of the optional
    sudo deploy/bootstrap.sh
    ```
 
-   On the first run it writes the [host configuration](#host-configuration) with the defaults (`lcm host init`, operator taken from `$SUDO_USER`), then installs everything (`lcm host apply`). `--check` first shows what would change. `host apply` validates everything before it changes anything; on a validation error nothing is changed. What `apply` does is listed under [What host apply does](#what-host-apply-does).
+   On the first run it writes the [host configuration](#host-configuration) with the defaults (`lcm host init`, operator taken from `$SUDO_USER`), then installs everything (`lcm host apply`). Add `--no-tailscale` to install without Tailscale. `--check` first shows what would change. `host apply` validates everything before it changes anything; on a validation error nothing is changed. What `apply` does is listed under [What host apply does](#what-host-apply-does).
 3. Set the console's admin password when `apply` asks, and note where the first API token went ([First login](#first-login)).
 4. Seed the self-deploy service and policy, as the operator:
 
@@ -61,7 +61,7 @@ The shortest path to a running console with self-deploy and none of the optional
    ```
 
    It reads `repository` from the host configuration, applies the self-deploy service and policy, and records a first deployment; see [Install a new host](#install-a-new-host) step 5 for details.
-5. Open `https://<host>:9443`, where `<host>` is the node's tailnet name, and log in as `admin`.
+5. Open `https://<host>:9443`, where `<host>` is the node's tailnet name, and log in as `admin`. Without Tailscale the console is `http://127.0.0.1:7800` on the host itself, for example through `ssh -L 7800:127.0.0.1:7800 <host>`.
 6. Verify: `sudo bin/lcm host status` reads `up to date` for every component, and `curl http://127.0.0.1:7800/api/v1/health` returns `{"status":"ok",...}`.
 
 The console then lists LCM itself and nothing else. Continue with [Install a new host](#install-a-new-host) to add the machine, managed services and optional components.
@@ -130,7 +130,7 @@ Steps 6 to 11 add the machine, services and optional components.
 6. Clones `work/lcm` over HTTPS as `lcm`, enables and starts the service (restarting it when the unit changed) and waits up to 60 s for health.
 7. Installs the enabled optional components: machine power, the deploy helper, ingress, then security.
 8. When `~/.config/lcm/token` of the operator is missing, creates an admin API token and has the operator's own process write it there (mode 0600).
-9. Adds the `tailscale serve` handler last. It refuses a port that something else uses.
+9. Adds the `tailscale serve` handler last, unless the host configuration has no `tailscale` entry. It refuses a port that something else uses.
 
 ### Installed files
 
@@ -144,7 +144,7 @@ Steps 6 to 11 add the machine, services and optional components.
 | `/usr/local/libexec/lcm/self-install` | root 0755 | [`deploy/self-install`](../deploy/self-install) |
 | `/etc/sudoers.d/lcm` | root 0440 | [`deploy/sudoers`](../deploy/sudoers): lets `lcm` run exactly `self-install /var/lib/lcm/work/lcm/bin/lcm` |
 | `/etc/systemd/system/lcm.service` | root 0644 | [`deploy/lcm.service`](../deploy/lcm.service) |
-| `https://<host>:9443` | `tailscale serve` | Tailnet-only HTTPS proxy to `http://127.0.0.1:7800` |
+| `https://<host>:9443` | `tailscale serve` | Tailnet-only HTTPS proxy to `http://127.0.0.1:7800`; absent without Tailscale |
 
 ### Monitoring-only services
 
@@ -162,7 +162,7 @@ Each entry becomes one service resource with adapter `external` and no policies.
 
 ## Host configuration
 
-`/etc/lcm/host.json` says what `lcm host apply` installs. It holds no secrets and no host name; the tailnet name comes from `tailscale status`.
+`/etc/lcm/host.json` says what `lcm host apply` installs. It holds no secrets and no host name; the tailnet name comes from `tailscale status`. `tailscale` may be `null` or absent: `host apply` then neither needs the `tailscale` command nor installs the proxy, and `host status` reports nothing about it.
 
 - It must be a regular file owned by root and not writable by group or others, in root-owned directories that are not symbolic links and not writable by group or others.
 - Decoding is strict: unknown, duplicate or differently cased keys and trailing data are refused.
@@ -198,7 +198,8 @@ sudo bin/lcm host init --operator alice --deploy \
 | `operator` | `--operator` (`$SUDO_USER`) | Non-root administrator account: owns the toolchains to copy and gets the first API token |
 | `repository` | `--repository` (`https://github.com/ACaccel/LCM.git`) | https URL without credentials that self-deploy clones into `work/lcm` and deploys from, branch `main` (see [Self-deploy](#self-deploy)) |
 | `toolchains.go`, `toolchains.node` | `--go-root`, `--node-root` (`~OPERATOR/.local/{go,node}`) | Absolute toolchain directories. They and their ancestors must not be symbolic links, must be owned by root or the operator and writable by no one else. Copied to `/opt/lcm/toolchain` |
-| `tailscale.port` | `--ts-port` (`9443`) | HTTPS port of `tailscale serve` |
+| `tailscale` | `--no-tailscale` (an object) | `null` or absent installs no tailnet proxy and needs no Tailscale; the flag cannot be combined with `--ts-port` |
+| `tailscale.port` | `--ts-port` (`9443`) | HTTPS port of `tailscale serve`; with this entry LCM's own ports are 7800 and this one, which services may not use |
 | `components.machinePower` | `--machine-power` (`false`) | Install the [machine power helper](host-components.md#machine-power-helper) |
 | `components.security` | `--security-machine-id` (`null`) | `{"machineId": "<immutable Machine ID>", "watch": {"deploy": ["/opt/extra"]}}` installs the [security component](host-components.md#security-component). `watch` is optional and adds at most 32 absolute paths per category: `accounts`, `ssh`, `sudoers`, `cron`, `systemd`, `deploy`, `nginx` |
 | `components.deploy` | `--deploy` (`false`) | Install the [deploy helper](host-components.md#deploy-helper) and the build account |
@@ -232,7 +233,7 @@ The keys `extraPaths` and the instance keys `account`, `credentials`, `runtimeDi
 
 ## First login
 
-The console listens on `https://<host>:9443`, where `<host>` is the node's tailnet name (`tailscale.port` in the host configuration).
+The console listens on `https://<host>:9443`, where `<host>` is the node's tailnet name (`tailscale.port` in the host configuration). Without Tailscale it listens on `http://127.0.0.1:7800` only.
 
 1. When `host apply` created the database and runs in a terminal, it asks for the console's admin password (minimum 8 characters) with echo off and passes it to `lcm admin set-password` through a pipe. No process of another account gets the terminal.
 2. Without a terminal `apply` skips the prompt. Set the password later: `sudo -u lcm /usr/local/bin/lcm admin set-password --data-dir /var/lib/lcm`. The same command changes it again, and so does *Change password…* in the console ([console.md](console.md#account-and-preferences)).
@@ -263,11 +264,11 @@ Exit status of `host apply`:
 | 2 | Usage error |
 | 3 | `--check` while changes or manual actions are pending |
 
-`--check` changes nothing; it stages the binary in a temporary directory to validate it. `bootstrap.sh` passes `--replace-binary` and `--check` on to `host apply`. Its first-run flags fail once `host.json` exists, and `--ts-host NAME` only refuses to run when the node's tailnet name differs.
+`--check` changes nothing; it stages the binary in a temporary directory to validate it. `bootstrap.sh` passes `--replace-binary` and `--check` on to `host apply`. Its first-run flags fail once `host.json` exists, and `--ts-host NAME` only refuses to run when the node's tailnet name differs (it excludes `--no-tailscale`).
 
 ### What it fixes and keeps
 
-- Fixed: changed, missing or replaced root files (a file owned by someone else is replaced, never taken over), their modes, directory owners and modes, toolchain copies that differ from their source, a missing checkout, token file or `tailscale serve` handler, and a disabled, stopped or not reloaded unit.
+- Fixed: changed, missing or replaced root files (a file owned by someone else is replaced, never taken over), their modes, directory owners and modes, toolchain copies that differ from their source, a missing checkout, token file or `tailscale serve` handler (when `tailscale` is configured), and a disabled, stopped or not reloaded unit.
 - Kept: an existing `lcm.env`. It is reported when it differs from the embedded one, and one owned by someone other than root needs manual action.
 - Kept: the installed `/usr/local/bin/lcm`, because self-deploy keeps it current. `--replace-binary` installs this build instead.
 - Kept: components switched off in `host.json`. They are reported as `installed but disabled` and never removed. The exception is the security component: switched off, it needs manual action until `apply --remove` removes it (see [host-components.md](host-components.md#security-component)).
@@ -349,13 +350,15 @@ A configured destination whose secret is missing fails its notification node, an
 
 ## Join another machine
 
-Another Linux machine reports to LCM as a [remote machine](machines.md#remote-machines) once its administrator runs one root command that LCM prints. The machine needs systemd, `curl`, `sha256sum` and access to LCM's `tailscale serve` address; `--security` also needs Python 3 and a Debian or Ubuntu family system, like the [security component](host-components.md#security-component).
+Another Linux machine reports to LCM as a [remote machine](machines.md#remote-machines) once its administrator runs one root command that LCM prints. The machine needs systemd, `curl`, `sha256sum` and a network path to LCM: either its `tailscale serve` address or, without Tailscale, the TCP port of the [agent channel](operations.md#agent-channel) (`LCM_AGENT_LISTEN`, which needs `LCM_AGENT_URL`; open that one port in the firewall); `--security` also needs Python 3 and a Debian or Ubuntu family system, like the [security component](host-components.md#security-component).
 
 1. In LCM, create the machine document with `adapter: agent` ([Remote machine document](machines.md#remote-machine-document)), then a join code: `lcm resource enroll <name>`, with `--security` to install the security component too. The code works once, for one hour.
 2. Review the printed command, `echo <code> | sudo sh -c '...'`. It downloads `lcm` from LCM into a temporary directory, checks the SHA-256 written in the command before running it, and runs `lcm host join`, which reads the code from standard input. `echo` is built into the shell, so the code never appears in a process's arguments, which every local user can read while the binary downloads, nor in sudo's log. Like any command line it is kept in your shell history, where the code is useless once used or expired.
 3. Run it on the machine. It ends when LCM has accepted the agent's first report, or after 60 seconds with the agent's last error.
 
 LCM serves the binary only to clients in `LCM_AGENT_NETWORKS`, the tailnet by default ([Configuration](operations.md#components)). Keep `/api/v1/agent/` off any public proxy.
+
+With the agent channel the command also carries `--ca-cert-hash sha256:<hash>`, the pin of LCM's own certificate authority, and downloads with `curl --insecure`. That is safe because the machine runs the binary only after the SHA-256 in the command matches, and the request carries no secret: the code goes to `lcm host join`, which checks the pin before it sends anything.
 
 ### What host join does
 
@@ -366,12 +369,13 @@ LCM serves the binary only to clients in `LCM_AGENT_NETWORKS`, the tailnet by de
 - When `/etc`, `/etc/systemd/system`, `/usr/local/lib` or an existing agent file is not owned by root.
 - When the machine is already joined to another LCM.
 
-The code is exchanged over HTTPS with the system's certificate authorities, without a proxy from the environment and without following redirects. Then it writes, all owned by root:
+The code is exchanged over HTTPS, without a proxy from the environment and without following redirects. Without a pin it uses the system's certificate authorities. With `--ca-cert-hash` it takes the CA from the TLS handshake and accepts it only when the SHA-256 of its public key equals the pin and the server certificate chains to it for the host named in `--server`; the server must be `https`, and nothing is sent before that check passes. Then it writes, all owned by root:
 
 | Path | Mode | Contents |
 |---|---|---|
 | `/etc/lcm-agent/` | 0755 | Configuration directory |
-| `/etc/lcm-agent/agent.json` | 0644 | LCM's address, the machine's ID and name, the relay socket and the granted items |
+| `/etc/lcm-agent/agent.json` | 0644 | LCM's address, the machine's ID and name, the relay socket, the granted items and with a pin the path of `ca.pem` |
+| `/etc/lcm-agent/ca.pem` | 0644 | With `--ca-cert-hash`: LCM's agent CA certificate, the only authority the agent trusts |
 | `/etc/lcm-agent/credential` | 0600 | The machine's credential |
 | `/etc/lcm-agent/relay-token` | 0600 | With `--security`: the token the collector uses for the agent's relay |
 | `/usr/local/lib/lcm-agent/lcm` | 0755 | The verified binary |
@@ -401,8 +405,9 @@ In LCM, revoke the credential (`lcm resource revoke-agent <name> --reason <text>
 
 ## Remote access
 
-LCM serves plain HTTP. The standard installation publishes it through `tailscale serve`. For access beyond that or beyond localhost, run a TLS-terminating reverse proxy (nginx, Caddy) in front, keep LCM on `127.0.0.1`, and set `LCM_COOKIE_SECURE=true`.
+LCM serves plain HTTP. The standard installation publishes it through `tailscale serve`; an installation without Tailscale leaves it on localhost. For access beyond that or beyond localhost, run a TLS-terminating reverse proxy (nginx, Caddy) in front, keep LCM on `127.0.0.1`, and set `LCM_COOKIE_SECURE=true`.
 
+- The installed `lcm.env` sets `LCM_COOKIE_SECURE=true`, which suits HTTPS in front of LCM. Some browsers (Safari, for one) may refuse the session cookie over a plain `http://127.0.0.1` tunnel; then set it to `false` in `/etc/lcm/lcm.env` and restart LCM.
 - Login rate limiting counts failures per client address. Behind a proxy every client has the proxy's address, so one client can lock out all of them.
 - When the proxy sets `X-Forwarded-For` (replacing or appending to a client-supplied value), set `LCM_TRUSTED_PROXIES` to its address, for example `127.0.0.1/32,::1/128` for a local proxy. See [operations.md](operations.md#configuration).
 - The event stream (`/api/v1/events`) needs response buffering turned off in the proxy.
@@ -427,7 +432,7 @@ sudo deploy/uninstall.sh            # keeps data
 sudo deploy/uninstall.sh --purge    # removes data and the account as well
 ```
 
-- Without `--purge` the script stops and disables LCM and removes the unit, the sudoers rule, `self-install`, the binaries and LCM's `tailscale serve` handler. The database, secrets and checkout stay, so running `bootstrap.sh` again restores the installation.
+- Without `--purge` the script stops and disables LCM and removes the unit, the sudoers rule, `self-install`, the binaries and LCM's `tailscale serve` handler (skipped when `tailscale` or `jq` is not installed). The database, secrets and checkout stay, so running `bootstrap.sh` again restores the installation.
 - With `--purge` it also removes `/var/lib/lcm`, `/etc/lcm`, `/opt/lcm` and the `lcm` account.
 - The `tailscale serve` handler is removed only when it still proxies to `http://127.0.0.1:7800`. Pass `--ts-port` if the port is not 9443.
 - The operator's token file (`~/.config/lcm/token`) is left alone; delete it yourself.

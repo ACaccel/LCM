@@ -433,7 +433,7 @@ func TestIngressUsesStoredOptions(t *testing.T) {
 func TestIngressConfigValidation(t *testing.T) {
 	base := func() Config {
 		return Config{
-			Operator: "alice", Repository: DefaultRepository, Toolchains: Toolchains{Go: "/opt/go", Node: "/opt/node"}, Tailscale: Tailscale{Port: 9443},
+			Operator: "alice", Repository: DefaultRepository, Toolchains: Toolchains{Go: "/opt/go", Node: "/opt/node"}, Tailscale: &Tailscale{Port: 9443},
 			Components: Components{Ingress: &Ingress{Domain: "example.org", TLS: IngressTLS{Email: "ops@example.org"}}},
 			Services: map[string]ServiceGrant{
 				"web":  {Port: 3200, Route: &RouteGrant{Prefix: "/web/"}},

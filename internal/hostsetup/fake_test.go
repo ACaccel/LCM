@@ -878,7 +878,7 @@ func newTestHost(t *testing.T) *testHost {
 	}
 	th.cfg = Config{
 		Operator: "alice", Repository: DefaultRepository,
-		Toolchains: Toolchains{Go: goRoot, Node: nodeRoot}, Tailscale: Tailscale{Port: 9443},
+		Toolchains: Toolchains{Go: goRoot, Node: nodeRoot}, Tailscale: &Tailscale{Port: 9443},
 	}
 	th.writeConfig(th.cfg)
 	return th

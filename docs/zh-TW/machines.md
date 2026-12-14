@@ -368,9 +368,11 @@ spec:
 
 指令中的位址是那台機器連到 LCM 用的位址：`--server-url`、`LCM_AGENT_URL`，未設定時用建立代號那個請求所連到的位址（[設定](operations.md#元件)）。loopback 位址絕不取自請求，因為在那台機器上它指的是機器本身：透過 SSH 通道連到 LCM 的管理者要明確傳入位址。
 
+使用 [agent channel](operations.md#agent-channel)（`LCM_AGENT_LISTEN`）時，位址一律是 `LCM_AGENT_URL`，`--server-url` 只能重複同一個值，而且指令還會帶有 LCM 自己 CA 的釘選值，所以遠端機器既不需要 Tailscale，也不需要公開憑證。此時 agent 只信任那個 CA。
+
 ### Agent
 
-- agent 使用和本機機器相同的有上限探測來觀測，每個間隔透過 HTTPS 推送一份報告給 LCM：快照、設備身分雜湊，以及所選 unit 的日誌事件。
+- agent 使用和本機機器相同的有上限探測來觀測，每個間隔透過 HTTPS 推送一份報告給 LCM（LCM 使用 agent channel 時，依加入時儲存的 CA 驗證）：快照、設備身分雜湊，以及所選 unit 的日誌事件。
 - 它以動態的無特權使用者執行，可以讀取日誌。憑證只有 root 能讀，由 systemd 交給服務。
 - LCM 無法連線時，它會繼續觀測並暫存最多 120 份報告，以 5 秒到 5 分鐘的退避時間重試。暫存滿了會丟掉最舊的報告並計數。日誌事件會從上次被接受的位置重新讀取，所以只要事件還在日誌裡，丟掉報告也不會遺失日誌事件。
 - 憑證被拒（已撤銷，或機器已解除納管）時，agent 每 5 分鐘重試一次。

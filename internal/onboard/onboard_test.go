@@ -34,7 +34,7 @@ func baseConfig() hostsetup.Config {
 	return hostsetup.Config{
 		Operator: "alice", Repository: "https://github.com/ACaccel/LCM.git",
 		Toolchains: hostsetup.Toolchains{Go: "/home/alice/.local/go", Node: "/home/alice/.local/node"},
-		Tailscale:  hostsetup.Tailscale{Port: 9443},
+		Tailscale:  &hostsetup.Tailscale{Port: 9443},
 		Components: hostsetup.Components{Deploy: true, Ingress: &hostsetup.Ingress{Domain: "example.org", ACMEWebroot: "/var/www/lcm-acme", TLS: hostsetup.IngressTLS{Email: "ops@example.org"}}},
 		Runtimes:   map[string]string{"node24": "/home/alice/.local/node"},
 		Backup:     &hostsetup.Backup{Dir: "/var/backups/lcm-services"},

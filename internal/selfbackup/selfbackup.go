@@ -7,8 +7,9 @@
 // of services, under the resource name "lcm".
 //
 // Layout of <dir>/<id>/ (mode 0700, id is the UTC time and eight hex
-// digits): lcm.db, secrets/<name> (mode 0600) and manifest.json with the
-// size and SHA-256 of every file. A backup is written to <id>.tmp and
+// digits): lcm.db, secrets/<name> (mode 0600), agent-ca/ca.pem and ca.key
+// of the agent channel when it is on, and manifest.json with the size and
+// SHA-256 of every file. A backup is written to <id>.tmp and
 // renamed when complete. A running server cannot replace its own database,
 // so restoring is the offline command lcm admin restore (restore.go).
 package selfbackup
@@ -33,6 +34,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ACaccel/lcm/internal/agentca"
 	"github.com/ACaccel/lcm/internal/audit"
 	"github.com/ACaccel/lcm/internal/auth"
 	"github.com/ACaccel/lcm/internal/catalog"
@@ -49,6 +51,7 @@ const (
 	manifestName = "manifest.json"
 	dbName       = "lcm.db"
 	secretsName  = "secrets"
+	caName       = agentca.DirName
 	tmpSuffix    = ".tmp"
 	// maxSecretSize and maxSecrets bound what is copied of the secrets
 	// directory; real secrets are far smaller (see package secret).
@@ -77,6 +80,9 @@ type Config struct {
 	DirMustExist bool
 	// SecretsDir holds the secret files to copy; it may not exist.
 	SecretsDir string
+	// CADir holds the CA files of the agent channel, which remote machines
+	// pin; it may not exist (the channel is off).
+	CADir string
 	// Keep is how many UTC days keep their newest backup.
 	Keep     int
 	Recorder Recorder
@@ -261,6 +267,11 @@ func (b *Backuper) backup(ctx context.Context, now time.Time) (res Result, err e
 		return res, fmt.Errorf("copy the secrets: %w", err)
 	}
 	m.Files = append(m.Files, secrets...)
+	ca, err := b.copyCA(tmp)
+	if err != nil {
+		return res, fmt.Errorf("copy the agent CA: %w", err)
+	}
+	m.Files = append(m.Files, ca...)
 	raw, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return res, err
@@ -277,10 +288,14 @@ func (b *Backuper) backup(ctx context.Context, now time.Time) (res Result, err e
 	for _, f := range m.Files {
 		res.Size += f.Size
 	}
+	sources := []model.BackupSource{{Type: model.BackupSQLite, Path: dbName}, {Type: model.BackupFiles, Path: secretsName}}
+	if len(ca) > 0 {
+		sources = append(sources, model.BackupSource{Type: model.BackupFiles, Path: caName})
+	}
 	rec := catalog.BackupRecord{
 		Resource: Resource, Kind: catalog.BackupKindSelf, BackupID: id, StartedAt: now, Outcome: catalog.OutcomeSucceeded,
 		Size: res.Size, ManifestSHA256: res.ManifestSHA256, Actor: systemActor,
-		Sources: []model.BackupSource{{Type: model.BackupSQLite, Path: dbName}, {Type: model.BackupFiles, Path: secretsName}},
+		Sources: sources,
 	}
 	if res.RecordID, err = b.cfg.Recorder.AddBackup(ctx, rec); err != nil {
 		return res, fmt.Errorf("the backup %s was made, but recording it failed: %w", id, err)
@@ -385,6 +400,69 @@ func (b *Backuper) copySecrets(tmp string) ([]manifestFile, error) {
 		files = append(files, f)
 	}
 	return files, nil
+}
+
+// caFiles are the files of the agent CA directory, certificate first.
+var caFiles = []string{agentca.CertFile, agentca.KeyFile}
+
+// copyCA copies the two CA files of the agent channel. Nothing is copied
+// when the directory does not exist; a directory with only one of the files
+// is copied as it is, since the server refuses to start with it anyway.
+func (b *Backuper) copyCA(tmp string) ([]manifestFile, error) {
+	if b.cfg.CADir == "" {
+		return nil, nil
+	}
+	root, err := os.OpenRoot(b.cfg.CADir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	out := filepath.Join(tmp, caName)
+	var files []manifestFile
+	for _, name := range caFiles {
+		info, err := root.Lstat(name)
+		if errors.Is(err, fs.ErrNotExist) || (err == nil && !info.Mode().IsRegular()) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if len(files) == 0 {
+			if err := os.Mkdir(out, 0o700); err != nil {
+				return nil, err
+			}
+		}
+		if err := copyFrom(root, name, filepath.Join(out, name)); err != nil {
+			return nil, err
+		}
+		f, err := fileEntry(tmp, filepath.Join(caName, name))
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, f)
+	}
+	return files, nil
+}
+
+// copyFrom copies one file of root to dst (mode 0600), at most maxSecretSize.
+func copyFrom(root *os.Root, name, dst string) error {
+	src, err := root.Open(name)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = src.Close() }()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // a fixed name below the backup being written
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, io.LimitReader(src, maxSecretSize))
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // prune applies the retention to the backup directory and marks what it

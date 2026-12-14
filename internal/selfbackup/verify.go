@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/ACaccel/lcm/internal/secret"
@@ -18,14 +19,20 @@ import (
 // been put together by hand.
 const maxManifestSize = 1 << 20
 
-// validFileName reports whether name may appear in a manifest: the database
-// or a secret file with a valid name.
+// validFileName reports whether name may appear in a manifest: the database,
+// a secret file with a valid name or a file of the agent CA.
 func validFileName(name string) bool {
 	if name == dbName {
 		return true
 	}
 	dir, file, ok := strings.Cut(name, "/")
-	return ok && dir == secretsName && secret.ValidName(file)
+	switch {
+	case !ok:
+		return false
+	case dir == caName:
+		return slices.Contains(caFiles, file)
+	}
+	return dir == secretsName && secret.ValidName(file)
 }
 
 // verified is a backup whose files match its manifest.

@@ -92,10 +92,22 @@
 | 變數 / 旗標 | 預設值 | 意義 |
 |---|---|---|
 | `LCM_MACHINE_POWER` / `--machine-power` | `false` | 只有在另外安裝的 helper 與復原前置條件都通過後，才允許新的機器電源請求。停用時仍可查詢收據（[host-components.md](host-components.md#machine-power-helper)） |
-| `LCM_AGENT_URL` / `--agent-url` | 空 | [遠端機器](machines.md#遠端機器)加入指令中的 LCM 位址，格式 `https://host[:port]`，填機器連到 LCM 用的位址（通常是 `tailscale serve` 的位址）。留空時使用建立代號那個請求所連到的位址，但絕不使用 loopback 位址（透過 SSH 通道連到 LCM 的管理者必須用 `--server-url` 傳入位址）；只有 loopback IP 可以用 `http`。LCM 監聽 loopback 位址而此設定是非 loopback 位址時，除非 `LCM_TRUSTED_PROXIES` 列出該 proxy，否則啟動失敗：不然所有機器會共用 proxy 的用戶端位址，20 次錯誤的加入代號就會讓所有加入被封鎖十分鐘 |
-| `LCM_AGENT_NETWORKS` / `--agent-networks` | `100.64.0.0/10,fd7a:115c:a1e0::/48` | 可以下載 agent 執行檔的用戶端網段，預設是 Tailscale 的位址範圍。用戶端位址依 `LCM_TRUSTED_PROXIES` 判斷：在 `tailscale serve` 後方要設成 `127.0.0.1/32,::1/128`，否則所有下載都會被拒。無效的項目會讓啟動失敗 |
+| `LCM_AGENT_LISTEN` / `--agent-listen` | 空（關閉） | [agent channel](#agent-channel) 的 `host:port`：第二個 TLS 監聽，只提供 agent 路由，使用 LCM 自己的憑證授權單位（CA）。需要 `LCM_AGENT_URL`；不可與 `LCM_LISTEN`、`LCM_PPROF_LISTEN` 相同 |
+| `LCM_AGENT_URL` / `--agent-url` | 空 | [遠端機器](machines.md#遠端機器)加入指令中的 LCM 位址，格式 `https://host[:port]`，填機器連到 LCM 用的位址。沒有 agent channel 時（通常是 `tailscale serve` 的位址），留空會使用建立代號那個請求所連到的位址，但絕不使用 loopback 位址（透過 SSH 通道連到 LCM 的管理者必須用 `--server-url` 傳入位址）；只有 loopback IP 可以用 `http`。LCM 監聽 loopback 位址而此設定是非 loopback 位址時，除非 `LCM_TRUSTED_PROXIES` 列出該 proxy，否則啟動失敗：不然所有機器會共用 proxy 的用戶端位址，20 次錯誤的加入代號就會讓所有加入被封鎖十分鐘。設定了 `LCM_AGENT_LISTEN` 時，這個值為必填、必須是 `https`，也是加入指令唯一會使用的位址；channel 的憑證就是為它的主機名稱簽發的，上述 proxy 規則不適用 |
+| `LCM_AGENT_NETWORKS` / `--agent-networks` | `100.64.0.0/10,fd7a:115c:a1e0::/48` | 可以下載 agent 執行檔的用戶端網段，預設是 Tailscale 的位址範圍。用戶端位址依 `LCM_TRUSTED_PROXIES` 判斷：在 `tailscale serve` 後方要設成 `127.0.0.1/32,::1/128`，否則所有下載都會被拒。無效的項目會讓啟動失敗。agent channel 只在明確設定這個值時才套用它，並以直接連線的對端位址判斷；否則 channel 對所有用戶端提供執行檔，因為指令中的檢查不依賴網路 |
 | `LCM_SECURITY_ENABLED`、`LCM_SECURITY_MACHINE_ID`、`LCM_SECURITY_KONATA_URL`、`LCM_SECURITY_TOKEN_SECRET`、`LCM_SECURITY_WEBHOOK_URL_SECRET`、`LCM_SECURITY_WEBHOOK_TOKEN_SECRET` | `false`、空、空、空、空、空 | 選用的安全模組。僅限環境變數（沒有旗標）；說明見 [security.md](security.md#設定)。Konata 與 webhook 變數也決定[系統通知](#系統通知)的管道，不論 `LCM_SECURITY_ENABLED` 是否開啟 |
 | `LCM_HEARTBEAT_URL_SECRET`、`LCM_HEARTBEAT_INTERVAL` | 空、`5m` | 對外部監控的主動心跳。僅限環境變數（沒有旗標）；說明見[心跳](#心跳) |
+
+### Agent channel
+
+遠端機器不需要 Tailscale，也不需要公開 CA 簽發的憑證，就能連到 LCM。設定 `LCM_AGENT_LISTEN` 後，LCM 會多開一個使用 TLS 的監聽，只提供五個 agent 路由（`/api/v1/agent/join`、`report`、`binary/{platform}` 與兩個 `security` 路由）；其他一切，包括主控台與其餘 API，在這個監聽上都回應 404。它與主監聽走同樣的 handler 與 middleware，只有兩點不同：用戶端位址一律是直接連線的對端位址（忽略轉送標頭，所以不能信任反向代理），而 `LCM_AGENT_NETWORKS` 只在明確設定時才套用。
+
+- **憑證授權單位。** 第一次啟動時，LCM 會在 `<data dir>/agent-ca/` 建立自己的 CA（ECDSA P-256，有效期十年），並為 `LCM_AGENT_URL` 的主機名稱簽發 channel 的憑證。憑證有效期 90 天，剩餘不到 30 天時由執行中的伺服器自動更新，不需要重新啟動。LCM 絕不會自行替換 CA。
+- **信任。** `lcm resource enroll` 產生的加入指令帶有 CA 的釘選值：`--ca-cert-hash sha256:<hash>`，也就是它的公開金鑰的 SHA-256。機器用 `curl --insecure` 下載執行檔，這只在指令同時帶有執行檔的 SHA-256 且請求不含任何機密時才安全；接著 `lcm host join` 連到 LCM，只接受公開金鑰雜湊與釘選值相同的 CA，確認後才送出加入代號。它把 CA 存在 `/etc/lcm-agent/ca.pem`，之後 agent 只信任這個 CA（[host join 做了什麼](install.md#host-join-做了什麼)）。機器自己的憑證（bearer 機密）就在這個 channel 上傳送。
+- **檢查釘選值。**手動檢查：`openssl x509 -in <data dir>/agent-ca/ca.pem -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256`。
+- **位址。** 防火牆必須讓機器連到 `LCM_AGENT_LISTEN` 的 TCP 連接埠。啟用 channel 後，加入指令只會使用 `LCM_AGENT_URL`：不同的 `--server-url` 會被拒絕（422），因為只有那個主機名稱出現在憑證中。
+- **更改位址。** `LCM_AGENT_URL` 改成另一個主機名稱後請重新啟動 LCM：憑證已不相符，所以會為新的主機名稱重新簽發；已加入的機器只有在它們拿到的主機名稱不變時才能繼續運作，否則要重新加入。
+- **備份。** `agent-ca/` 屬於[自動備份](#自動備份)與還原的一部分。CA 遺失表示所有已加入的機器都必須重新加入，因為它們只信任那個 CA。
 
 ## 元件狀態
 
@@ -160,9 +172,10 @@ LCM 送出 `GET`，逾時十秒，不跟隨轉址，2xx 回應算成功。只有
 | `lcm.db`（+ `-wal`、`-shm`） | Controller 狀態：資源、policy、module、run、歷史、稽核記錄、鎖、token、維護與操作。特權 helper 的收據另外儲存 |
 | `controller.lock` | `serve` 持有的獨占檔案鎖。同一個目錄上的第二個 controller 會被拒絕。絕不要刪除或取代它來繞過鎖 |
 | `secrets/` | 機密檔案，除非 `LCM_SECRETS_DIR` 把它們移到別處 |
+| `agent-ca/`（權限 0700） | `ca.pem` 與 `ca.key`（0600），[agent channel](#agent-channel) 的 CA；設定 `LCM_AGENT_LISTEN` 時建立一次。屬於自動備份的一部分 |
 | `calendars/` | `trigger.cron` 的行事曆檔案 |
 | `work/<name>` | 每個有來源的服務的建置 checkout。刪除後會在下一次部署時重新 clone；備份與作業會在其中執行，所以只有在建置輸出可以丟棄時才刪除 |
-| `backups/`（權限 0700） | LCM 自己的備份（除非 `LCM_SELF_BACKUP_DIR` 指定了其他目錄）：每次備份一個目錄，內含 `lcm.db`、`secrets/` 與 `manifest.json` |
+| `backups/`（權限 0700） | LCM 自己的備份（除非 `LCM_SELF_BACKUP_DIR` 指定了其他目錄）：每次備份一個目錄，內含 `lcm.db`、`secrets/`、agent channel 有 CA 時的 `agent-ca/`，以及 `manifest.json` |
 
 ## 備份與還原
 
@@ -176,7 +189,7 @@ LCM 自己的備份由 policy 執行，和其他自動化一樣：`lcm-backup` �
 
 - 備份 policy 被暫停或刪除，就沒有備份。這種情況不會送出任何訊息；最近一次成功的備份（若從未成功過，則是預設 policy 的部署時間）超過 48 小時後，Console 會在「待處理事項」列出「LCM 自身資料庫已超過 48 小時沒有成功的備份」（[console.md](console.md#首頁)）。要恢復，請繼續該 policy，或在任一 policy 加入 `lcm.backup` 節點。
 - `LCM_SELF_BACKUP_KEEP=0` 會關閉備份：不部署該 policy，仍含此節點的 policy 會失敗，並在訊息中指出這個設定。之後設為大於 0，會在下次啟動時部署該 policy，除非標記顯示它曾經部署過。
-- 備份使用 `VACUUM INTO`，在 LCM 執行的同時寫出一份一致的 `lcm.db` 副本。機密目錄中可讀取的機密檔案會複製到它旁邊，而 `manifest.json` 記錄結構與每個檔案的 SHA-256。
+- 備份使用 `VACUUM INTO`，在 LCM 執行的同時寫出一份一致的 `lcm.db` 副本。機密目錄中可讀取的機密檔案，以及 [agent channel](#agent-channel) 有 CA 時它的兩個檔案 `agent-ca/ca.pem` 與 `ca.key`，會複製到它旁邊，而 `manifest.json` 記錄結構與每個檔案的 SHA-256。
 - 它以 `lcm` 帳號、無特權的方式執行，所以沒有 deploy 元件時也能運作。兩個備份不會同時執行：第二次執行會失敗，並說明已有備份在進行。
 - 備份位於 `<backup dir>/<id>/`（0700），備份目錄預設是 `<data dir>/backups`，除非 [`LCM_SELF_BACKUP_DIR`](#備份位置) 指定了其他目錄。最近 `LCM_SELF_BACKUP_KEEP` 天中，每天最新的一份會保留（預設 7），所以同一天多跑的備份會互相取代。
 - 每份備份都是資源 `lcm` 的一筆紀錄（`GET /api/v1/resources/lcm/backups`，kind 為 `self`；`GET /api/v1/self-backups` 連同它們所在的目錄與執行備份的 policy 一起列出）。Console 在「設定 > 帳號與偏好」列出它們（[console.md](console.md#帳號與偏好)）。
@@ -212,7 +225,7 @@ sudo tar -C /var/lib/lcm -czf /var/backups/lcm/secrets-$(date +%F).tgz secrets c
 
 沒有 `sqlite3` CLI 時，請停止 LCM，並把 `lcm.db` 連同它的 `-wal` 檔案一起複製。
 
-請單獨備份 `secrets/`，並比資料庫更小心地保管。也要保留對應的二進位檔與主機設定，包括連線檔案。
+請單獨備份 `secrets/`，並比資料庫更小心地保管。使用 [agent channel](#agent-channel) 時，`agent-ca/` 也要用同樣的方式複製：已加入的機器釘選的就是這個 CA。也要保留對應的二進位檔與主機設定，包括連線檔案。
 
 ### 還原
 
@@ -229,16 +242,16 @@ sudo systemctl start lcm.service
 1. 在伺服器持有資料目錄（鎖定檔 `controller.lock`）時拒絕執行。
 2. 依 manifest 中的大小與 SHA-256 檢查備份的每個檔案，並拒絕儲存結構比這個執行檔所支援的更新的備份。
 3. 把檔案複製到現用檔案旁邊，再檢查一次副本，並對資料庫執行 SQLite 的完整性檢查。
-4. 把目前的 `lcm.db`、它的 `-wal` 與 `-shm` 檔案以及 `secrets/` 移到 `<data dir>/pre-restore-<UTC 時間>/`，再把副本改名到位。中途失敗會把所有東西改名回去。
+4. 把目前的 `lcm.db`、它的 `-wal` 與 `-shm` 檔案、`secrets/` 以及備份中有的 `agent-ca/` 移到 `<data dir>/pre-restore-<UTC 時間>/`，再把副本改名到位。中途失敗會把所有東西改名回去。
 5. 印出 manifest 的檢查碼、放到位的內容、被取代的資料去了哪裡，以及能復原這次還原的 `mv` 指令。
 
 注意：
 
 - 以 root 執行時，還原的檔案屬於資料目錄的擁有者。
-- 沒有 `secrets/` 目錄的備份會讓目前的機密維持原樣。
+- 沒有 `secrets/` 目錄的備份會讓目前的機密維持原樣，沒有 `agent-ca/` 的備份則會讓目前的 CA 維持原樣。
 - 較舊結構的備份會在伺服器啟動時遷移。執行檔能開啟還原後的資料庫時，會加上稽核項目 `lcm.restore`；否則印出的報告就是唯一的紀錄。
 - `--data-dir`、`--secrets-dir` 與 `--self-backup-dir` 選擇目錄。明確給了 `--data-dir` 時，環境中的 `LCM_SECRETS_DIR` 與 `LCM_SELF_BACKUP_DIR` 會被忽略，所以還原到另一個目錄絕不會碰到現用的機密，並且在 `<data dir>/backups` 尋找備份 ID；請用 `--self-backup-dir` 指定備份目錄，或直接給備份的路徑。
-- 要復原時，停止 LCM 並執行印出的 `mv` 指令。`pre-restore-<時間>` 目錄含有資料庫與機密，確認這次還原沒問題後請刪除它。
+- 要復原時，停止 LCM 並執行印出的 `mv` 指令。`pre-restore-<時間>` 目錄含有資料庫、機密與 CA，確認這次還原沒問題後請刪除它。
 
 ### 還原演練
 
@@ -314,6 +327,7 @@ sudo bin/lcm host upgrade
    - `bin/lcm`：舊的二進位檔（`lcm.prev` 仍歸 self-install 所有）。
    - `etc-lcm/`：整個 `/etc/lcm`。
    - `secrets/`：`lcm.env` 中的 `LCM_SECRETS_DIR`，預設為 `<data dir>/secrets`。
+   - [agent channel](#agent-channel) 的 `agent-ca/` 不在這個備份組中：升級從不更動它，每日自動備份與[手動複製](#手動備份)會涵蓋它。
    - `manifest.json`：兩個版本與結構、每個檔案的 SHA-256 與大小，以及回復時要還原的檔案的原始來源、擁有者與權限。
 4. **安裝**暫存的建置為 `/usr/local/bin/lcm`（原子性取代）並驗證它。
 5. **關閉自動化後啟動**，並等待最多 120 秒，讓 `/api/v1/health` 回報新版本。然後資料庫必須回報新的儲存結構。
@@ -432,6 +446,10 @@ systemctl list-units --failed 'lcm-self-update-*'      # rejected updates; clear
 | `lcm resource enroll` 回應 409 | 機器已有有效憑證 | 先撤銷（[machines.md](machines.md#撤銷-agent)） |
 | 加入以 `no report reached LCM` 結束 | agent 連不到 LCM，或 LCM 拒絕它的報告 | 在那台機器上執行 `journalctl -u lcm-agent` 與 `sudo /usr/local/lib/lcm-agent/lcm agent status` |
 | 加入以 `relay socket did not start` 或 `security relay is unavailable` 結束 | `lcm-agent.socket` 沒有啟動（例如 collector 的群組不存在），或讀不到 relay token；agent 仍會回報 | 在那台機器上執行 `journalctl -u lcm-agent.socket -u lcm-agent` 與 `sudo /usr/local/lib/lcm-agent/lcm agent status` |
+| `host join` 以 `connect to ... and verify its CA` 與 `holds no CA certificate with the pinned key` 結束 | 指令中的雜湊不是機器連到的伺服器的 CA：位址不是通往 LCM 的 agent channel，或指令是在 CA 被替換之前產生的 | 建立新的加入代號並執行新的指令；確認 `LCM_AGENT_URL` 是 channel 的位址 |
+| `host join` 連不上，或 `curl` 在 channel 的連接埠逾時 | 機器連不到 `LCM_AGENT_LISTEN` 的連接埠 | 在防火牆或安全群組開放該 TCP 連接埠；在機器上用 `curl --insecure -I <LCM_AGENT_URL>/api/v1/agent/binary/linux-amd64` 測試 |
+| 已加入機器的 agent 記錄 `certificate is valid for ..., not ...` | `LCM_AGENT_URL` 改成另一個主機名稱而 LCM 沒有重新啟動，或機器用的 LCM 名稱與 `LCM_AGENT_URL` 不同 | 重新啟動 LCM 讓它重新簽發憑證，並在 `LCM_AGENT_URL` 與機器上使用同一個主機名稱（[Agent channel](#agent-channel)） |
+| LCM 無法啟動，訊息為 `agent CA: ...` 並提到 `agent-ca/ca.pem` 與 `ca.key` | 兩個檔案其中之一遺失、無法讀取或無法解析，或 CA 已過期 | 從備份還原；沒有備份就移除兩個檔案、重新啟動，並讓每台機器重新加入 |
 | 遠端機器的健康狀態是 `unknown` | agent 停止回報 | 在那台機器上執行同樣兩個指令；`lcm resource agent <name>` 會顯示最後一次回報 |
 
 ### 在 reverse proxy 後方

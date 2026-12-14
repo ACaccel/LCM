@@ -84,7 +84,7 @@ func TestInit(t *testing.T) {
 
 	th.fs.remove(ConfigPath)
 	bad := c
-	bad.Tailscale.Port = 70000
+	bad.Tailscale = &Tailscale{Port: 70000}
 	if err := Init(th.host, ConfigPath, bad); err == nil || th.fs.get(ConfigPath) != nil {
 		t.Fatalf("invalid config: %v", err)
 	}

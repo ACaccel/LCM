@@ -26,6 +26,7 @@ First run only, when $config does not exist yet (afterwards edit that file):
   --go-root DIR      Go toolchain to copy (default: ~OPERATOR/.local/go)
   --node-root DIR    Node.js toolchain to copy (default: ~OPERATOR/.local/node)
   --ts-port PORT     HTTPS port of tailscale serve (default: 9443)
+  --no-tailscale     install without Tailscale: LCM stays on 127.0.0.1:7800 and you provide the way to reach it
   --repo URL         repository LCM deploys itself from (default: https://github.com/ACaccel/LCM.git)
 EOF
 }
@@ -47,6 +48,7 @@ while (($#)); do
 		esac
 		shift 2
 		;;
+	--no-tailscale) init_args+=(--no-tailscale) && given+=("$1") && shift ;;
 	--replace-binary | --check) apply_args+=("$1") && shift ;;
 	-h | --help) usage && exit 0 ;;
 	*) usage >&2 && exit 2 ;;
@@ -72,6 +74,7 @@ fi
 ((EUID == 0)) || die "run as root: sudo deploy/bootstrap.sh"
 [[ -f $binary && ! -L $binary && -x $binary ]] || die "no binary at $binary; run 'make build' first"
 if [[ -n $ts_host ]]; then
+	[[ ${given[*]} != *--no-tailscale* ]] || die "--ts-host and --no-tailscale exclude each other"
 	command -v tailscale >/dev/null && command -v jq >/dev/null || die "--ts-host needs tailscale and jq"
 	self_dns=$(tailscale status --json | jq -r '.Self.DNSName // ""' | sed 's/\.$//')
 	[[ $self_dns == "$ts_host" ]] || die "this node is '$self_dns' on the tailnet, not --ts-host $ts_host"

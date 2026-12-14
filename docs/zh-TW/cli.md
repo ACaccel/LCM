@@ -39,7 +39,7 @@ bin/lcm token create --name cli > token && chmod 600 token
 
 | 指令 | 用途 |
 |---|---|
-| `lcm serve [flags]` | 執行 HTTP 伺服器。[operations.md](operations.md#設定) 的每個設定都有意義相同的旗標；`lcm serve -h` 會列出。旗標優先於對應的環境變數。 |
+| `lcm serve [flags]` | 執行 HTTP 伺服器。[operations.md](operations.md#設定) 的每個設定都有意義相同的旗標（`--agent-listen` 啟動 [agent channel](operations.md#agent-channel)）；`lcm serve -h` 會列出。旗標優先於對應的環境變數。 |
 | `lcm admin set-password [--username admin] [--data-dir dir]` | 建立 admin 使用者或變更其密碼。在終端機上會提示輸入兩次且不回顯（至少 8 個字元）；stdin 是管線時讀取一行。 |
 | `lcm admin backups [--data-dir dir] [--secrets-dir dir] [--self-backup-dir dir]` | 列出備份目錄（`--self-backup-dir`、`LCM_SELF_BACKUP_DIR`，否則是 `<data dir>/backups`；明確給了 `--data-dir` 時會忽略環境中的值）中 LCM 自己的備份：ID、時間（UTC）、大小，以及 `verified`；檔案不再與 manifest 相符時則是 `DAMAGED` 與原因。它只讀取檔案。 |
 | `lcm admin restore <backup-id\|path> [--data-dir dir] [--secrets-dir dir] [--self-backup-dir dir]` | 在 LCM 停止時，用備份的資料庫與機密取代現有的；以 root 或 `lcm` 帳號執行。伺服器執行中時會拒絕，會驗證 manifest，把目前的資料移到 `<data dir>/pre-restore-<時間>`，並印出如何復原（[operations.md](operations.md#還原)）。 |
@@ -71,6 +71,7 @@ sudo bin/lcm host init --operator alice --deploy --backup-dir /var/backups/lcm
 | `--repository <url>` | LCM 儲存庫 | LCM 自我部署所用的儲存庫（https，不含認證資訊）。 |
 | `--go-root <dir>`, `--node-root <dir>` | `~OPERATOR/.local/go`, `~OPERATOR/.local/node` | 要複製的 Go 與 Node.js 工具鏈。 |
 | `--ts-port <port>` | `9443` | `tailscale serve` 的 HTTPS 連接埠。 |
+| `--no-tailscale` | 關閉 | 不寫入 `tailscale` 項目：LCM 維持在 `127.0.0.1:7800`，`host apply` 既不需要 Tailscale 也不安裝 proxy。不能和 `--ts-port` 一起用。 |
 | `--machine-power` | 關閉 | 安裝機器電源 helper（[host-components.md](host-components.md#machine-power-helper)）。 |
 | `--security-machine-id <id>` | 無 | 為具有此不可變 ID 的 Machine 安裝資安元件（[host-components.md](host-components.md#security-component)）。 |
 | `--deploy` | 關閉 | 安裝 deploy helper，以及 `managed` 服務需要的 build 帳號（[host-components.md](host-components.md#deploy-helper)）。 |
@@ -156,7 +157,9 @@ sudo bin/lcm host journal [--remove] <unit> [--check] [--config path]
 
 ### host join
 
-`lcm host join --server URL [--security]` 讓這台機器以[遠端機器](machines.md#遠端機器)的身分加入 LCM。它以 root 執行，執行檔來自加入指令下載並核對過的檔案；`lcm resource enroll` 會印出完整的指令。一次性代號從標準輸入讀取（在終端機上輸入時不顯示），絕不經由參數傳入。它會安裝並啟動 `lcm-agent` 服務，等待第一份報告（[host join 做了什麼](install.md#host-join-做了什麼)）。`--security` 會一併安裝資安元件，以及 agent 給 collector 用的 relay socket。
+`lcm host join --server URL [--ca-cert-hash sha256:<hash>] [--security]` 讓這台機器以[遠端機器](machines.md#遠端機器)的身分加入 LCM。它以 root 執行，執行檔來自加入指令下載並核對過的檔案；`lcm resource enroll` 會印出完整的指令。一次性代號從標準輸入讀取（在終端機上輸入時不顯示），絕不經由參數傳入。它會安裝並啟動 `lcm-agent` 服務，等待第一份報告（[host join 做了什麼](install.md#host-join-做了什麼)）。`--security` 會一併安裝資安元件，以及 agent 給 collector 用的 relay socket。
+
+`--ca-cert-hash` 是 LCM 的 [agent channel](operations.md#agent-channel) CA 的釘選值，由 LCM 寫入指令：此時 `--server` 必須是 `https`，指令只信任公開金鑰雜湊相符的 CA，把它存到 `/etc/lcm-agent/ca.pem`，並在 `agent.json` 設定 `caFile`。
 
 ## lcm add
 

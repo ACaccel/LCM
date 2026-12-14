@@ -17,6 +17,10 @@ import (
 // does not keep a state that is no longer true.
 const reconcileInterval = time.Minute
 
+// agentCertificateCheck is how often the server certificate of the agent
+// channel is checked for renewal; it is renewed with 30 days left.
+const agentCertificateCheck = 6 * time.Hour
+
 // systemNoticeInterval is how often the queue of policy messages for the
 // system channels is delivered.
 const systemNoticeInterval = 30 * time.Second

@@ -92,10 +92,22 @@ The retention jobs run every `LCM_PRUNE_INTERVAL` (see [Resource use](#resource-
 | Variable / flag | Default | Meaning |
 |---|---|---|
 | `LCM_MACHINE_POWER` / `--machine-power` | `false` | Permits new Machine power submissions only after the separately installed helper and recovery prerequisites pass. Receipt queries remain available when disabled ([host-components.md](host-components.md#machine-power-helper)) |
-| `LCM_AGENT_URL` / `--agent-url` | empty | LCM's address in the join commands of [remote machines](machines.md#remote-machines), `https://host[:port]` as the machines reach it (usually the `tailscale serve` address). Empty uses the address of the request that creates the code, never a loopback one (an administrator reaching LCM through an SSH tunnel must pass the address with `--server-url`); `http` is accepted only for a loopback IP. When LCM listens on a loopback address and this is a non-loopback address, startup fails unless `LCM_TRUSTED_PROXIES` names the proxy: otherwise every machine shares the proxy's client address, so 20 wrong join codes block all joins for ten minutes |
-| `LCM_AGENT_NETWORKS` / `--agent-networks` | `100.64.0.0/10,fd7a:115c:a1e0::/48` | Client networks allowed to download the agent binary, by default the Tailscale address ranges. The client address follows `LCM_TRUSTED_PROXIES`: behind `tailscale serve` set it to `127.0.0.1/32,::1/128`, or every download is refused. Invalid entries stop startup |
+| `LCM_AGENT_LISTEN` / `--agent-listen` | empty (off) | `host:port` of the [agent channel](#agent-channel): a second, TLS listener that serves only the agent routes with LCM's own certificate authority. Needs `LCM_AGENT_URL`; must differ from `LCM_LISTEN` and `LCM_PPROF_LISTEN` |
+| `LCM_AGENT_URL` / `--agent-url` | empty | LCM's address in the join commands of [remote machines](machines.md#remote-machines), `https://host[:port]` as the machines reach it. Without the agent channel (usually the `tailscale serve` address) empty uses the address of the request that creates the code, never a loopback one (an administrator reaching LCM through an SSH tunnel must pass the address with `--server-url`); `http` is accepted only for a loopback IP. When LCM listens on a loopback address and this is a non-loopback address, startup fails unless `LCM_TRUSTED_PROXIES` names the proxy: otherwise every machine shares the proxy's client address, so 20 wrong join codes block all joins for ten minutes. With `LCM_AGENT_LISTEN` it is required, must be `https`, and is the only address join commands name; its host is what the channel's certificate is issued for, and the proxy rule above does not apply |
+| `LCM_AGENT_NETWORKS` / `--agent-networks` | `100.64.0.0/10,fd7a:115c:a1e0::/48` | Client networks allowed to download the agent binary, by default the Tailscale address ranges. The client address follows `LCM_TRUSTED_PROXIES`: behind `tailscale serve` set it to `127.0.0.1/32,::1/128`, or every download is refused. Invalid entries stop startup. The agent channel applies it only when it is set explicitly, to the direct peer address; otherwise the channel serves the binary to every client, because the command's checks do not depend on the network |
 | `LCM_SECURITY_ENABLED`, `LCM_SECURITY_MACHINE_ID`, `LCM_SECURITY_KONATA_URL`, `LCM_SECURITY_TOKEN_SECRET`, `LCM_SECURITY_WEBHOOK_URL_SECRET`, `LCM_SECURITY_WEBHOOK_TOKEN_SECRET` | `false`, empty, empty, empty, empty, empty | Optional security module. Environment only (no flags); described in [security.md](security.md#configuration). The Konata and webhook variables also set the channels of the [system notifications](#system-notifications), with or without `LCM_SECURITY_ENABLED` |
 | `LCM_HEARTBEAT_URL_SECRET`, `LCM_HEARTBEAT_INTERVAL` | empty, `5m` | Outbound heartbeat to an external monitor. Environment only (no flags); described in [Heartbeat](#heartbeat) |
+
+### Agent channel
+
+Remote machines can reach LCM without Tailscale or a certificate from a public authority. With `LCM_AGENT_LISTEN` set, LCM starts a second listener that speaks TLS and serves only the five agent routes (`/api/v1/agent/join`, `report`, `binary/{platform}` and the two `security` routes); everything else on it, including the console and the rest of the API, answers 404. It goes through the same handlers and middleware as the main listener, with two differences: the client address is always the direct peer address (forwarded headers are ignored, so a reverse proxy cannot be trusted there), and `LCM_AGENT_NETWORKS` applies only when set explicitly.
+
+- **Certificate authority.** At the first start LCM creates its own CA (ECDSA P-256, valid for ten years) in `<data dir>/agent-ca/` and issues the channel's certificate for the host of `LCM_AGENT_URL`. The certificate is valid for 90 days and is renewed in the running server when less than 30 days remain; no restart is needed. LCM never replaces the CA by itself.
+- **Trust.** The join command from `lcm resource enroll` carries the pin of the CA: `--ca-cert-hash sha256:<hash>`, the SHA-256 of its public key. The machine downloads the binary with `curl --insecure`, which is safe only because the command also carries the binary's SHA-256 and the request holds no secret; then `lcm host join` connects to LCM, accepts only a CA whose key has that hash, and only then sends the join code. It stores the CA in `/etc/lcm-agent/ca.pem` and the agent trusts exactly that CA afterwards ([What host join does](install.md#what-host-join-does)). The machine's own credential, a bearer secret, travels over that channel.
+- **Checking the pin.** By hand: `openssl x509 -in <data dir>/agent-ca/ca.pem -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256`.
+- **Address.** The firewall must let the machines reach the TCP port of `LCM_AGENT_LISTEN`. With the channel on, join commands name `LCM_AGENT_URL` only: a different `--server-url` is refused (422), because only that host appears in the certificate.
+- **Changing the address.** After `LCM_AGENT_URL` names another host, restart LCM: the certificate no longer matches, so it is issued again for the new host, and machines that joined keep working only if the host they were given is unchanged; join them again otherwise.
+- **Backup.** `agent-ca/` is part of the [self backups](#self-backups) and of a restore. Losing the CA means every joined machine must join again, because they trust that CA only.
 
 ## Component status
 
@@ -160,9 +172,10 @@ To remove it, delete the variable and restart LCM, then delete the secret and th
 | `lcm.db` (+ `-wal`, `-shm`) | Controller state: resources, policies, modules, runs, history, audit log, locks, tokens, maintenance and operations. Privileged helper receipts are stored separately |
 | `controller.lock` | Exclusive file lock held by `serve`. A second controller using this directory is refused. Never delete or replace it to bypass the lock |
 | `secrets/` | Secret files, unless `LCM_SECRETS_DIR` moves them |
+| `agent-ca/` (mode 0700) | `ca.pem` and `ca.key` (0600), the CA of the agent channel ([Agent channel](#agent-channel)), created once when `LCM_AGENT_LISTEN` is set. Part of the self backups |
 | `calendars/` | Calendar files for `trigger.cron` |
 | `work/<name>` | Build checkout of each service with a source. Cloned again by the next deploy when deleted; backups and jobs run in it, so delete one only when its build output is disposable |
-| `backups/` (mode 0700) | LCM's own backups unless `LCM_SELF_BACKUP_DIR` names another directory: one directory per backup with `lcm.db`, `secrets/` and `manifest.json` |
+| `backups/` (mode 0700) | LCM's own backups unless `LCM_SELF_BACKUP_DIR` names another directory: one directory per backup with `lcm.db`, `secrets/`, `agent-ca/` when the agent channel has a CA, and `manifest.json` |
 
 ## Backup and restore
 
@@ -176,7 +189,7 @@ The server deploys the policy once per database, at the start after backups are 
 
 - A paused or deleted backup policy means no backups. No message is sent for that; the console lists *No successful backup of LCM's own database for more than 48 hours* under *Needs attention* once the last successful backup (or, if there never was one, the deployment of the default policy) is older than 48 hours ([console.md](console.md#home)). To start again, resume the policy or add an `lcm.backup` node to any policy.
 - `LCM_SELF_BACKUP_KEEP=0` turns the backups off: the policy is not deployed, and a policy that still has the node fails it with a message naming the setting. Setting it above 0 later deploys the policy at the next start, unless the marker says it was deployed before.
-- The backup uses `VACUUM INTO` to write a consistent copy of `lcm.db` while LCM runs. The readable secret files of the secrets directory are copied next to it, and `manifest.json` records the schema and every file's SHA-256.
+- The backup uses `VACUUM INTO` to write a consistent copy of `lcm.db` while LCM runs. The readable secret files of the secrets directory and, when the [agent channel](#agent-channel) has a CA, its two files `agent-ca/ca.pem` and `ca.key` are copied next to it, and `manifest.json` records the schema and every file's SHA-256.
 - It runs as the `lcm` account without privileges, so it also works without the deploy component. Two backups never run at the same time: a second run fails with a message saying one is running.
 - Backups are in `<backup dir>/<id>/` (0700), where the backup dir is `<data dir>/backups` unless [`LCM_SELF_BACKUP_DIR`](#backup-location) names another. The newest one of each of the last `LCM_SELF_BACKUP_KEEP` days is kept (default 7), so extra runs of the policy on one day replace each other.
 - Each backup is a record of the resource `lcm` (`GET /api/v1/resources/lcm/backups`, kind `self`; `GET /api/v1/self-backups` lists them with their directory and the policies that take them). The console lists them under *Settings > Account and preferences* ([console.md](console.md#account-and-preferences)).
@@ -212,7 +225,7 @@ sudo tar -C /var/lib/lcm -czf /var/backups/lcm/secrets-$(date +%F).tgz secrets c
 
 Without the `sqlite3` CLI, stop LCM and copy `lcm.db` together with its `-wal` file.
 
-Back up `secrets/` separately and store it more carefully than the database. Preserve the matching binary and host configuration too, including the connections file.
+Back up `secrets/` separately and store it more carefully than the database. With the [agent channel](#agent-channel), copy `agent-ca/` the same way: joined machines pin that CA. Preserve the matching binary and host configuration too, including the connections file.
 
 ### Restore
 
@@ -229,16 +242,16 @@ sudo systemctl start lcm.service
 1. Refuses to run while a server holds the data directory (the lock file `controller.lock`).
 2. Checks every file of the backup against the size and SHA-256 in its manifest and refuses a backup of a newer storage schema than the binary supports.
 3. Copies the files next to the live ones, checks the copies again and runs SQLite's integrity check on the database.
-4. Moves the current `lcm.db`, its `-wal` and `-shm` files and `secrets/` to `<data dir>/pre-restore-<UTC time>/`, then renames the copies into place. A failure part way renames everything back.
+4. Moves the current `lcm.db`, its `-wal` and `-shm` files, `secrets/` and, when the backup holds one, `agent-ca/` to `<data dir>/pre-restore-<UTC time>/`, then renames the copies into place. A failure part way renames everything back.
 5. Prints the manifest checksum, what was put in place, where the replaced data went and the `mv` commands that undo the restore.
 
 Notes:
 
 - Run as root, the restored files belong to the owner of the data directory.
-- A backup without a `secrets/` directory leaves the current secrets as they are.
+- A backup without a `secrets/` directory leaves the current secrets as they are, and one without `agent-ca/` leaves the current CA.
 - A backup of an older schema is migrated when the server starts. When the binary can open the restored database it adds the audit entry `lcm.restore`; otherwise the printed report is the only record.
 - `--data-dir`, `--secrets-dir` and `--self-backup-dir` choose the directories. With an explicit `--data-dir`, `LCM_SECRETS_DIR` and `LCM_SELF_BACKUP_DIR` from the environment are ignored, so a restore into another directory never reaches the live secrets and looks for backup IDs in `<data dir>/backups`; name the backup directory with `--self-backup-dir` or give the path of the backup.
-- To undo, stop LCM and run the printed `mv` commands. The `pre-restore-<time>` directory holds database and secrets, so delete it once the restore is accepted.
+- To undo, stop LCM and run the printed `mv` commands. The `pre-restore-<time>` directory holds database, secrets and CA, so delete it once the restore is accepted.
 
 ### Restore drill
 
@@ -314,6 +327,7 @@ Steps:
    - `bin/lcm`: the old binary (`lcm.prev` stays self-install's).
    - `etc-lcm/`: all of `/etc/lcm`.
    - `secrets/`: `LCM_SECRETS_DIR` from `lcm.env`, default `<data dir>/secrets`.
+   - The `agent-ca/` of the [agent channel](#agent-channel) is not in this set: an upgrade never changes it, and the daily self backup and a [manual copy](#manual-backup) cover it.
    - `manifest.json`: both versions and schemas, the SHA-256 and size of every file, and the original source, owner and mode of the files a rollback restores.
 4. **Install** the staged build as `/usr/local/bin/lcm` (atomic replace) and verify it.
 5. **Start with automation off** and wait up to 120 s for `/api/v1/health` to report the new version. Then the database must report the new storage schema.
@@ -432,6 +446,10 @@ A manual binary-only rollback is appropriate only for a verified equal-schema up
 | `lcm resource enroll` answers 409 | The machine already has an active credential | Revoke it first ([machines.md](machines.md#revoking-an-agent)) |
 | The join ends with `no report reached LCM` | The agent cannot reach LCM or LCM refuses its reports | On the machine: `journalctl -u lcm-agent` and `sudo /usr/local/lib/lcm-agent/lcm agent status` |
 | The join ends with `relay socket did not start` or `security relay is unavailable` | `lcm-agent.socket` did not start (for example the collector's group is missing) or the relay token is unreadable; the agent reports anyway | On the machine: `journalctl -u lcm-agent.socket -u lcm-agent` and `sudo /usr/local/lib/lcm-agent/lcm agent status` |
+| `host join` ends with `connect to ... and verify its CA` and `holds no CA certificate with the pinned key` | The hash in the command is not the CA of the server the machine reached: the address does not lead to LCM's agent channel, or the command is from before the CA was replaced | Create a new join code and run the new command; check that `LCM_AGENT_URL` is the channel's address |
+| `host join` cannot connect, or `curl` times out, on the channel's port | The port of `LCM_AGENT_LISTEN` is not reachable from the machine | Open the TCP port in the firewall or security group; test from the machine with `curl --insecure -I <LCM_AGENT_URL>/api/v1/agent/binary/linux-amd64` |
+| A joined machine's agent logs `certificate is valid for ..., not ...` | `LCM_AGENT_URL` changed to another host and LCM was not restarted, or the machine uses another name for LCM than the one in `LCM_AGENT_URL` | Restart LCM so it issues the certificate again, and use the same host name in `LCM_AGENT_URL` and on the machines ([Agent channel](#agent-channel)) |
+| LCM does not start with `agent CA: ...` naming `agent-ca/ca.pem` and `ca.key` | One of the two files is missing, unreadable or does not parse, or the CA expired | Restore them from a backup; without one remove both files, restart, and join every machine again |
 | A remote machine's health is `unknown` | Its agent stopped reporting | The same two commands on the machine; `lcm resource agent <name>` shows the last report |
 
 ### Behind a reverse proxy

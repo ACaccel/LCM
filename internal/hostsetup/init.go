@@ -26,7 +26,7 @@ func DefaultConfig(ctx context.Context, h Host, operator string) (Config, error)
 		Operator:   operator,
 		Repository: DefaultRepository,
 		Toolchains: Toolchains{Go: filepath.Join(op.Home, ".local/go"), Node: filepath.Join(op.Home, ".local/node")},
-		Tailscale:  Tailscale{Port: DefaultTailscalePort},
+		Tailscale:  &Tailscale{Port: DefaultTailscalePort},
 	}, nil
 }
 

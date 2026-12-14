@@ -98,6 +98,9 @@ type RestoreConfig struct {
 	DBPath string
 	// SecretsDir is the secrets directory.
 	SecretsDir string
+	// CADir is the directory of the agent channel's CA. A backup that holds
+	// CA files replaces it; empty leaves the CA out of the restore.
+	CADir string
 	// BackupsDir is where backup IDs are looked up.
 	BackupsDir string
 	Clock      clock.Clock
@@ -147,8 +150,8 @@ type RestoreResult struct {
 // ErrRunning is returned when a server holds the data directory.
 var ErrRunning = errors.New("LCM is running on this data directory; stop it first (for example systemctl stop lcm.service)")
 
-// Restore replaces the database and the secrets directory with those of the
-// backup ref (an ID or a path). It refuses to run while a server holds the
+// Restore replaces the database, the secrets directory and, when the backup
+// holds one, the agent CA directory with those of the backup ref (an ID or a path). It refuses to run while a server holds the
 // data directory, verifies every file against the manifest, stages the
 // restored data next to the live data and swaps it in with renames, after
 // moving the current data into <data dir>/pre-restore-<time>. A failure
@@ -209,12 +212,15 @@ func Restore(cfg RestoreConfig, ref string) (RestoreResult, error) {
 type staged struct {
 	db      string
 	secrets string // empty when the backup has no secrets directory
+	ca      string // empty when the backup has no CA files or none is configured
 }
 
 func (s staged) cleanup() {
 	_ = os.RemoveAll(s.db)
-	if s.secrets != "" {
-		_ = os.RemoveAll(s.secrets)
+	for _, p := range []string{s.secrets, s.ca} {
+		if p != "" {
+			_ = os.RemoveAll(p)
+		}
 	}
 }
 
@@ -226,6 +232,11 @@ func stage(cfg RestoreConfig, dir string, v verified, stamp string) (st staged, 
 	if info, serr := os.Stat(filepath.Join(dir, secretsName)); serr == nil && info.IsDir() {
 		hasSecrets = true
 		st.secrets = cfg.SecretsDir + ".restore-" + stamp
+	}
+	hasCA := false
+	if info, serr := os.Stat(filepath.Join(dir, caName)); serr == nil && info.IsDir() && cfg.CADir != "" {
+		hasCA = true
+		st.ca = cfg.CADir + ".restore-" + stamp
 	}
 	defer func() {
 		if err != nil {
@@ -240,19 +251,31 @@ func stage(cfg RestoreConfig, dir string, v verified, stamp string) (st staged, 
 			return st, fmt.Errorf("stage the secrets: %w", err)
 		}
 	}
-	for _, f := range v.manifest.Files {
-		name, ok := strings.CutPrefix(f.Name, secretsName+"/")
-		if !ok {
-			continue
+	if hasCA {
+		if err := os.Mkdir(st.ca, 0o700); err != nil {
+			return st, fmt.Errorf("stage the agent CA: %w", err)
 		}
-		if err := copyFileSynced(filepath.Join(dir, f.Name), filepath.Join(st.secrets, name)); err != nil {
-			return st, fmt.Errorf("stage the secrets: %w", err)
+	}
+	for _, f := range v.manifest.Files {
+		if name, ok := strings.CutPrefix(f.Name, secretsName+"/"); ok {
+			if err := copyFileSynced(filepath.Join(dir, f.Name), filepath.Join(st.secrets, name)); err != nil {
+				return st, fmt.Errorf("stage the secrets: %w", err)
+			}
+		} else if name, ok := strings.CutPrefix(f.Name, caName+"/"); ok && hasCA {
+			if err := copyFileSynced(filepath.Join(dir, f.Name), filepath.Join(st.ca, name)); err != nil {
+				return st, fmt.Errorf("stage the agent CA: %w", err)
+			}
 		}
 	}
 	for _, f := range v.manifest.Files {
 		root, rel := filepath.Dir(st.db), filepath.Base(st.db)
 		if name, ok := strings.CutPrefix(f.Name, secretsName+"/"); ok {
 			root, rel = st.secrets, name
+		} else if name, ok := strings.CutPrefix(f.Name, caName+"/"); ok {
+			if !hasCA {
+				continue
+			}
+			root, rel = st.ca, name
 		}
 		r, err := os.OpenRoot(root)
 		if err != nil {
@@ -285,7 +308,7 @@ func (s staged) chown(cfg RestoreConfig) error {
 	if err != nil {
 		return err
 	}
-	return chownTree(cfg.lchown, uid, gid, s.db, s.secrets)
+	return chownTree(cfg.lchown, uid, gid, s.db, s.secrets, s.ca)
 }
 
 // ownerOf returns the owner of path.
@@ -333,11 +356,17 @@ func swap(cfg RestoreConfig, st staged, stamp string, res *RestoreResult) error 
 	if st.secrets != "" {
 		steps = append(steps, step{cfg.SecretsDir, st.secrets})
 	}
+	if st.ca != "" {
+		steps = append(steps, step{cfg.CADir, st.ca})
+	}
 	// The sidecar files belong to the replaced database and must not be
 	// applied to the restored one.
 	live := []string{cfg.DBPath, cfg.DBPath + "-wal", cfg.DBPath + "-shm"}
 	if st.secrets != "" {
 		live = append(live, cfg.SecretsDir)
+	}
+	if st.ca != "" {
+		live = append(live, cfg.CADir)
 	}
 
 	var done []Moved
@@ -389,11 +418,15 @@ func swap(cfg RestoreConfig, st staged, stamp string, res *RestoreResult) error 
 		res.Restored = append(res.Restored, s.live)
 	}
 	for _, m := range done {
-		if m.To != cfg.DBPath && m.To != cfg.SecretsDir {
+		if m.To != cfg.DBPath && m.To != cfg.SecretsDir && m.To != cfg.CADir {
 			res.Aside = append(res.Aside, Moved{From: m.From, To: m.To})
 		}
 	}
-	for _, dir := range []string{filepath.Dir(cfg.DBPath), filepath.Dir(cfg.SecretsDir)} {
+	syncDirs := []string{filepath.Dir(cfg.DBPath), filepath.Dir(cfg.SecretsDir)}
+	if st.ca != "" {
+		syncDirs = append(syncDirs, filepath.Dir(cfg.CADir))
+	}
+	for _, dir := range syncDirs {
 		syncDir(dir)
 	}
 	return nil

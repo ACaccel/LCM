@@ -17,6 +17,7 @@ func TestHostInitComponentFlagUsage(t *testing.T) {
 		{"host", "init", "--operator", "alice", "--ingress-domain", "example.org"},
 		{"host", "init", "--operator", "alice", "--ingress-email", "ops@example.org"},
 		{"host", "init", "--operator", "alice", "--ingress-webroot", "/var/www/acme"},
+		{"host", "init", "--operator", "alice", "--no-tailscale", "--ts-port", "9443"},
 	} {
 		if r := cli(args...); r.code != 2 || !strings.Contains(r.stderr, "Usage:") {
 			t.Errorf("%v: %+v", args, r)

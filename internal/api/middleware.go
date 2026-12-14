@@ -293,6 +293,10 @@ func (s *Server) clientIP(r *http.Request) string {
 	if err != nil {
 		host = r.RemoteAddr
 	}
+	if _, ok := r.Context().Value(channelKey{}).(channelInfo); ok {
+		// The agent channel is reached directly: no forwarded header is ours.
+		return host
+	}
 	peer, err := netip.ParseAddr(host)
 	if err != nil || !s.trustedProxy(peer) {
 		return host

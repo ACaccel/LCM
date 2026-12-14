@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/ACaccel/lcm/internal/agentca"
 )
 
 // BinaryPath is where LCM serves its own binary for a platform; the
@@ -74,6 +76,12 @@ func ParseServerURL(raw string) (*url.URL, error) {
 type JoinOptions struct {
 	// Security installs the security component and relays its reports.
 	Security bool
+	// CAHash is the pin of LCM's agent channel CA, "sha256:<hex>". The
+	// machine then checks the server against that CA (host join
+	// --ca-cert-hash) instead of the system's authorities, and the binary
+	// download skips certificate verification: it carries no code or
+	// credential and is checked by its SHA-256 before it runs.
+	CAHash string
 }
 
 // JoinCommand renders the one root command an administrator runs on the
@@ -88,6 +96,13 @@ type JoinOptions struct {
 // /proc/<pid>/cmdline while the binary downloads), in an environment or
 // in sudo's log. Nothing in the script before `lcm host join` reads
 // standard input.
+//
+// With o.CAHash the server presents a certificate of LCM's own CA, which curl
+// cannot verify before the binary that knows the pin is there. The download
+// is therefore made with --insecure: the request has no body, no cookie and
+// no Authorization header, so it discloses nothing and an impostor can only
+// serve a file whose SHA-256 differs, which the next step refuses before
+// anything runs. The join itself, which sends the code, verifies the CA.
 func JoinCommand(server *url.URL, platform, sha256, code string, o JoinOptions) (string, error) {
 	checked, err := ParseServerURL(server.String())
 	if err != nil {
@@ -106,6 +121,14 @@ func JoinCommand(server *url.URL, platform, sha256, code string, o JoinOptions) 
 	}
 	proto := "=" + checked.Scheme
 	join := []string{`"$d/lcm"`, "host", "join", "--server", base}
+	curl := "curl -q -fsS --proto " + proto
+	if o.CAHash != "" {
+		if checked.Scheme != "https" || !agentca.ValidPin(o.CAHash) {
+			return "", errors.New("the CA pin needs an https server address and the form sha256:<64 hexadecimal digits>")
+		}
+		curl += " --insecure"
+		join = append(join, "--ca-cert-hash", o.CAHash)
+	}
 	if o.Security {
 		join = append(join, "--security")
 	}
@@ -114,7 +137,7 @@ func JoinCommand(server *url.URL, platform, sha256, code string, o JoinOptions) 
 		fmt.Sprintf(`[ "$(uname -m)" = %s ] || { echo "lcm: this machine is not %s" >&2; exit 1; }`, uname, platform),
 		"d=$(mktemp -d)",
 		`trap "rm -rf $d" EXIT`,
-		fmt.Sprintf(`curl -q -fsS --proto %s -o "$d/lcm" %s%s%s </dev/null`, proto, base, BinaryPath, platform),
+		fmt.Sprintf(`%s -o "$d/lcm" %s%s%s </dev/null`, curl, base, BinaryPath, platform),
 		fmt.Sprintf(`echo "%s  $d/lcm" | sha256sum -c --quiet -`, sha256),
 		`chmod 0700 "$d/lcm"`,
 		strings.Join(join, " "),
