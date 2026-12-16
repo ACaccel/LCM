@@ -68,7 +68,7 @@ Konata 是公開儲存庫 <https://github.com/ACaccel/pleiades-fleet> 中的 Dis
 **請求規格。** 每個 incident，LCM 會送出：
 
 - `PUT <LCM_SECURITY_KONATA_URL>/<incident id>`，帶 `Authorization: Bearer <secret 的值>` 與 JSON 內容：`title`、`summary`、`status`（incident 未結束時為 `failed`，解除或結束後為 `succeeded`）、`stages`（空清單）與 `occurredAt`（RFC 3339）。
-- `summary` 是寫給人看的文字，最多 500 個字元：先是機器名稱（沒有 resource 使用該 id 時為 id）與服務，接著說明觀察到什麼、如何判斷、該檢查什麼。稽核到的變更會寫出監看的對象、紀錄筆數、變更來自登入工作階段或背景程序、以哪個使用者身分執行，以及查看紀錄的 `ausearch` 指令。解除的通知以 `Recovered:` 開頭，結束的 incident 以 `Ended:` 開頭。
+- `summary` 是寫給人看的文字，最多 500 個字元：先是機器名稱（沒有 resource 使用該 id 時為 id）與服務，接著說明觀察到什麼、如何判斷、該檢查什麼。稽核到的變更會寫出監看的對象、紀錄筆數、變更來自登入工作階段或背景程序、以哪個使用者身分執行、是否由系統套件管理程式完成，以及查看紀錄的 `ausearch` 指令或套件管理程式的日誌。解除的通知以 `Recovered:` 開頭，結束的 incident 以 `Ended:` 開頭。
 - [系統通知](operations.md#系統通知)使用同樣的請求，標題為 `LCM: <標題>`，`summary` 只有摘要；固定的 id 就是訊息的 key。
 - incident id 就是訊息的 key。之後用同一個 key 送出的 PUT 必須更新同一則訊息，而不是發新訊息，這樣重試與狀態變化才安全。
 - 任何 2xx 回應都算送達。轉址會被拒絕，每次嘗試十秒逾時。
@@ -203,10 +203,13 @@ collector 會讀取 kernel 為每個稽核變更記錄的執行檔路徑。只�
 2. 行程以 root 執行（uid 與 euid 皆為 0）。
 3. 它的 login UID 未設定，就像由 LCM 的 systemd unit 啟動的程式一樣。
 
+執行檔剛好是 `/usr/bin/dpkg` 且行程以 root 執行時，不論由誰啟動，變更算是套件管理程式的（`origin=package`）。套件管理程式的變更與其他變更共用同一份摘要：該分鐘的變更全部由套件管理程式完成時，摘要寫 `origin=package`；否則寫 `origin=other`，並以 `packageManager=<筆數>` 標出它的部分。套件執行的 script 不算套件管理程式。
+
 其他一律是 `origin=other`，包括執行檔路徑缺少、不是 kernel 的編碼，或已被替換的執行檔（`... (deleted)`）。
 
 LCM 自己的變更使用 fingerprint `change:<category>:lcm`；其他變更維持 `change:<category>`。每份摘要都會寫明來源。
 
+- `origin=package` 不會降低層級，因為 root 也能執行套件管理程式。它只讓通知能說明變更來自套件的安裝或更新。
 - 來源只會降低 `deploy`、`systemd` 與 `nginx` 類別的層級。帳號、ssh、sudoers 或 cron 的變更，不論來源為何，都會立即通知。
 - 光看執行檔，無法判斷是誰在驅動一個通用工具。由 shell、`cp` 或 `mv`、systemd（例如 `systemctl enable` 建立的連結）與 `python3` 做的變更，即使是 LCM 啟動的，也維持 `other`。
 - 這包括取代 `/usr/local/bin/lcm` 的 self-install，所以 self-deploy 仍會通知，也包括資安 helper 自己的變更。

@@ -52,6 +52,10 @@ PERMANENT_REJECTIONS = {400, 409, 413, 422}
 # (cp, mv, systemctl, systemd itself, python3) are never listed: their
 # executable does not say who drove them.
 LCM_PROGRAMS = frozenset({"/usr/local/libexec/lcm-deploy-helper"})
+# The package manager of the Debian family the component supports. Its
+# changes are only described as such: root can run it too, so the origin
+# never lowers a tier, and the scripts a package runs stay "other".
+PACKAGE_PROGRAMS = frozenset({"/usr/bin/dpkg"})
 UNSET_AUID = 4294967295
 # The LCM agent's relay on a machine that joined a remote LCM: a Unix
 # socket systemd (lcm-agent.socket) creates as root in a root-owned
@@ -332,11 +336,14 @@ def syscall_origin(fields: dict, exe: str | None) -> str:
     it on behalf of LCM's systemd unit, that is the executable is listed, the
     process runs as root (the backup worker runs the same program as a
     service account) and its login UID is unset (an operator's sudo keeps
-    theirs). Anything else, including a missing or unreadable field, is
-    "other"."""
-    if exe not in LCM_PROGRAMS:
-        return "other"
+    theirs). "package" when the system package manager made it as root,
+    whoever started it. Anything else, including a missing or unreadable
+    field, is "other"."""
     if fields.get("uid") != "0" or fields.get("euid") != "0":
+        return "other"
+    if exe in PACKAGE_PROGRAMS:
+        return "package"
+    if exe not in LCM_PROGRAMS:
         return "other"
     if fields.get("auid") not in ("-1", str(UNSET_AUID)):
         return "other"
@@ -705,6 +712,10 @@ class Collector:
         group = groups.setdefault(key, {"bucket": bucket, "first": row["when"], "count": 0, "category": row["category"],
                                         "origin": origin, "actor": actor, "effective": effective, "result": result})
         group["count"] += 1
+        # Package manager changes share the group of other changes, so one
+        # summary says how much of a minute's change the package manager made.
+        if row.get("origin") == "package":
+            group["package"] = group.get("package", 0) + 1
         group["first"] = min(group["first"], row["when"])
 
     def flush_audit(self) -> None:
@@ -715,9 +726,12 @@ class Collector:
                 continue
             # Groups saved by an earlier collector have no origin.
             lcm = group.get("origin") == "lcm"
-            summary = (f"Sensitive change: category={group['category']}, origin={'lcm' if lcm else 'other'}, "
+            packaged = 0 if lcm else group.get("package", 0)
+            origin = "lcm" if lcm else "package" if packaged == group["count"] else "other"
+            mixed = f", packageManager={packaged}" if 0 < packaged < group["count"] else ""
+            summary = (f"Sensitive change: category={group['category']}, origin={origin}, "
                        f"loginUid={group['actor']}, effectiveUid={group['effective']}, result={group['result']}, "
-                       f"records={group['count']} in one minute; details remain in protected local audit log.")
+                       f"records={group['count']} in one minute{mixed}; details remain in protected local audit log.")
             # The fingerprint of other changes stays the one existing
             # incidents carry; LCM's own changes become incidents of their own.
             fingerprint = f"change:{group['category']}" + (":lcm" if lcm else "")

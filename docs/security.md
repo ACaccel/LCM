@@ -68,7 +68,7 @@ Konata is a Discord bot in the public repository <https://github.com/ACaccel/ple
 **Request contract.** For each incident, LCM sends:
 
 - `PUT <LCM_SECURITY_KONATA_URL>/<incident id>` with `Authorization: Bearer <secret value>` and a JSON body: `title`, `summary`, `status` (`failed` while the incident is open, `succeeded` once it is resolved or ended), `stages` (an empty list) and `occurredAt` (RFC 3339).
-- `summary` is written for people, at most 500 characters: the machine's name (its id when no resource has that id) and the service, then what was observed, how to judge it and what to check. For an audited change it names what is watched, the number of records, whether a login session or a background process made the change and as which user, and the `ausearch` command that shows the records. A recovery starts with `Recovered:` and an ended incident with `Ended:`.
+- `summary` is written for people, at most 500 characters: the machine's name (its id when no resource has that id) and the service, then what was observed, how to judge it and what to check. For an audited change it names what is watched, the number of records, whether a login session or a background process made the change and as which user, whether the system package manager made it, and the `ausearch` command or the package manager log that shows the records. A recovery starts with `Recovered:` and an ended incident with `Ended:`.
 - A [system notification](operations.md#system-notifications) uses the same request with the title `LCM: <title>` and only its summary as `summary`; its stable id is the message key.
 - The incident id is the message key. A later PUT with the same key must update the same message rather than post a new one, which makes retries and state changes safe.
 - Any 2xx response counts as delivered. Redirects are refused, and an attempt times out after ten seconds.
@@ -203,10 +203,13 @@ The collector reads the executable path the kernel records for each audited chan
 2. The process runs as root (uid and euid 0).
 3. Its login UID is unset, as for programs started by LCM's systemd unit.
 
+A change counts as the package manager's (`origin=package`) when the executable is exactly `/usr/bin/dpkg` and the process runs as root, whoever started it. Package manager changes stay in the summary of other changes: the summary says `origin=package` when the package manager made every change of that minute, and otherwise `origin=other` with `packageManager=<count>` for its share. The scripts a package runs are not the package manager.
+
 Everything else is `origin=other`, including changes whose executable path is missing, not in the kernel's encoding, or of a replaced binary (`... (deleted)`).
 
 LCM's own changes get the fingerprint `change:<category>:lcm`; other changes keep `change:<category>`. Every summary states the origin.
 
+- `origin=package` never lowers the tier, because root can run the package manager too. It only lets a notification say that a package installation or update made the change.
 - The origin lowers the tier only for the `deploy`, `systemd` and `nginx` categories. A change to accounts, ssh, sudoers or cron notifies immediately whatever its origin.
 - The executable alone cannot say who drove a generic tool. Changes by shells, `cp` or `mv`, systemd (for example the links `systemctl enable` creates) and `python3` stay `other` even when LCM started them.
 - This includes self-install replacing `/usr/local/bin/lcm`, so a self-deploy still notifies, and the security helper's own changes.

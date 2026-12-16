@@ -114,7 +114,15 @@ func explainChange(i Incident) (string, string) {
 	default:
 		who += " running as UID " + f["effectiveUid"]
 	}
+	if f["origin"] == "package" {
+		return subject + verb + ": " + records + " in one minute, all made by the system package manager (dpkg), started by " + who + ".",
+			"A package installation or update does this, such as the daily unattended upgrade; " +
+				"/var/log/apt/history.log on the machine names the package. Act only if you expected no update."
+	}
 	what := subject + verb + ": " + records + " in one minute, made by " + who + ", not by LCM's deploy helper."
+	if n := f["packageManager"]; n != "" {
+		what += " The package manager (dpkg) made " + n + " of them."
+	}
 	action := "Expected after a system package update or your own administration. " +
 		"If you cannot account for it, read the records on the machine: sudo ausearch -i -k wssec_" + m[1]
 	return what, action

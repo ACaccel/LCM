@@ -351,6 +351,40 @@ class CollectorTests(unittest.TestCase):
         self.assertIn('origin=other', events['change:deploy/998']['summary'])
         self.assertNotIn(HELPER, json.dumps(self.collector.state))
 
+    def test_package_manager_changes_are_named_within_the_group_of_other_changes(self):
+        for values, expected in [
+            ({'auid': UNSET, 'uid': 0, 'euid': 0, 'exe': '/usr/bin/dpkg'}, 'package'),
+            # An operator's own installation is still the package manager's.
+            ({'auid': 1000, 'uid': 0, 'euid': 0, 'exe': '/usr/bin/dpkg'}, 'package'),
+            ({'auid': UNSET, 'uid': 1000, 'euid': 1000, 'exe': '/usr/bin/dpkg'}, 'other'),
+            ({'auid': UNSET, 'uid': 0, 'euid': 0, 'exe': '/usr/bin/dpkg (deleted)'}, 'other'),
+            ({'auid': UNSET, 'uid': 0, 'euid': 0, 'exe': '/tmp/dpkg'}, 'other'),
+        ]:
+            with self.subTest(**values):
+                line = syscall(1.0, 1, 'wssec_cron', comm='dpkg', **values).decode()
+                self.assertEqual(runtime.syscall_origin(runtime.syscall_fields(line)[0], runtime.syscall_exe(line)), expected)
+        lines = []
+        for serial in range(3):
+            lines += self.audit_record(serial, 'wssec_sudoers', auid=UNSET, comm='dpkg', exe='/usr/bin/dpkg')
+        for serial in range(10, 12):
+            lines += self.audit_record(serial, 'wssec_cron', auid=UNSET, comm='dpkg', exe='/usr/bin/dpkg')
+        # A maintainer script in the same minute is not the package manager.
+        lines += self.audit_record(12, 'wssec_cron', auid=UNSET, exe='/usr/bin/dash')
+        self.collector.audit(lines)
+        bucket = int(self.collector.now // 60) * 60
+        self.collector.now += 60
+        self.collector.audit([])
+        events = {e['fingerprint']: e for e in (row['event'] for row in self.collector.state['queue'])}
+        self.assertEqual(sorted(events), ['change:cron', 'change:sudoers'])
+        self.assertIn('category=sudoers, origin=package, loginUid=unset, effectiveUid=0, result=yes, records=3 in one minute;',
+                      events['change:sudoers']['summary'])
+        self.assertIn('origin=other, loginUid=unset, effectiveUid=0, result=yes, records=3 in one minute, packageManager=2;',
+                      events['change:cron']['summary'])
+        # The identity is the one a change by any other program has.
+        expected = runtime.hashlib.sha256('machine-aauditd{}:sudoers:unset:0:yes'.format(bucket).encode()).hexdigest()
+        self.assertEqual(events['change:sudoers']['eventId'], expected)
+        self.assertEqual(events['change:sudoers']['severity'], 'warning')
+
     def test_other_changes_keep_their_event_identity(self):
         self.collector.audit(self.audit_record(1, 'wssec_ssh'))
         bucket = int(self.collector.now // 60) * 60

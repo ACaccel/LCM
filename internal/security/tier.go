@@ -122,7 +122,7 @@ func OffAttentionList(source, fingerprint string) bool {
 const oneShotSQL = `(source='auditd' OR (source='collector' AND (fingerprint LIKE 'truncate:%' OR fingerprint LIKE 'rotation:%' OR fingerprint LIKE 'capacity:%' OR fingerprint LIKE 'parse:%' OR fingerprint LIKE 'oversize:%' OR fingerprint LIKE 'partial:%' OR fingerprint LIKE 'traffic:%')))`
 
 var (
-	summaryField = regexp.MustCompile(`\b(loginUid|effectiveUid|records|origin|result)=([A-Za-z0-9_-]+)`)
+	summaryField = regexp.MustCompile(`\b(loginUid|effectiveUid|records|origin|result|packageManager)=([A-Za-z0-9_-]+)`)
 	aideFlags    = regexp.MustCompile(`\b(additionsDetected|removalsDetected|changesDetected)=(True|False)`)
 	aideResult   = regexp.MustCompile(`\bAIDE result=([a-z-]+)`)
 	nginxRecords = regexp.MustCompile(`\brecords=(\d+)`)

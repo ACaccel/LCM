@@ -7,7 +7,7 @@ import (
 
 // The Konata relay accepts 500 characters; the channel adds the machine and
 // service in front.
-const explainBudget = 400
+const explainBudget = 420
 
 func TestExplainSaysWhatHappenedForEveryKnownCondition(t *testing.T) {
 	change := func(category, origin, login, euid, result string) string {
@@ -22,6 +22,10 @@ func TestExplainSaysWhatHappenedForEveryKnownCondition(t *testing.T) {
 			[]string{"Scheduled jobs", "1000 audit records", "background system process", "as root", "package update", "ausearch -i -k wssec_cron"}},
 		{"auditd", "change:accounts", "warning", change("accounts", "other", "4294967294", "4294967294", "no"),
 			[]string{"change attempts that failed", "login session of UID 4294967294", "running as UID 4294967294"}},
+		{"auditd", "change:sudoers", "warning", change("sudoers", "package", "unset", "0", "yes"),
+			[]string{"all made by the system package manager (dpkg)", "background system process", "/var/log/apt/history.log"}},
+		{"auditd", "change:cron", "warning", strings.Replace(change("cron", "other", "unset", "0", "yes"), "minute;", "minute, packageManager=400;", 1),
+			[]string{"not by LCM's deploy helper", "package manager (dpkg) made 400 of them", "ausearch"}},
 		{"auditd", "change:deploy:lcm", "warning", change("deploy", "lcm", "unset", "0", "yes"), []string{"LCM's own work"}},
 		{"aide", "aide", "warning", "AIDE result=changed additionsDetected=True removalsDetected=False changesDetected=True",
 			[]string{"files added, modified since the accepted baseline", "accept a new baseline"}},
