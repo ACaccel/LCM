@@ -448,9 +448,12 @@ type KonataMessage struct {
 	Tone string
 	// Fields are the labelled lines under the text, at most 8; a field
 	// without a value is left out.
-	Fields     []KonataField
-	Stages     []Stage
-	URL        string
+	Fields []KonataField
+	Stages []Stage
+	URL    string
+	// ReplyTo is the key of an earlier message on the route that this one
+	// follows; the relay posts a new message as a reply to it.
+	ReplyTo    string
 	OccurredAt time.Time
 }
 
@@ -495,6 +498,9 @@ func SendKonata(ctx context.Context, d Deps, clk clock.Clock, target, tokenSecre
 	}
 	if message.URL != "" {
 		b["url"] = message.URL
+	}
+	if message.ReplyTo != "" {
+		b["replyTo"] = message.ReplyTo
 	}
 	// A relay must not redirect a privileged shared bearer key, even to a
 	// different loopback listener on the same machine.

@@ -11,7 +11,7 @@ import (
 	"github.com/ACaccel/lcm/internal/audit"
 )
 
-const incidentColumns = `seq,id,machine_id,service,source,fingerprint,state,severity,summary,opened_at,observed_at,updated_at,occurrences,revision,delivery,last_error,tier,ended_at`
+const incidentColumns = `seq,id,machine_id,service,source,fingerprint,state,severity,summary,opened_at,observed_at,updated_at,occurrences,revision,delivery,last_error,tier,ended_at,notified_level,notified_thread`
 
 type scanner interface{ Scan(...any) error }
 
@@ -20,7 +20,7 @@ func scanIncident(row scanner) (Incident, error) {
 	var opened, observed, updated int64
 	var ended sql.NullInt64
 	var tier string
-	err := row.Scan(&i.Seq, &i.ID, &i.MachineID, &i.Service, &i.Source, &i.Fingerprint, &i.State, &i.Severity, &i.Summary, &opened, &observed, &updated, &i.Occurrences, &i.Revision, &i.Delivery, &i.LastError, &tier, &ended)
+	err := row.Scan(&i.Seq, &i.ID, &i.MachineID, &i.Service, &i.Source, &i.Fingerprint, &i.State, &i.Severity, &i.Summary, &opened, &observed, &updated, &i.Occurrences, &i.Revision, &i.Delivery, &i.LastError, &tier, &ended, &i.NotifiedLevel, &i.NotifiedThread)
 	i.Tier = Tier(tier)
 	if i.Tier == "" {
 		i.Tier = Classify(i.Source, i.Fingerprint, i.Severity)
@@ -197,7 +197,8 @@ func (m *Manager) Deliver(ctx context.Context) error {
 				if _, err := tx.ExecContext(ctx, `DELETE FROM security_outbox WHERE incident_id=? AND revision=?`, id, rev); err != nil {
 					return err
 				}
-				if _, err := tx.ExecContext(ctx, `UPDATE security_incidents SET delivery=CASE WHEN EXISTS(SELECT 1 FROM security_outbox WHERE incident_id=?) THEN 'pending' ELSE 'sent' END,last_error='',last_sent_revision=MAX(last_sent_revision,?) WHERE id=?`, id, i.Revision, id); err != nil {
+				thread, _, _ := i.Thread()
+				if _, err := tx.ExecContext(ctx, `UPDATE security_incidents SET delivery=CASE WHEN EXISTS(SELECT 1 FROM security_outbox WHERE incident_id=?) THEN 'pending' ELSE 'sent' END,last_error='',last_sent_revision=MAX(last_sent_revision,?),notified_level=?,notified_thread=? WHERE id=?`, id, i.Revision, string(Describe(i).Level), thread, id); err != nil {
 					return err
 				}
 				return m.advanceNotificationTest(ctx, tx, id, i.Revision, now)

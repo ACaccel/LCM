@@ -67,11 +67,12 @@ Konata is a Discord bot in the public repository <https://github.com/ACaccel/ple
 
 **Request contract.** For each incident, LCM sends:
 
-- `PUT <LCM_SECURITY_KONATA_URL>/<incident id>` with `Authorization: Bearer <secret value>` and a JSON body: `source` (`LCM`), `title`, `description`, `tone`, `fields` (a list of `{label, value}`) and `occurredAt` (RFC 3339). The relay's contract names no caller: it takes a card's texts and colour, so LCM words everything it shows.
+- `PUT <LCM_SECURITY_KONATA_URL>/<incident id>` with `Authorization: Bearer <secret value>` and a JSON body: `source` (`LCM`), `title`, `description`, `tone`, `fields` (a list of `{label, value}`), `occurredAt` (RFC 3339) and, for a follow-up, `replyTo`. The relay's contract names no caller: it takes a card's texts and colour, so LCM words everything it shows.
 - The texts are written for people. `description` (at most 3000 characters) names the machine (its id when no resource has that id) and the service, then says what was observed: for an audited change, what is watched, the number of records, whether a login session or a background process made the change and as which user, and whether the system package manager made it. The field `Action` (at most 500 characters) says what to do, with the `ausearch` command or the package manager log where one applies. A recovery's description starts with `Recovered:` and an ended incident's with `Ended:`.
 - The [notification level](#notification-levels) is the field `Level` (`Act now`, `Check when you can`, `For your information` or `Resolved`) and the card's colour in `tone`: `danger` for `urgent`, `warning` for `attention`, `info` for `info` and `success` for `resolved`.
 - A [system notification](operations.md#system-notifications) uses the same request with the title `LCM: <title>`, its summary as `description` and only the `Level` field; its stable id is the message key.
 - The incident id is the message key. A later PUT with the same key must update the same message rather than post a new one, which makes retries and state changes safe.
+- An updated message notifies nobody, so a notification whose level is higher than the last delivered one goes to a new key, `<incident id>.e1`, then `.e2`, with `replyTo` set to the key before it. The relay posts it as a new message, in Konata a reply to the earlier one; later updates and the recovery edit that newest message.
 - Any 2xx response counts as delivered. Redirects are refused, and an attempt times out after ten seconds.
 
 **Requirements.**
@@ -190,7 +191,7 @@ Every incident is recorded and listed. Its tier, fixed when it opens, decides wh
 | `sustained` | Only if still firing after the grace period (default 15 minutes). | Collector backlogs, overdue or missing reports, unreadable inputs. Machine resource pressure and observation gaps. Nginx server errors. Collector conditions this server does not know yet. |
 | `record` | Never. | LCM's own changes to deploy, systemd and nginx files (`change:<category>:lcm`). Probes. Short collection gaps (truncation, rotation, capacity, parse, oversize, partial, traffic metrics). Nginx dry-run observations. A clean AIDE check. |
 
-- Under `important`, an ongoing incident notifies again only for the recovery of an announced episode or a rise in severity. A sustained condition that recovers within its grace period sends nothing.
+- Under `important`, an ongoing incident notifies again only for the recovery of an announced episode, a rise in severity or a rise in [notification level](#notification-levels). A sustained condition that recovers within its grace period sends nothing.
 - The `all` preset notifies for every incident at or above the minimum severity. Updates are coalesced to once per cooldown (default 15 minutes); recovery and rising severity bypass the cooldown.
 - Audited changes and the collector's one-shot gaps never report a recovery. Their incidents end after a day without a new report: the state becomes `ended`, and a later report opens a new incident. The collector's own status lists a gap as a problem only until it has not recurred for 10 minutes.
 - An unacknowledged `immediate` incident stays on the home page's attention list after it ends, until someone acknowledges it ([Console](console.md#home)).

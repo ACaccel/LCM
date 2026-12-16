@@ -1,6 +1,7 @@
 package security
 
 import (
+	"fmt"
 	"strings"
 )
 
@@ -65,6 +66,30 @@ func (l Level) Label() string {
 	default:
 		return "For your information"
 	}
+}
+
+// levelRank orders the levels that ask something of the reader. A resolved
+// notification has no rank: it never counts as a rise.
+var levelRank = map[Level]int{LevelInfo: 1, LevelAttention: 2, LevelUrgent: 3}
+
+// Thread names the message this notification belongs to, for a channel that
+// keeps one message per incident and edits it. Edits notify nobody, so a
+// notification whose level is higher than the last delivered one starts a
+// new message: n counts those rises, key is the message's stable key and
+// parent the key of the message it follows, empty for the first. Until the
+// delivery is recorded the result does not change, so a retry reuses the key.
+func (i Incident) Thread() (n int, key, parent string) {
+	n = i.NotifiedThread
+	if was := levelRank[i.NotifiedLevel]; was > 0 && levelRank[Describe(i).Level] > was {
+		n++
+	}
+	if n == 0 {
+		return 0, i.ID, ""
+	}
+	if n == 1 {
+		return n, i.ID + ".e1", i.ID
+	}
+	return n, fmt.Sprintf("%s.e%d", i.ID, n), fmt.Sprintf("%s.e%d", i.ID, n-1)
 }
 
 // Notice is the plain-language reading of an incident for notification

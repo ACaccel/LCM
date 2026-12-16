@@ -67,11 +67,12 @@ Konata 是公開儲存庫 <https://github.com/ACaccel/pleiades-fleet> 中的 Dis
 
 **請求規格。** 每個 incident，LCM 會送出：
 
-- `PUT <LCM_SECURITY_KONATA_URL>/<incident id>`，帶 `Authorization: Bearer <secret 的值>` 與 JSON 內容：`source`（`LCM`）、`title`、`description`、`tone`、`fields`（`{label, value}` 的清單）與 `occurredAt`（RFC 3339）。relay 的規格不指名任何呼叫端：它只接收卡片的文字與顏色，因此顯示的每個字都由 LCM 提供。
+- `PUT <LCM_SECURITY_KONATA_URL>/<incident id>`，帶 `Authorization: Bearer <secret 的值>` 與 JSON 內容：`source`（`LCM`）、`title`、`description`、`tone`、`fields`（`{label, value}` 的清單）、`occurredAt`（RFC 3339），以及後續通知才有的 `replyTo`。relay 的規格不指名任何呼叫端：它只接收卡片的文字與顏色，因此顯示的每個字都由 LCM 提供。
 - 這些文字是寫給人看的。`description`（最多 3000 個字元）先寫機器（沒有 resource 使用該 id 時為 id）與服務，再說明觀察到什麼：稽核到的變更會寫出監看的對象、紀錄筆數、變更來自登入工作階段或背景程序、以哪個使用者身分執行，以及是否由系統套件管理程式完成。欄位 `Action`（最多 500 個字元）說明該做什麼，適用時附上 `ausearch` 指令或套件管理程式的日誌。解除的通知其 description 以 `Recovered:` 開頭，結束的 incident 以 `Ended:` 開頭。
 - [通知等級](#通知等級)以欄位 `Level`（`Act now`、`Check when you can`、`For your information` 或 `Resolved`）與 `tone` 的卡片顏色呈現：`urgent` 為 `danger`，`attention` 為 `warning`，`info` 為 `info`，`resolved` 為 `success`。
 - [系統通知](operations.md#系統通知)使用同樣的請求，標題為 `LCM: <標題>`，`description` 為它的摘要，欄位只有 `Level`；固定的 id 就是訊息的 key。
 - incident id 就是訊息的 key。之後用同一個 key 送出的 PUT 必須更新同一則訊息，而不是發新訊息，這樣重試與狀態變化才安全。
+- 更新訊息不會通知任何人，因此等級高於上一次送達的通知會改用新的 key：`<incident id>.e1`，接著是 `.e2`，並把 `replyTo` 設為前一個 key。relay 會把它當成新訊息發出，在 Konata 是回覆先前那一則；之後的更新與解除都編輯最新的這一則。
 - 任何 2xx 回應都算送達。轉址會被拒絕，每次嘗試十秒逾時。
 
 **需求。**
@@ -190,7 +191,7 @@ Webhook 管道會把每個 incident 修訂以一筆 JSON 事件 POST 到你指�
 | `sustained` | 寬限期（預設 15 分鐘）過後仍在觸發時。 | collector 積壓、逾時或缺少的回報、無法讀取的輸入。機器資源壓力與觀測缺口。Nginx 伺服器錯誤。此伺服器尚不認識的 collector 條件。 |
 | `record` | 從不。 | LCM 自己對 deploy、systemd 與 nginx 檔案的變更（`change:<category>:lcm`）。探測。短暫的收集缺口（截斷、輪替、容量、解析、過大、不完整、流量指標）。Nginx dry-run 觀測。乾淨的 AIDE 檢查。 |
 
-- 在 `important` 下，進行中的 incident 只有在已通知 episode 恢復，或嚴重度上升時才會再次通知。在寬限期內就恢復的 sustained 條件，不會送出任何通知。
+- 在 `important` 下，進行中的 incident 只有在已通知 episode 恢復、嚴重度上升，或[通知等級](#通知等級)上升時才會再次通知。在寬限期內就恢復的 sustained 條件，不會送出任何通知。
 - `all` 預設組合會為每個達到最低嚴重度的 incident 通知。更新會合併為每個冷卻期一次（預設 15 分鐘）；恢復與嚴重度上升不受冷卻期限制。
 - 稽核變更與 collector 的一次性缺口從不回報恢復。它們的 incident 在一天沒有新回報後結束：狀態變成 `ended`，之後再有回報會開啟新的 incident。缺口發生後，collector 自己的狀態會把它列為問題，直到連續 10 分鐘沒有再發生為止。
 - 未確認的 `immediate` incident 在結束後，仍留在首頁的需要處理清單，直到有人確認（[主控台](console.md#首頁)）。

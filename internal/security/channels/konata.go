@@ -12,7 +12,8 @@ const KindKonata = "konata"
 
 // konata PUTs one message per incident to a Konata notification route. The
 // incident id is the message key, so later revisions and retries edit the
-// message instead of posting another.
+// message instead of posting another. Only a rise in level starts a new
+// message, as a reply to the one before, because an edit notifies nobody.
 type konata struct {
 	url, tokenSecret string
 	deps             Deps
@@ -49,10 +50,12 @@ func (k *konata) Send(ctx context.Context, i security.Incident) error {
 	if i.Service != "" {
 		where += ", service " + i.Service
 	}
-	_, err := notify.SendKonata(ctx, k.deps.notify(), k.deps.Clock, k.url, k.tokenSecret, i.ID, notify.KonataMessage{
+	_, key, parent := i.Thread()
+	_, err := notify.SendKonata(ctx, k.deps.notify(), k.deps.Clock, k.url, k.tokenSecret, key, notify.KonataMessage{
 		Title:       "LCM security: " + security.Title(i.Source, i.Fingerprint, i.Service, i.Severity, i.Summary).Message,
 		Description: where + ". " + n.What, Tone: tones[n.Level],
 		Fields:     []notify.KonataField{level, {Label: "Action", Value: n.Action}},
+		ReplyTo:    parent,
 		OccurredAt: i.ObservedAt,
 	})
 	return err

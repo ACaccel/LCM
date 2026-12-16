@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -566,4 +567,58 @@ func (c funcChannel) Send(ctx context.Context, i Incident) error { return c.send
 
 func testChannel(send func(context.Context, Incident) error) Channel {
 	return funcChannel{kind: "test", send: send}
+}
+
+// An edited message notifies nobody, so a rise in level starts a new message
+// that follows the earlier one; everything else keeps editing in place.
+func TestRiseInLevelStartsAFollowUpMessage(t *testing.T) {
+	type sent struct {
+		level       Level
+		key, parent string
+	}
+	var got []sent
+	fail := false
+	sender := func(_ context.Context, i Incident) error {
+		_, key, parent := i.Thread()
+		got = append(got, sent{Describe(i).Level, key, parent})
+		if fail {
+			return errors.New("relay down")
+		}
+		return nil
+	}
+	f := setup(t, func(c *Config) { c.Channels = []Channel{testChannel(sender)} })
+	change := func(eventID, status, origin string) {
+		t.Helper()
+		e := f.event(eventID)
+		e.Fingerprint, e.Status = "change:sudoers", status
+		e.Summary = "Sensitive change: category=sudoers, origin=" + origin + ", loginUid=unset, effectiveUid=0, result=yes, records=3 in one minute; details remain in protected local audit log."
+		f.ingest(t, e)
+		if err := f.m.Deliver(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+		f.clk.Advance(time.Hour)
+	}
+	change("package", "firing", "package")
+	id := f.incidents(t)[0].ID
+	fail = true
+	change("unexplained", "firing", "other")
+	fail = false
+	if err := f.m.Deliver(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.clk.Advance(time.Hour)
+	change("again", "firing", "other")
+	change("over", "resolved", "other")
+
+	follow := sent{LevelUrgent, id + ".e1", id}
+	want := []sent{
+		{LevelInfo, id, ""},
+		// The failed attempt and its retry address the same new message.
+		follow, follow,
+		// The same level again sends nothing; the recovery edits the follow-up.
+		{LevelResolved, id + ".e1", id},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("threads:\n got %+v\nwant %+v", got, want)
+	}
 }

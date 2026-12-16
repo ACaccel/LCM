@@ -270,3 +270,23 @@ func TestKonataNamesTheMachineAndExplainsTheChange(t *testing.T) {
 		t.Fatalf("body: %v", body)
 	}
 }
+
+func TestKonataFollowsUpARiseInLevelAsAReply(t *testing.T) {
+	var c capture
+	srv := httptest.NewServer(c.handler(http.StatusOK))
+	defer srv.Close()
+	ch := build(t, channels.Config{KonataURL: srv.URL + "/notifications/security-alerts", KonataTokenSecret: "k"}, secrets{"k": "synthetic-relay-key"})[0]
+	i := incident()
+	// The last delivered notification was informational; this one is urgent.
+	i.NotifiedLevel = security.LevelInfo
+	if err := ch.Send(context.Background(), i); err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(c.body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if c.path != "/notifications/security-alerts/inc-1.e1" || body["replyTo"] != "inc-1" || body["tone"] != "danger" {
+		t.Fatalf("follow-up: %s %v", c.path, body)
+	}
+}

@@ -97,6 +97,11 @@ type Incident struct {
 	// EndedAt is set when a one-shot condition stayed quiet for a day;
 	// State is then "ended".
 	EndedAt *time.Time `json:"endedAt"`
+	// NotifiedLevel is the level of the last delivered notification, empty
+	// before the first; NotifiedThread counts the rises in level since
+	// then. Thread reads both.
+	NotifiedLevel  Level `json:"-"`
+	NotifiedThread int   `json:"-"`
 }
 
 // Config supplies bounded storage, observation identity and collaborators.
@@ -328,8 +333,8 @@ func (m *Manager) ingest(ctx context.Context, e Event, native bool) (Receipt, er
 			} else if active != "" {
 				var rev int
 				var last int64
-				var sev string
-				if err = tx.QueryRowContext(ctx, `SELECT revision,last_queued_at,severity FROM security_incidents WHERE id=?`, active).Scan(&rev, &last, &sev); err != nil {
+				var sev, summary string
+				if err = tx.QueryRowContext(ctx, `SELECT revision,last_queued_at,severity,summary FROM security_incidents WHERE id=?`, active).Scan(&rev, &last, &sev, &summary); err != nil {
 					return err
 				}
 				rev++
@@ -347,9 +352,16 @@ func (m *Manager) ingest(ctx context.Context, e Event, native bool) (Receipt, er
 				}
 				// Under the "important" preset an ongoing condition does not
 				// notify again after the cooldown: only a recovery, a rise in
-				// severity or an update to a still queued message does.
+				// severity or in notification level, or an update to a still
+				// queued message does. The level can rise while the severity
+				// stays, as when an unexplained change follows a package
+				// update in the same files.
+				level := func(severity, summary string) int {
+					return levelRank[Describe(Incident{Source: e.Source, Fingerprint: e.Fingerprint, Service: e.Service, State: "firing", Severity: severity, Summary: summary}).Level]
+				}
+				raised := severityRank(e.Severity) > severityRank(sev) || level(e.Severity, e.Summary) > level(sev, summary)
 				cooled := settings.Preset == PresetAll && now.Sub(time.UnixMilli(last)) >= time.Duration(settings.CooldownSeconds)*time.Second
-				if e.Status == "resolved" || severityRank(e.Severity) > severityRank(sev) || pending > 0 || cooled {
+				if e.Status == "resolved" || raised || pending > 0 || cooled {
 					if err = m.enqueue(ctx, tx, active, rev, now); err != nil {
 						return err
 					}
