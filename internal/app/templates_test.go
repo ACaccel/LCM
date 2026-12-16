@@ -64,9 +64,9 @@ func newDiscord(t *testing.T) *discordRecorder {
 		var m struct {
 			Content string `json:"content"`
 			// konata relay fields
-			Summary string `json:"summary"`
-			Status  string `json:"status"`
-			Stages  []struct {
+			Description string `json:"description"`
+			Tone        string `json:"tone"`
+			Stages      []struct {
 				Label, State string
 			} `json:"stages"`
 		}
@@ -77,7 +77,7 @@ func newDiscord(t *testing.T) *discordRecorder {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
-			msg = "PUT " + m.Status + " | " + m.Summary
+			msg = "PUT " + m.Tone + " | " + m.Description
 			for _, st := range m.Stages {
 				msg += " | " + st.Label + "=" + st.State
 			}
@@ -369,7 +369,7 @@ func TestAutoDeployTemplateReportsToKonata(t *testing.T) {
 	if len(msgs) != 4 {
 		t.Fatalf("konata = %q", msgs)
 	}
-	want := "PUT failed | Deploying bbbbbbb failed. Rolled back to the previous version. | CI=skipped | Deploy window=done | Build and install=failed | Health check=skipped | Rollback=done"
+	want := "PUT danger | Deploying bbbbbbb failed. Rolled back to the previous version. | CI=skipped | Deploy window=done | Build and install=failed | Health check=skipped | Rollback=done"
 	if msgs[3] != want {
 		t.Fatalf("last update = %q, want %q", msgs[3], want)
 	}

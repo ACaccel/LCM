@@ -33,7 +33,7 @@ func TestSecurityHTTPKonataRestartIntegration(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Error(err)
 		}
-		if body["summary"] == "" || body["occurredAt"] == "" {
+		if body["description"] == nil || body["fields"] == nil || body["occurredAt"] == nil {
 			t.Error("missing sanitized incident context")
 		}
 		if fail {

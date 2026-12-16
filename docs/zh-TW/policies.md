@@ -161,7 +161,7 @@ curl -H "Authorization: Bearer $LCM_TOKEN" -X POST localhost:7800/api/v1/templat
 
 `auto-deploy` 在部署因 `deploy.needsUpgrade` 失敗後不會回復（[services.md](services.md#來源)），而是發出公告。開啟通知後，每次部署會發送一則訊息，並隨各階段完成而更新。
 
-konata 通知 relay 可以取代 Discord：設定 `notifyTarget: konata`，把 `notifyUrl` 設為路由（`http://127.0.0.1:<NOTIFY_API_PORT>/notifications/<route>`，該路由定義在 relay 的 `notificationRoutes`），並把 `notifyTokenSecret` 設為內含 relay 的 `NOTIFY_API_KEY` 的 secret。使用 konata 時，每次 run 都有自己的訊息；訊息顯示各階段（CI、部署時段、建置與安裝、健康檢查、回復），並依結果上色。
+konata 通知 relay 可以取代 Discord：設定 `notifyTarget: konata`，把 `notifyUrl` 設為路由（`http://127.0.0.1:<NOTIFY_API_PORT>/notifications/<route>`，該路由定義在 relay 的 `notificationRoutes`），並把 `notifyTokenSecret` 設為內含 relay 的 `NOTIFY_API_KEY` 的 secret。使用 konata 時，每次 run 都有自己的訊息；訊息顯示訊息文字、各階段（CI、部署時段、建置與安裝、健康檢查、回復）與一行 `Status`，並依結果上色。
 
 ### 流程發出的通知
 

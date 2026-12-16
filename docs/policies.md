@@ -161,7 +161,7 @@ The messages about a failure, a rollback, a blocked deployment or a refused back
 
 `auto-deploy` does not roll back after a deploy that fails with `deploy.needsUpgrade` ([services.md](services.md#source)); that is announced instead. With notifications on, it sends one message per deployment that shows the stages as they finish.
 
-A konata notification relay can replace Discord: set `notifyTarget: konata`, `notifyUrl` to the route (`http://127.0.0.1:<NOTIFY_API_PORT>/notifications/<route>`, the route defined in the relay's `notificationRoutes`) and `notifyTokenSecret` to a secret holding the relay's `NOTIFY_API_KEY`. With konata each run gets its own message; it shows the stages (CI, deploy window, build and install, health check, rollback) and colors it by the outcome.
+A konata notification relay can replace Discord: set `notifyTarget: konata`, `notifyUrl` to the route (`http://127.0.0.1:<NOTIFY_API_PORT>/notifications/<route>`, the route defined in the relay's `notificationRoutes`) and `notifyTokenSecret` to a secret holding the relay's `NOTIFY_API_KEY`. With konata each run gets its own message; it shows the message, the stages (CI, deploy window, build and install, health check, rollback) and a `Status` line, and is colored by the outcome.
 
 ### Notifications from policies
 

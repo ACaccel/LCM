@@ -38,10 +38,13 @@ const (
 // Konata body limits, from the relay's API.
 const (
 	konataTitleLimit       = 256
-	konataSummaryLimit     = 500
 	konataDescriptionLimit = 3000
 	konataURLLimit         = 500
 	konataKeyLimit         = 100
+	konataSourceLimit      = 64
+	konataFieldsLimit      = 8
+	konataLabelLimit       = 64
+	konataValueLimit       = 500
 	maxStages              = 10
 	stageLabelLimit        = 100
 )
@@ -386,12 +389,12 @@ func sendKonata(ctx context.Context, rc *node.RunContext, d Deps, p Props, targe
 	if status == "" {
 		status = "running"
 	}
-	stages := p.Stages
-	if stages == nil {
-		stages = []Stage{}
-	}
+	// The relay shows the caller's words: the message is the text of the
+	// card, and the status becomes a labelled line and the card's tone.
 	resp, err := SendKonata(ctx, d, rc.Clock, target, p.TokenSecret, konataKey(rc.RunID+"."+thread), KonataMessage{
-		Title: title, Summary: p.Message, Status: status, Stages: stages, URL: p.Link, OccurredAt: rc.Now(),
+		Source: konataSource, Title: title, Description: p.Message, Tone: statusTones[status],
+		Fields: []KonataField{{Label: "Status", Value: statusLabels[status]}},
+		Stages: p.Stages, URL: p.Link, OccurredAt: rc.Now(),
 	})
 	if err != nil {
 		return nil, err
@@ -408,16 +411,44 @@ func sendKonata(ctx context.Context, rc *node.RunContext, d Deps, p Props, targe
 	return out, nil
 }
 
-// KonataMessage is the relay's bounded notification envelope.
+// konataSource names LCM on a relay card, whose route other services may
+// share.
+const konataSource = "LCM"
+
+// Relay tones, the accent colour of a card.
+const (
+	ToneNeutral = "neutral"
+	ToneInfo    = "info"
+	ToneSuccess = "success"
+	ToneWarning = "warning"
+	ToneDanger  = "danger"
+)
+
+var (
+	statusTones  = map[string]string{"running": ToneInfo, "succeeded": ToneSuccess, "failed": ToneDanger, "cancelled": ToneNeutral}
+	statusLabels = map[string]string{"running": "Running", "succeeded": "Succeeded", "failed": "Failed", "cancelled": "Cancelled"}
+)
+
+// KonataField is one labelled line of a relay card.
+type KonataField struct {
+	Label string
+	Value string
+}
+
+// KonataMessage is the relay's bounded notification envelope. The relay
+// knows nothing about its callers, so every word of the card is given here.
 type KonataMessage struct {
-	Title string
-	// Description is the long text under the title; empty sends none.
+	// Source names the sender beside the card's time; empty means LCM.
+	Source string
+	Title  string
+	// Description is the text under the title; empty sends none.
 	Description string
-	Summary     string
-	// Level is the relay's alert level ("urgent", "attention", "info",
-	// "resolved"); empty sends none and the relay shows the status.
-	Level      string
-	Status     string
+	// Tone is the accent colour, one of the Tone constants; empty sends
+	// none and the relay draws a neutral card.
+	Tone string
+	// Fields are the labelled lines under the text, at most 8; a field
+	// without a value is left out.
+	Fields     []KonataField
 	Stages     []Stage
 	URL        string
 	OccurredAt time.Time
@@ -430,30 +461,40 @@ func SendKonata(ctx context.Context, d Deps, clk clock.Clock, target, tokenSecre
 	if key == "" || konataKey(key) != key {
 		return httpcall.Response{}, errors.New("invalid Konata message key")
 	}
-	p := Props{Target: TargetKonata, URL: target, TokenSecret: tokenSecret, Message: message.Summary, Title: message.Title, Status: message.Status, Stages: message.Stages, Link: message.URL}
+	// The title is the one text the relay requires.
+	p := Props{Target: TargetKonata, URL: target, TokenSecret: tokenSecret, Message: message.Title, Title: message.Title, Stages: message.Stages, Link: message.URL}
 	if err := validate(p); err != nil {
 		return httpcall.Response{}, err
 	}
 	if clk == nil {
 		clk = clock.Real()
 	}
-	stages := message.Stages
-	if stages == nil {
-		stages = []Stage{}
+	source := message.Source
+	if source == "" {
+		source = konataSource
 	}
-	status := message.Status
-	if status == "" {
-		status = "running"
-	}
-	b := map[string]any{"title": truncate(message.Title, konataTitleLimit), "summary": truncate(message.Summary, konataSummaryLimit), "status": status, "stages": stages, "occurredAt": message.OccurredAt.UTC().Format(time.RFC3339)}
-	if message.URL != "" {
-		b["url"] = message.URL
-	}
+	b := map[string]any{"source": truncate(source, konataSourceLimit), "title": truncate(message.Title, konataTitleLimit), "occurredAt": message.OccurredAt.UTC().Format(time.RFC3339)}
 	if message.Description != "" {
 		b["description"] = truncate(message.Description, konataDescriptionLimit)
 	}
-	if message.Level != "" {
-		b["level"] = message.Level
+	if message.Tone != "" {
+		b["tone"] = message.Tone
+	}
+	fields := []map[string]string{}
+	for _, f := range message.Fields {
+		if f.Label == "" || f.Value == "" || len(fields) == konataFieldsLimit {
+			continue
+		}
+		fields = append(fields, map[string]string{"label": truncate(f.Label, konataLabelLimit), "value": truncate(f.Value, konataValueLimit)})
+	}
+	if len(fields) > 0 {
+		b["fields"] = fields
+	}
+	if len(message.Stages) > 0 {
+		b["stages"] = message.Stages
+	}
+	if message.URL != "" {
+		b["url"] = message.URL
 	}
 	// A relay must not redirect a privileged shared bearer key, even to a
 	// different loopback listener on the same machine.

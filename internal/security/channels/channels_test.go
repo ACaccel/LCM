@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -198,6 +200,14 @@ func TestWebhookReResolvesRotatedURL(t *testing.T) {
 	}
 }
 
+// fields is the decoded form of a card's level and action lines.
+func fields(level, action string) []any {
+	return []any{
+		map[string]any{"label": "Level", "value": level},
+		map[string]any{"label": "Action", "value": action},
+	}
+}
+
 func TestKonataRequestContract(t *testing.T) {
 	var c capture
 	srv := httptest.NewServer(c.handler(http.StatusOK))
@@ -216,9 +226,15 @@ func TestKonataRequestContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "Machine machine-a, service web. Recovered: this is no longer reported. Account files (/etc/passwd, /etc/group, /etc/shadow, /etc/gshadow) changed: 1 audit record in one minute, made by a background system process (no login session), not by LCM's deploy helper."
-	if body["status"] != "succeeded" || body["level"] != "resolved" || body["title"] != "LCM security: Sensitive files changed: accounts" ||
-		body["description"] != want || body["summary"] != "No action needed." {
+	if body["source"] != "LCM" || body["tone"] != "success" || body["title"] != "LCM security: Sensitive files changed: accounts" ||
+		body["description"] != want || !reflect.DeepEqual(body["fields"], fields("Resolved", "No action needed.")) {
 		t.Fatalf("body: %v", body)
+	}
+	// The relay rejects unknown fields, so nothing else may be sent.
+	for name := range body {
+		if !slices.Contains([]string{"source", "title", "description", "tone", "fields", "occurredAt"}, name) {
+			t.Fatalf("unexpected field %q in %v", name, body)
+		}
 	}
 }
 
@@ -250,7 +266,7 @@ func TestKonataNamesTheMachineAndExplainsTheChange(t *testing.T) {
 	}
 	what := "Machine workstation. The sudo rules (/etc/sudoers, /etc/sudoers.d) changed: 9 audit records in one minute, all made by the system package manager (dpkg), started by a background system process (no login session) running as root."
 	action := "No action needed. A package installation or update did this, such as the daily unattended upgrade; /var/log/apt/history.log on the machine names the package."
-	if body["status"] != "failed" || body["level"] != "info" || body["description"] != what || body["summary"] != action {
+	if body["tone"] != "info" || body["description"] != what || !reflect.DeepEqual(body["fields"], fields("For your information", action)) {
 		t.Fatalf("body: %v", body)
 	}
 }

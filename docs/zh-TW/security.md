@@ -67,10 +67,10 @@ Konata 是公開儲存庫 <https://github.com/ACaccel/pleiades-fleet> 中的 Dis
 
 **請求規格。** 每個 incident，LCM 會送出：
 
-- `PUT <LCM_SECURITY_KONATA_URL>/<incident id>`，帶 `Authorization: Bearer <secret 的值>` 與 JSON 內容：`title`、`description`、`summary`、`level`、`status`（incident 未結束時為 `failed`，解除或結束後為 `succeeded`）、`stages`（空清單）與 `occurredAt`（RFC 3339）。
-- 這些文字是寫給人看的。`description`（最多 3000 個字元）先寫機器（沒有 resource 使用該 id 時為 id）與服務，再說明觀察到什麼：稽核到的變更會寫出監看的對象、紀錄筆數、變更來自登入工作階段或背景程序、以哪個使用者身分執行，以及是否由系統套件管理程式完成。`summary`（最多 500 個字元）說明該做什麼，適用時附上 `ausearch` 指令或套件管理程式的日誌。解除的通知其 description 以 `Recovered:` 開頭，結束的 incident 以 `Ended:` 開頭。
-- `level` 是[通知等級](#通知等級)：`urgent`、`attention`、`info` 或 `resolved`。relay 必須接受這個欄位；Konata 以卡片顏色呈現它，並用它取代狀態。
-- [系統通知](operations.md#系統通知)使用同樣的請求，標題為 `LCM: <標題>`，`summary` 為它的摘要，沒有 `description`；固定的 id 就是訊息的 key。
+- `PUT <LCM_SECURITY_KONATA_URL>/<incident id>`，帶 `Authorization: Bearer <secret 的值>` 與 JSON 內容：`source`（`LCM`）、`title`、`description`、`tone`、`fields`（`{label, value}` 的清單）與 `occurredAt`（RFC 3339）。relay 的規格不指名任何呼叫端：它只接收卡片的文字與顏色，因此顯示的每個字都由 LCM 提供。
+- 這些文字是寫給人看的。`description`（最多 3000 個字元）先寫機器（沒有 resource 使用該 id 時為 id）與服務，再說明觀察到什麼：稽核到的變更會寫出監看的對象、紀錄筆數、變更來自登入工作階段或背景程序、以哪個使用者身分執行，以及是否由系統套件管理程式完成。欄位 `Action`（最多 500 個字元）說明該做什麼，適用時附上 `ausearch` 指令或套件管理程式的日誌。解除的通知其 description 以 `Recovered:` 開頭，結束的 incident 以 `Ended:` 開頭。
+- [通知等級](#通知等級)以欄位 `Level`（`Act now`、`Check when you can`、`For your information` 或 `Resolved`）與 `tone` 的卡片顏色呈現：`urgent` 為 `danger`，`attention` 為 `warning`，`info` 為 `info`，`resolved` 為 `success`。
+- [系統通知](operations.md#系統通知)使用同樣的請求，標題為 `LCM: <標題>`，`description` 為它的摘要，欄位只有 `Level`；固定的 id 就是訊息的 key。
 - incident id 就是訊息的 key。之後用同一個 key 送出的 PUT 必須更新同一則訊息，而不是發新訊息，這樣重試與狀態變化才安全。
 - 任何 2xx 回應都算送達。轉址會被拒絕，每次嘗試十秒逾時。
 

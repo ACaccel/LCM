@@ -52,6 +52,21 @@ const (
 	LevelResolved Level = "resolved"
 )
 
+// Label is the level in words, for a channel that shows text rather than
+// the level's name.
+func (l Level) Label() string {
+	switch l {
+	case LevelUrgent:
+		return "Act now"
+	case LevelAttention:
+		return "Check when you can"
+	case LevelResolved:
+		return "Resolved"
+	default:
+		return "For your information"
+	}
+}
+
 // Notice is the plain-language reading of an incident for notification
 // channels: how urgent it is, what was observed and what the reader should
 // do. It reads only the detector's sanitized summary, so it adds no detail

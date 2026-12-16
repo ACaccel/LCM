@@ -24,30 +24,36 @@ func newKonata(url, tokenSecret string, d Deps) *konata {
 
 func (*konata) Kind() string { return KindKonata }
 
+// tones maps a notification level to the relay's card colour.
+var tones = map[security.Level]string{
+	security.LevelUrgent:    notify.ToneDanger,
+	security.LevelAttention: notify.ToneWarning,
+	security.LevelInfo:      notify.ToneInfo,
+	security.LevelResolved:  notify.ToneSuccess,
+}
+
 func (k *konata) Send(ctx context.Context, i security.Incident) error {
-	status := "failed"
-	if i.State == "resolved" || i.State == "ended" {
-		status = "succeeded"
-	}
 	n := security.Describe(i)
+	level := notify.KonataField{Label: "Level", Value: n.Level.Label()}
 	if i.IsSystem() {
 		// A system notice has no machine or incident state to show.
 		_, err := notify.SendKonata(ctx, k.deps.notify(), k.deps.Clock, k.url, k.tokenSecret, i.ID, notify.KonataMessage{
-			Title:   "LCM: " + security.Title(i.Source, i.Fingerprint, i.Service, i.Severity, i.Summary).Message,
-			Summary: i.Summary, Status: status, Level: string(n.Level), OccurredAt: i.ObservedAt,
+			Title:       "LCM: " + security.Title(i.Source, i.Fingerprint, i.Service, i.Severity, i.Summary).Message,
+			Description: i.Summary, Tone: tones[n.Level], Fields: []notify.KonataField{level}, OccurredAt: i.ObservedAt,
 		})
 		return err
 	}
 	// The card reads top down: where and what happened under the title, then
-	// the level and, as the summary, what to do.
+	// the level and what to do.
 	where := "Machine " + k.deps.machine(ctx, i.MachineID)
 	if i.Service != "" {
 		where += ", service " + i.Service
 	}
 	_, err := notify.SendKonata(ctx, k.deps.notify(), k.deps.Clock, k.url, k.tokenSecret, i.ID, notify.KonataMessage{
 		Title:       "LCM security: " + security.Title(i.Source, i.Fingerprint, i.Service, i.Severity, i.Summary).Message,
-		Description: where + ". " + n.What, Summary: n.Action,
-		Status: status, Level: string(n.Level), OccurredAt: i.ObservedAt,
+		Description: where + ". " + n.What, Tone: tones[n.Level],
+		Fields:     []notify.KonataField{level, {Label: "Action", Value: n.Action}},
+		OccurredAt: i.ObservedAt,
 	})
 	return err
 }

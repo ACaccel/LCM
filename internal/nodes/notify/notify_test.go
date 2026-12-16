@@ -476,12 +476,16 @@ func TestKonataEditsOneMessagePerRunAndKey(t *testing.T) {
 	_ = json.Unmarshal([]byte(reqs[0].Body), &first)
 	_ = json.Unmarshal([]byte(reqs[1].Body), &second)
 	stages, _ := first["stages"].([]any)
-	if first["title"] != "lcm abc1234" || first["summary"] != "building" || first["status"] != "running" ||
+	fields, _ := first["fields"].([]any)
+	if first["title"] != "lcm abc1234" || first["source"] != "LCM" || first["description"] != "building" || first["tone"] != "info" ||
+		len(fields) != 1 || fields[0].(map[string]any)["label"] != "Status" || fields[0].(map[string]any)["value"] != "Running" ||
 		first["url"] != "https://github.com/o/r/commit/abc1234" || len(stages) != 2 ||
 		stages[1].(map[string]any)["state"] != "running" || !strings.HasSuffix(first["occurredAt"].(string), "Z") {
 		t.Fatalf("first body = %v", first)
 	}
-	if second["title"] != "k" || second["status"] != "succeeded" || second["stages"] == nil {
+	// A step without stages sends none, and nothing of the relay's former
+	// status vocabulary remains.
+	if _, has := second["stages"]; second["title"] != "k" || second["tone"] != "success" || has || second["status"] != nil || second["summary"] != nil {
 		t.Fatalf("second body = %v", second)
 	}
 	n1, _ := v.Node("first")
@@ -532,7 +536,7 @@ func TestDiscordShowsStatusStagesAndLink(t *testing.T) {
 func TestDurableKonataKeyAndRedirectIsolation(t *testing.T) {
 	s := newStub(t)
 	deps := notify.Deps{Secrets: secrets{"relay": "synthetic-key"}}
-	msg := notify.KonataMessage{Title: "Security incident", Summary: "Sanitized summary", Status: "failed", OccurredAt: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}
+	msg := notify.KonataMessage{Title: "Security incident", Description: "Sanitized summary", Tone: notify.ToneDanger, OccurredAt: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}
 	for range 2 {
 		if _, err := notify.SendKonata(context.Background(), deps, clock.Real(), s.URL+"/notifications/security-alerts", "relay", "sec-stable-incident", msg); err != nil {
 			t.Fatal(err)
