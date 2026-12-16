@@ -68,6 +68,7 @@ Konata 是公開儲存庫 <https://github.com/ACaccel/pleiades-fleet> 中的 Dis
 **請求規格。** 每個 incident，LCM 會送出：
 
 - `PUT <LCM_SECURITY_KONATA_URL>/<incident id>`，帶 `Authorization: Bearer <secret 的值>` 與 JSON 內容：`title`、`summary`、`status`（incident 未結束時為 `failed`，解除或結束後為 `succeeded`）、`stages`（空清單）與 `occurredAt`（RFC 3339）。
+- `summary` 是寫給人看的文字，最多 500 個字元：先是機器名稱（沒有 resource 使用該 id 時為 id）與服務，接著說明觀察到什麼、如何判斷、該檢查什麼。稽核到的變更會寫出監看的對象、紀錄筆數、變更來自登入工作階段或背景程序、以哪個使用者身分執行，以及查看紀錄的 `ausearch` 指令。解除的通知以 `Recovered:` 開頭，結束的 incident 以 `Ended:` 開頭。
 - [系統通知](operations.md#系統通知)使用同樣的請求，標題為 `LCM: <標題>`，`summary` 只有摘要；固定的 id 就是訊息的 key。
 - incident id 就是訊息的 key。之後用同一個 key 送出的 PUT 必須更新同一則訊息，而不是發新訊息，這樣重試與狀態變化才安全。
 - 任何 2xx 回應都算送達。轉址會被拒絕，每次嘗試十秒逾時。
@@ -112,6 +113,7 @@ Webhook 管道會把每個 incident 修訂以一筆 JSON 事件 POST 到你指�
     "tier": "immediate",
     "title": "Sensitive files changed: accounts",
     "summary": "<sanitized collector summary>",
+    "description": "<what was observed and what to check>",
     "openedAt": "2026-11-01T01:00:00Z",
     "observedAt": "2026-11-01T01:05:00Z",
     "endedAt": null,
@@ -121,6 +123,7 @@ Webhook 管道會把每個 incident 修訂以一筆 JSON 事件 POST 到你指�
 ```
 
 - `state` 是 `firing`、`resolved` 或 `ended`；只有 `ended` 的 `endedAt` 才有時間。時間為 UTC 的 RFC 3339，機器層級的 incident 其 `service` 為空字串。
+- `description` 與 Konata 訊息的白話說明相同，但不含機器與服務。它只由摘要推導而來，系統通知沒有這個欄位。
 - [通知測試](#通知測試)會在最上層加上 `"test": true`，且摘要以 `[TEST]` 開頭。其他情況沒有這個欄位。
 - 任何 2xx 回應都算送達。轉址會被拒絕，所以 token 不會被送到別的位址，每次嘗試十秒逾時。
 - 重試會以相同的 `Idempotency-Key` 與 `eventId` 重送同一個修訂。每個修訂只能處理一次的接收端，應丟棄重複的事件；同一個 incident 的較新修訂，`incident.id` 相同而 `revision` 較大。

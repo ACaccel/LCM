@@ -5,6 +5,7 @@
 package channels
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -33,6 +34,18 @@ type Deps struct {
 	Client  *http.Client
 	Secrets secret.Source
 	Clock   clock.Clock
+	// MachineName returns the name people know a machine by, or "" when the
+	// id names no resource. Optional: messages then show the id.
+	MachineName func(ctx context.Context, id string) string
+}
+
+func (d Deps) machine(ctx context.Context, id string) string {
+	if d.MachineName != nil {
+		if name := d.MachineName(ctx, id); name != "" {
+			return name
+		}
+	}
+	return id
 }
 
 func (d Deps) notify() notify.Deps { return notify.Deps{Client: d.Client, Secrets: d.Secrets} }

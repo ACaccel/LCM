@@ -39,8 +39,17 @@ func (k *konata) Send(ctx context.Context, i security.Incident) error {
 	}
 	_, err := notify.SendKonata(ctx, k.deps.notify(), k.deps.Clock, k.url, k.tokenSecret, i.ID, notify.KonataMessage{
 		Title:   "LCM security: " + security.Title(i.Source, i.Fingerprint, i.Service, i.Severity, i.Summary).Message,
-		Summary: i.State + " | Machine " + i.MachineID + " | " + i.Service + " | " + i.Summary,
-		Status:  status, OccurredAt: i.ObservedAt,
+		Summary: k.summary(ctx, i), Status: status, OccurredAt: i.ObservedAt,
 	})
 	return err
+}
+
+// summary says where the incident is before what it is: the relay cuts an
+// overlong summary at the end, and the place must survive that.
+func (k *konata) summary(ctx context.Context, i security.Incident) string {
+	where := "Machine " + k.deps.machine(ctx, i.MachineID)
+	if i.Service != "" {
+		where += ", service " + i.Service
+	}
+	return where + ". " + security.Explain(i)
 }

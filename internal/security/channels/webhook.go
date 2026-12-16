@@ -84,6 +84,7 @@ type webhookIncident struct {
 	Tier        string  `json:"tier"`
 	Title       string  `json:"title"`
 	Summary     string  `json:"summary"`
+	Description string  `json:"description,omitempty"`
 	OpenedAt    string  `json:"openedAt"`
 	ObservedAt  string  `json:"observedAt"`
 	EndedAt     *string `json:"endedAt"`
@@ -106,7 +107,7 @@ func eventFor(i security.Incident) webhookEvent {
 			ID: i.ID, Revision: i.Revision, MachineID: i.MachineID, Service: i.Service, Source: i.Source,
 			Fingerprint: i.Fingerprint, State: i.State, Severity: i.Severity, Tier: string(i.Tier),
 			Title:   security.Title(i.Source, i.Fingerprint, i.Service, i.Severity, i.Summary).Message,
-			Summary: i.Summary, OpenedAt: i.OpenedAt.UTC().Format(time.RFC3339),
+			Summary: i.Summary, Description: description(i), OpenedAt: i.OpenedAt.UTC().Format(time.RFC3339),
 			ObservedAt: i.ObservedAt.UTC().Format(time.RFC3339), EndedAt: ended, Occurrences: i.Occurrences,
 		},
 	}
@@ -123,4 +124,13 @@ func (w *webhook) Send(ctx context.Context, i security.Incident) error {
 	}
 	_, err = notify.SendWebhook(ctx, w.deps.notify(), w.deps.Clock, target, w.tokenSecret, eventID(i), eventFor(i))
 	return err
+}
+
+// description is the plain-language reading of the summary. A system notice
+// has none: its summary is already written for people.
+func description(i security.Incident) string {
+	if i.IsSystem() {
+		return ""
+	}
+	return security.Explain(i)
 }

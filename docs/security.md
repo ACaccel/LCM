@@ -68,6 +68,7 @@ Konata is a Discord bot in the public repository <https://github.com/ACaccel/ple
 **Request contract.** For each incident, LCM sends:
 
 - `PUT <LCM_SECURITY_KONATA_URL>/<incident id>` with `Authorization: Bearer <secret value>` and a JSON body: `title`, `summary`, `status` (`failed` while the incident is open, `succeeded` once it is resolved or ended), `stages` (an empty list) and `occurredAt` (RFC 3339).
+- `summary` is written for people, at most 500 characters: the machine's name (its id when no resource has that id) and the service, then what was observed, how to judge it and what to check. For an audited change it names what is watched, the number of records, whether a login session or a background process made the change and as which user, and the `ausearch` command that shows the records. A recovery starts with `Recovered:` and an ended incident with `Ended:`.
 - A [system notification](operations.md#system-notifications) uses the same request with the title `LCM: <title>` and only its summary as `summary`; its stable id is the message key.
 - The incident id is the message key. A later PUT with the same key must update the same message rather than post a new one, which makes retries and state changes safe.
 - Any 2xx response counts as delivered. Redirects are refused, and an attempt times out after ten seconds.
@@ -112,6 +113,7 @@ The webhook channel posts one JSON event per incident revision to a URL of your 
     "tier": "immediate",
     "title": "Sensitive files changed: accounts",
     "summary": "<sanitized collector summary>",
+    "description": "<what was observed and what to check>",
     "openedAt": "2026-11-01T01:00:00Z",
     "observedAt": "2026-11-01T01:05:00Z",
     "endedAt": null,
@@ -121,6 +123,7 @@ The webhook channel posts one JSON event per incident revision to a URL of your 
 ```
 
 - `state` is `firing`, `resolved` or `ended`; `endedAt` is a time only for `ended`. Times are RFC 3339 in UTC, and `service` is empty for machine-level incidents.
+- `description` is the same plain-language text the Konata message carries, without the machine and service. It is derived from the summary alone and is absent from a system notification.
 - A [notification test](#notification-test) adds `"test": true` at the top level, and its summary starts with `[TEST]`. The field is absent otherwise.
 - Any 2xx response counts as delivered. Redirects are refused, so the token never travels to another address, and an attempt times out after ten seconds.
 - A retry repeats the same revision with the same `Idempotency-Key` and `eventId`. A receiver that must act once per revision drops repeats; a newer revision of the same incident has the same `incident.id` and a higher `revision`.

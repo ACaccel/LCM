@@ -512,7 +512,13 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err er
 	chans, err := channels.Build(channels.Config{
 		KonataURL: cfg.SecurityKonataURL, KonataTokenSecret: cfg.SecurityTokenSecret,
 		WebhookURLSecret: cfg.SecurityWebhookURLSecret, WebhookTokenSecret: cfg.SecurityWebhookTokenSecret,
-	}, channels.Deps{Client: o.client, Secrets: a.Secrets, Clock: clk})
+	}, channels.Deps{Client: o.client, Secrets: a.Secrets, Clock: clk, MachineName: func(ctx context.Context, id string) string {
+		rec, err := a.Resources.Get(ctx, "@"+id)
+		if err != nil {
+			return ""
+		}
+		return rec.Name
+	}})
 	if err != nil {
 		return nil, err
 	}

@@ -120,7 +120,7 @@ func TestWebhookRequestContract(t *testing.T) {
 	if err := json.Unmarshal(c.body, &got); err != nil {
 		t.Fatal(err)
 	}
-	want := `{"source":"lcm","type":"security.incident","eventId":"inc-1:4","incident":{"id":"inc-1","revision":4,"machineId":"machine-a","service":"web","source":"auditd","fingerprint":"change:accounts","state":"firing","severity":"warning","tier":"immediate","title":"Sensitive files changed: accounts","summary":"Synthetic account change","openedAt":"2026-11-01T01:00:00Z","observedAt":"2026-11-01T01:05:00Z","endedAt":"2026-11-01T19:04:05Z","occurrences":3}}`
+	want := `{"source":"lcm","type":"security.incident","eventId":"inc-1:4","incident":{"id":"inc-1","revision":4,"machineId":"machine-a","service":"web","source":"auditd","fingerprint":"change:accounts","state":"firing","severity":"warning","tier":"immediate","title":"Sensitive files changed: accounts","summary":"Synthetic account change","description":"Account files (/etc/passwd, /etc/group, /etc/shadow, /etc/gshadow) changed: 1 audit record in one minute, made by a background system process (no login session), not by LCM's deploy helper. Expected after a system package update or your own administration. If you cannot account for it, read the records on the machine: sudo ausearch -i -k wssec_accounts","openedAt":"2026-11-01T01:00:00Z","observedAt":"2026-11-01T01:05:00Z","endedAt":"2026-11-01T19:04:05Z","occurrences":3}}`
 	if string(c.body) != want {
 		t.Fatalf("body:\n got %s\nwant %s", c.body, want)
 	}
@@ -215,7 +215,40 @@ func TestKonataRequestContract(t *testing.T) {
 	if err := json.Unmarshal(c.body, &body); err != nil {
 		t.Fatal(err)
 	}
-	if body["status"] != "succeeded" || body["title"] != "LCM security: Sensitive files changed: accounts" || body["summary"] != "resolved | Machine machine-a | web | Synthetic account change" {
+	want := "Machine machine-a, service web. Recovered: this is no longer reported. Account files (/etc/passwd, /etc/group, /etc/shadow, /etc/gshadow) changed: 1 audit record in one minute, made by a background system process (no login session), not by LCM's deploy helper."
+	if body["status"] != "succeeded" || body["title"] != "LCM security: Sensitive files changed: accounts" || body["summary"] != want {
 		t.Fatalf("body: %v", body)
+	}
+}
+
+func TestKonataNamesTheMachineAndExplainsTheChange(t *testing.T) {
+	var c capture
+	srv := httptest.NewServer(c.handler(http.StatusOK))
+	defer srv.Close()
+	out, err := channels.Build(channels.Config{KonataURL: srv.URL + "/notifications/security-alerts", KonataTokenSecret: "k"}, channels.Deps{
+		Secrets: secrets{"k": "synthetic-relay-key"},
+		MachineName: func(_ context.Context, id string) string {
+			if id == "machine-a" {
+				return "workstation"
+			}
+			return ""
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := incident()
+	i.Service, i.Fingerprint = "", "change:sudoers"
+	i.Summary = "Sensitive change: category=sudoers, origin=other, loginUid=unset, effectiveUid=0, result=yes, records=9 in one minute; details remain in protected local audit log."
+	if err := out[0].Send(context.Background(), i); err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(c.body, &body); err != nil {
+		t.Fatal(err)
+	}
+	want := "Machine workstation. The sudo rules (/etc/sudoers, /etc/sudoers.d) changed: 9 audit records in one minute, made by a background system process (no login session) running as root, not by LCM's deploy helper. Expected after a system package update or your own administration. If you cannot account for it, read the records on the machine: sudo ausearch -i -k wssec_sudoers"
+	if body["status"] != "failed" || body["summary"] != want {
+		t.Fatalf("summary:\n got %v\nwant %s", body["summary"], want)
 	}
 }
