@@ -23,6 +23,7 @@ import (
 	"github.com/ACaccel/lcm/internal/execx"
 	"github.com/ACaccel/lcm/internal/machine"
 	rt "github.com/ACaccel/lcm/internal/runtime"
+	"github.com/ACaccel/lcm/internal/store/storetest"
 	"github.com/ACaccel/lcm/internal/trigger"
 )
 
@@ -94,6 +95,7 @@ func (h *harness) open(o testOpts) *app.App {
 	if o.configure != nil {
 		o.configure(&cfg)
 	}
+	storetest.Seed(h.t, cfg.DBPath())
 	// Keep-alives would leave connection goroutines behind for goleak.
 	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 	opts := []app.Option{app.WithoutBackupPolicy()}

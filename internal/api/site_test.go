@@ -24,6 +24,7 @@ import (
 	"github.com/ACaccel/lcm/internal/events"
 	"github.com/ACaccel/lcm/internal/execx"
 	"github.com/ACaccel/lcm/internal/hostsetup"
+	"github.com/ACaccel/lcm/internal/store/storetest"
 )
 
 var epoch = time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
@@ -94,6 +95,7 @@ func newSiteWith(t *testing.T, extra []app.Option, configure ...func(*config.Con
 	for _, c := range configure {
 		c(&cfg)
 	}
+	storetest.Seed(t, cfg.DBPath())
 	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 	opts := append([]app.Option{
 		app.WithoutBackupPolicy(), app.WithClock(x.clk), app.WithRunner(x.runner), app.WithHTTPClient(client), app.WithRouterHTTPClient(client), app.WithGitRunner(x.git),
