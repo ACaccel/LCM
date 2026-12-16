@@ -141,7 +141,7 @@ LCM 自己不主動發出任何通知。policy 涵蓋的一切（失敗的 run�
 - 投遞沿用資安佇列的規則：每則訊息送到每個管道，失敗會在 1 分鐘後重試，間隔倍增到最多 64 分鐘，七天後仍未送達就放棄。最多 500 則等待送出，超過的只計入「丟棄」。已送達與已放棄的訊息在 30 天後移除。
 - 每次投遞嘗試都記為 `system.notify` 並寫入稽核。沒有任何開關可切換：想讓 policy 安靜，就不要加 notify 步驟，或改用別的目的地。
 
-Webhook 接收端會收到 `type: "system.notice"`，欄位同 [webhook 欄位](security.md#webhook)；`incident.source` 為 `lcm`，`incident.fingerprint` 為 `system:policy`，`incident.service` 是 policy 名稱。Konata 訊息的標題為 `LCM: ...`，只帶摘要。
+Webhook 接收端會收到 `type: "system.notice"`，欄位同 [webhook 欄位](security.md#webhook)；`incident.source` 為 `lcm`，`incident.fingerprint` 為 `system:policy`，`incident.service` 是 policy 名稱。Konata 訊息的標題為 `LCM: ...`，帶有摘要以及依通知嚴重度決定的[通知等級](security.md#通知等級)。
 
 ### 心跳
 

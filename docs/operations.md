@@ -141,7 +141,7 @@ The channels are the ones of the [security notifications](security.md#notificati
 - Delivery follows the security queue rules: every channel receives each message, a failure retries after 1 minute doubling to at most 64 minutes, and a message that is still undelivered after seven days is given up. At most 500 messages wait; further ones are counted as dropped. Delivered and given-up messages are removed after 30 days.
 - Each delivery attempt is audited as `system.notify`. There is nothing to switch: a policy that should stay quiet has no notify step, or a different destination.
 
-Webhook receivers get `type: "system.notice"` with the [webhook fields](security.md#webhook); `incident.source` is `lcm`, `incident.fingerprint` is `system:policy` and `incident.service` names the policy. Konata messages are titled `LCM: ...` and carry only the summary.
+Webhook receivers get `type: "system.notice"` with the [webhook fields](security.md#webhook); `incident.source` is `lcm`, `incident.fingerprint` is `system:policy` and `incident.service` names the policy. Konata messages are titled `LCM: ...` and carry the summary with the [notification level](security.md#notification-levels) of the notice's severity.
 
 ### Heartbeat
 

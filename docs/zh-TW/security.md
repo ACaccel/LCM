@@ -67,9 +67,10 @@ Konata 是公開儲存庫 <https://github.com/ACaccel/pleiades-fleet> 中的 Dis
 
 **請求規格。** 每個 incident，LCM 會送出：
 
-- `PUT <LCM_SECURITY_KONATA_URL>/<incident id>`，帶 `Authorization: Bearer <secret 的值>` 與 JSON 內容：`title`、`summary`、`status`（incident 未結束時為 `failed`，解除或結束後為 `succeeded`）、`stages`（空清單）與 `occurredAt`（RFC 3339）。
-- `summary` 是寫給人看的文字，最多 500 個字元：先是機器名稱（沒有 resource 使用該 id 時為 id）與服務，接著說明觀察到什麼、如何判斷、該檢查什麼。稽核到的變更會寫出監看的對象、紀錄筆數、變更來自登入工作階段或背景程序、以哪個使用者身分執行、是否由系統套件管理程式完成，以及查看紀錄的 `ausearch` 指令或套件管理程式的日誌。解除的通知以 `Recovered:` 開頭，結束的 incident 以 `Ended:` 開頭。
-- [系統通知](operations.md#系統通知)使用同樣的請求，標題為 `LCM: <標題>`，`summary` 只有摘要；固定的 id 就是訊息的 key。
+- `PUT <LCM_SECURITY_KONATA_URL>/<incident id>`，帶 `Authorization: Bearer <secret 的值>` 與 JSON 內容：`title`、`description`、`summary`、`level`、`status`（incident 未結束時為 `failed`，解除或結束後為 `succeeded`）、`stages`（空清單）與 `occurredAt`（RFC 3339）。
+- 這些文字是寫給人看的。`description`（最多 3000 個字元）先寫機器（沒有 resource 使用該 id 時為 id）與服務，再說明觀察到什麼：稽核到的變更會寫出監看的對象、紀錄筆數、變更來自登入工作階段或背景程序、以哪個使用者身分執行，以及是否由系統套件管理程式完成。`summary`（最多 500 個字元）說明該做什麼，適用時附上 `ausearch` 指令或套件管理程式的日誌。解除的通知其 description 以 `Recovered:` 開頭，結束的 incident 以 `Ended:` 開頭。
+- `level` 是[通知等級](#通知等級)：`urgent`、`attention`、`info` 或 `resolved`。relay 必須接受這個欄位；Konata 以卡片顏色呈現它，並用它取代狀態。
+- [系統通知](operations.md#系統通知)使用同樣的請求，標題為 `LCM: <標題>`，`summary` 為它的摘要，沒有 `description`；固定的 id 就是訊息的 key。
 - incident id 就是訊息的 key。之後用同一個 key 送出的 PUT 必須更新同一則訊息，而不是發新訊息，這樣重試與狀態變化才安全。
 - 任何 2xx 回應都算送達。轉址會被拒絕，每次嘗試十秒逾時。
 
@@ -111,6 +112,7 @@ Webhook 管道會把每個 incident 修訂以一筆 JSON 事件 POST 到你指�
     "state": "firing",
     "severity": "warning",
     "tier": "immediate",
+    "level": "urgent",
     "title": "Sensitive files changed: accounts",
     "summary": "<sanitized collector summary>",
     "description": "<what was observed and what to check>",
@@ -123,7 +125,7 @@ Webhook 管道會把每個 incident 修訂以一筆 JSON 事件 POST 到你指�
 ```
 
 - `state` 是 `firing`、`resolved` 或 `ended`；只有 `ended` 的 `endedAt` 才有時間。時間為 UTC 的 RFC 3339，機器層級的 incident 其 `service` 為空字串。
-- `description` 與 Konata 訊息的白話說明相同，但不含機器與服務。它只由摘要推導而來，系統通知沒有這個欄位。
+- `level` 是[通知等級](#通知等級)。`description` 是 Konata 訊息的白話文字合成的一段字串，先寫觀察到什麼、再寫該做什麼，不含機器與服務。它只由摘要推導而來，系統通知沒有這個欄位。
 - [通知測試](#通知測試)會在最上層加上 `"test": true`，且摘要以 `[TEST]` 開頭。其他情況沒有這個欄位。
 - 任何 2xx 回應都算送達。轉址會被拒絕，所以 token 不會被送到別的位址，每次嘗試十秒逾時。
 - 重試會以相同的 `Idempotency-Key` 與 `eventId` 重送同一個修訂。每個修訂只能處理一次的接收端，應丟棄重複的事件；同一個 incident 的較新修訂，`incident.id` 相同而 `revision` 較大。
@@ -194,6 +196,19 @@ Webhook 管道會把每個 incident 修訂以一筆 JSON 事件 POST 到你指�
 - 未確認的 `immediate` incident 在結束後，仍留在首頁的需要處理清單，直到有人確認（[主控台](console.md#首頁)）。
 - 主控台依條件把 incident 分組（`GET /api/v1/security/incident-groups`，可用 `machineId` 限定一台機器、用 `service` 限定一個服務），所以一週內在同一台機器上恢復了 40 次的積壓只顯示為一列，附上次數。
 - incident 的標題與細節是由主控台翻譯的訊息代號。collector 的英文摘要仍然可用。
+
+## 通知等級
+
+每則通知都帶有一個等級，說明它要讀者做什麼。層級決定 incident 是否通知；等級說明已送出的通知有多緊急。等級由偵測端回報的內容決定，無法設定；回報的嚴重度為 `critical` 時一律是 `urgent`。
+
+| 等級 | 意思 | 條件 |
+|---|---|---|
+| `urgent` | 立即處理。 | 帳號、ssh、sudo 規則或排程工作的變更，且套件管理程式完全沒有參與。稽核被停用或規則遺失、稽核紀錄遺失。AIDE 檢查失敗。 |
+| `attention` | 有空時確認。 | 套件管理程式只完成一部分的變更，或在登入工作階段中完成的變更。不屬於 LCM 的 deploy、systemd 與 nginx 變更。AIDE 發現變更或缺少 baseline。稽核積壓、collector 佇列遺失、持續的 collector 狀況。機器壓力與觀測中斷、Nginx 伺服器錯誤。 |
+| `info` | 不需動作。 | 套件管理程式在沒有登入工作階段下獨自完成的變更。LCM 自己的變更、probe、短暫的收集缺口、Nginx 限流觀察、AIDE 檢查無變更、通知測試。 |
+| `resolved` | 狀況已結束。 | 所有解除與結束的 incident。 |
+
+這個伺服器沒有對應文字的狀況，以及[系統通知](operations.md#系統通知)，依嚴重度決定等級：`critical` 為 `urgent`，`warning` 為 `attention`，`info` 為 `info`。
 
 ## 稽核變更的來源
 

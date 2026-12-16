@@ -67,9 +67,10 @@ Konata is a Discord bot in the public repository <https://github.com/ACaccel/ple
 
 **Request contract.** For each incident, LCM sends:
 
-- `PUT <LCM_SECURITY_KONATA_URL>/<incident id>` with `Authorization: Bearer <secret value>` and a JSON body: `title`, `summary`, `status` (`failed` while the incident is open, `succeeded` once it is resolved or ended), `stages` (an empty list) and `occurredAt` (RFC 3339).
-- `summary` is written for people, at most 500 characters: the machine's name (its id when no resource has that id) and the service, then what was observed, how to judge it and what to check. For an audited change it names what is watched, the number of records, whether a login session or a background process made the change and as which user, whether the system package manager made it, and the `ausearch` command or the package manager log that shows the records. A recovery starts with `Recovered:` and an ended incident with `Ended:`.
-- A [system notification](operations.md#system-notifications) uses the same request with the title `LCM: <title>` and only its summary as `summary`; its stable id is the message key.
+- `PUT <LCM_SECURITY_KONATA_URL>/<incident id>` with `Authorization: Bearer <secret value>` and a JSON body: `title`, `description`, `summary`, `level`, `status` (`failed` while the incident is open, `succeeded` once it is resolved or ended), `stages` (an empty list) and `occurredAt` (RFC 3339).
+- The texts are written for people. `description` (at most 3000 characters) names the machine (its id when no resource has that id) and the service, then says what was observed: for an audited change, what is watched, the number of records, whether a login session or a background process made the change and as which user, and whether the system package manager made it. `summary` (at most 500 characters) says what to do, with the `ausearch` command or the package manager log where one applies. A recovery's description starts with `Recovered:` and an ended incident's with `Ended:`.
+- `level` is the [notification level](#notification-levels): `urgent`, `attention`, `info` or `resolved`. The relay must accept the field; Konata shows it as the card's colour and in place of the status.
+- A [system notification](operations.md#system-notifications) uses the same request with the title `LCM: <title>`, its summary as `summary` and no `description`; its stable id is the message key.
 - The incident id is the message key. A later PUT with the same key must update the same message rather than post a new one, which makes retries and state changes safe.
 - Any 2xx response counts as delivered. Redirects are refused, and an attempt times out after ten seconds.
 
@@ -111,6 +112,7 @@ The webhook channel posts one JSON event per incident revision to a URL of your 
     "state": "firing",
     "severity": "warning",
     "tier": "immediate",
+    "level": "urgent",
     "title": "Sensitive files changed: accounts",
     "summary": "<sanitized collector summary>",
     "description": "<what was observed and what to check>",
@@ -123,7 +125,7 @@ The webhook channel posts one JSON event per incident revision to a URL of your 
 ```
 
 - `state` is `firing`, `resolved` or `ended`; `endedAt` is a time only for `ended`. Times are RFC 3339 in UTC, and `service` is empty for machine-level incidents.
-- `description` is the same plain-language text the Konata message carries, without the machine and service. It is derived from the summary alone and is absent from a system notification.
+- `level` is the [notification level](#notification-levels). `description` is the plain-language text of the Konata message as one string, what was observed and then what to do, without the machine and service. It is derived from the summary alone and is absent from a system notification.
 - A [notification test](#notification-test) adds `"test": true` at the top level, and its summary starts with `[TEST]`. The field is absent otherwise.
 - Any 2xx response counts as delivered. Redirects are refused, so the token never travels to another address, and an attempt times out after ten seconds.
 - A retry repeats the same revision with the same `Idempotency-Key` and `eventId`. A receiver that must act once per revision drops repeats; a newer revision of the same incident has the same `incident.id` and a higher `revision`.
@@ -194,6 +196,19 @@ Every incident is recorded and listed. Its tier, fixed when it opens, decides wh
 - An unacknowledged `immediate` incident stays on the home page's attention list after it ends, until someone acknowledges it ([Console](console.md#home)).
 - The console groups incidents per condition (`GET /api/v1/security/incident-groups`, optionally for one `machineId` or one `service`), so a backlog that cleared 40 times in a week on one machine is one row with counts.
 - Incident titles and details are message codes that the console translates. The collector's English summary stays available.
+
+## Notification levels
+
+Every notification carries a level that says what it asks of the reader. The tier decides whether an incident notifies; the level says how urgent a sent notification is. It follows from what the detector reported, cannot be configured, and is `urgent` whenever the report's severity is `critical`.
+
+| Level | Meaning | Conditions |
+|---|---|---|
+| `urgent` | Act now. | A change to accounts, ssh, sudo rules or scheduled jobs in which the package manager took no part. Audit disabled or its rules missing, audit records lost. An AIDE check that failed. |
+| `attention` | Look when convenient. | A change the package manager made only part of, or made in a login session. Deploy, systemd and nginx changes not attributed to LCM. AIDE changes or a missing baseline. Audit backlog, collector queue loss, sustained collector conditions. Machine pressure and observation gaps, Nginx server errors. |
+| `info` | No action needed. | A change the package manager made alone without a login session. LCM's own changes, probes, short collection gaps, Nginx limit observations, a clean AIDE check, a notification test. |
+| `resolved` | The condition is over. | Every recovery and every ended incident. |
+
+A condition this server has no text for, and a [system notification](operations.md#system-notifications), take the level of their severity: `critical` is `urgent`, `warning` is `attention` and `info` is `info`.
 
 ## Origin of audited changes
 

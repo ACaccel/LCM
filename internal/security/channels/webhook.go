@@ -82,6 +82,7 @@ type webhookIncident struct {
 	State       string  `json:"state"`
 	Severity    string  `json:"severity"`
 	Tier        string  `json:"tier"`
+	Level       string  `json:"level"`
 	Title       string  `json:"title"`
 	Summary     string  `json:"summary"`
 	Description string  `json:"description,omitempty"`
@@ -105,7 +106,7 @@ func eventFor(i security.Incident) webhookEvent {
 		Source: webhookSource, Type: typ, EventID: eventID(i), Test: i.IsTest(),
 		Incident: webhookIncident{
 			ID: i.ID, Revision: i.Revision, MachineID: i.MachineID, Service: i.Service, Source: i.Source,
-			Fingerprint: i.Fingerprint, State: i.State, Severity: i.Severity, Tier: string(i.Tier),
+			Fingerprint: i.Fingerprint, State: i.State, Severity: i.Severity, Tier: string(i.Tier), Level: string(security.Describe(i).Level),
 			Title:   security.Title(i.Source, i.Fingerprint, i.Service, i.Severity, i.Summary).Message,
 			Summary: i.Summary, Description: description(i), OpenedAt: i.OpenedAt.UTC().Format(time.RFC3339),
 			ObservedAt: i.ObservedAt.UTC().Format(time.RFC3339), EndedAt: ended, Occurrences: i.Occurrences,

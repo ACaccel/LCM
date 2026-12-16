@@ -37,12 +37,13 @@ const (
 
 // Konata body limits, from the relay's API.
 const (
-	konataTitleLimit   = 256
-	konataSummaryLimit = 500
-	konataURLLimit     = 500
-	konataKeyLimit     = 100
-	maxStages          = 10
-	stageLabelLimit    = 100
+	konataTitleLimit       = 256
+	konataSummaryLimit     = 500
+	konataDescriptionLimit = 3000
+	konataURLLimit         = 500
+	konataKeyLimit         = 100
+	maxStages              = 10
+	stageLabelLimit        = 100
 )
 
 var (
@@ -409,8 +410,13 @@ func sendKonata(ctx context.Context, rc *node.RunContext, d Deps, p Props, targe
 
 // KonataMessage is the relay's bounded notification envelope.
 type KonataMessage struct {
-	Title      string
-	Summary    string
+	Title string
+	// Description is the long text under the title; empty sends none.
+	Description string
+	Summary     string
+	// Level is the relay's alert level ("urgent", "attention", "info",
+	// "resolved"); empty sends none and the relay shows the status.
+	Level      string
 	Status     string
 	Stages     []Stage
 	URL        string
@@ -442,6 +448,12 @@ func SendKonata(ctx context.Context, d Deps, clk clock.Clock, target, tokenSecre
 	b := map[string]any{"title": truncate(message.Title, konataTitleLimit), "summary": truncate(message.Summary, konataSummaryLimit), "status": status, "stages": stages, "occurredAt": message.OccurredAt.UTC().Format(time.RFC3339)}
 	if message.URL != "" {
 		b["url"] = message.URL
+	}
+	if message.Description != "" {
+		b["description"] = truncate(message.Description, konataDescriptionLimit)
+	}
+	if message.Level != "" {
+		b["level"] = message.Level
 	}
 	// A relay must not redirect a privileged shared bearer key, even to a
 	// different loopback listener on the same machine.
