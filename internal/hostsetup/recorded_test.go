@@ -182,3 +182,70 @@ func TestRealOSUnwrapsRecorded(t *testing.T) {
 		t.Error("realOS accepted a fake")
 	}
 }
+
+func TestRecordEnablementRecordsTheLinksSystemdMakes(t *testing.T) {
+	m := newMemFS()
+	wants := UnitDir + "/multi-user.target.wants"
+	for _, dir := range []string{wants, "/etc/workstation-security", IntegrityExpected, "/usr/lib/systemd/system"} {
+		m.mkdirAll(dir)
+	}
+	m.file(IntegritySettings, `{"version":1,"accept":true,"paths":["/etc/systemd/system"],"ignore":[]}`, 0o600, 0, 0)
+	m.file(UnitDir+"/app.service", "[Unit]\n", 0o644, 0, 0)
+	m.file(UnitDir+"/app@.service", "[Unit]\n", 0o644, 0, 0)
+	m.file("/usr/lib/systemd/system/other.service", "[Unit]\n", 0o644, 0, 0)
+	r := NewRecorded(m, "test-writer", func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC) })
+	link := func(target, name string) {
+		t.Helper()
+		if err := m.Symlink(target, name, 0, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A link that was there before stays as it was recorded: nothing new.
+	link(UnitDir+"/app.service", wants+"/app.service")
+	units := []string{"app.service", "app@blue.service", "other.service", "stray.service"}
+	sockets := UnitDir + "/sockets.target.wants"
+	err := RecordEnablement(r, units, func() error {
+		link("../app@.service", wants+"/app@blue.service")
+		// Not the unit's own file in the unit directory: never recorded.
+		link("/usr/lib/systemd/system/other.service", wants+"/other.service")
+		link("/etc/shadow", wants+"/stray.service")
+		m.mkdirAll(sockets)
+		link(UnitDir+"/app.service", sockets+"/app.service")
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readRecord(t, m, wants+"/app@blue.service"); got["kind"] != "link" || got["link"] != "../app@.service" {
+		t.Fatalf("instance link record = %v", got)
+	}
+	if got := readRecord(t, m, sockets+"/app.service"); got["kind"] != "link" {
+		t.Fatalf("link in a new directory = %v", got)
+	}
+	if got := readRecord(t, m, sockets); got["kind"] != "dir" {
+		t.Fatalf("new directory = %v", got)
+	}
+	for _, name := range []string{wants + "/app.service", wants + "/other.service", wants + "/stray.service", wants} {
+		if got := readRecord(t, m, name); got != nil {
+			t.Errorf("%s was recorded: %v", name, got)
+		}
+	}
+
+	err = RecordEnablement(r, units, func() error {
+		for _, name := range []string{wants + "/app@blue.service", wants + "/stray.service"} {
+			if err := m.Remove(name); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readRecord(t, m, wants+"/app@blue.service"); got["kind"] != "removed" {
+		t.Fatalf("removed link record = %v", got)
+	}
+	if got := readRecord(t, m, wants+"/stray.service"); got != nil {
+		t.Fatalf("a foreign link's removal was recorded: %v", got)
+	}
+}

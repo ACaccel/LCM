@@ -1016,8 +1016,10 @@ func (a *applier) service(ctx context.Context, s *step) error {
 	}
 	if strings.TrimSpace(string(out)) != "enabled" {
 		if err := s.change("enable "+UnitName, func() error {
-			_, err := a.systemctl(ctx, "enable", "--quiet", UnitName)
-			return err
+			return RecordEnablement(a.h.FS, []string{UnitName}, func() error {
+				_, err := a.systemctl(ctx, "enable", "--quiet", UnitName)
+				return err
+			})
 		}); err != nil {
 			return err
 		}

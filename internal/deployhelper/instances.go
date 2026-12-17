@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ACaccel/lcm/internal/execx"
 	"github.com/ACaccel/lcm/internal/hostsetup"
 )
 
@@ -387,7 +388,7 @@ func (h *Helper) switchInstances(ctx context.Context, req Request, resp Response
 	if len(orphans) > 0 {
 		// Before anything starts, so that an old process never holds a
 		// port or a session while its replacement starts.
-		if res, err := h.run(ctx, systemctlTimeout, append([]string{systemctl, "disable", "--now", "--quiet"}, orphans...)...); err != nil {
+		if res, err := h.enablement(ctx, orphans, "disable", "--now", "--quiet"); err != nil {
 			resp.Log = sanitizeLog(res.Output)
 			result.Removed = nil
 			return refuse(resp, CodeFailed, "%s; the release is current", commandFailure("systemctl disable --now", res.Output, err))
@@ -402,7 +403,7 @@ func (h *Helper) switchInstances(ctx context.Context, req Request, resp Response
 	// From here on the orphans are stopped and disabled, so their files go
 	// whatever happens next, as with a single unit.
 	if len(fresh) > 0 {
-		if res, err := h.run(ctx, systemctlTimeout, append([]string{systemctl, "enable", "--quiet"}, fresh...)...); err != nil {
+		if res, err := h.enablement(ctx, fresh, "enable", "--quiet"); err != nil {
 			resp.Log = sanitizeLog(res.Output)
 			h.removeUnits(ctx, &resp, orphans)
 			return refuse(resp, CodeFailed, "%s; the release is current", commandFailure("systemctl enable", res.Output, err))
@@ -553,11 +554,21 @@ func (h *Helper) instanceAction(ctx context.Context, req Request, g hostsetup.Se
 		return respond(resp, e)
 	}
 	granted := grantedUnits(svc, g, units)
+	fail := func(op string, res execx.Result, err error) *Response {
+		resp.Log = sanitizeLog(res.Output)
+		r := refuse(resp, CodeFailed, "%s", commandFailure("systemctl "+op, res.Output, err))
+		return &r
+	}
 	run := func(args ...string) *Response {
 		if res, err := h.run(ctx, systemctlTimeout, append([]string{systemctl}, args...)...); err != nil {
-			resp.Log = sanitizeLog(res.Output)
-			r := refuse(resp, CodeFailed, "%s", commandFailure("systemctl "+args[0], res.Output, err))
-			return &r
+			return fail(args[0], res, err)
+		}
+		return nil
+	}
+	// link enables or disables one instance unit and records its links.
+	link := func(unit string, args ...string) *Response {
+		if res, err := h.enablement(ctx, []string{unit}, args...); err != nil {
+			return fail(args[0], res, err)
 		}
 		return nil
 	}
@@ -602,11 +613,11 @@ func (h *Helper) instanceAction(ctx context.Context, req Request, g hostsetup.Se
 	}
 	switch req.Op {
 	case OpStart:
-		if r := run("enable", "--now", "--quiet", unit); r != nil {
+		if r := link(unit, "enable", "--now", "--quiet"); r != nil {
 			return *r
 		}
 	case OpRestart:
-		if r := run("enable", "--quiet", unit); r != nil {
+		if r := link(unit, "enable", "--quiet"); r != nil {
 			return *r
 		}
 		if r := run("restart", unit); r != nil {
@@ -626,7 +637,7 @@ func (h *Helper) instanceAction(ctx context.Context, req Request, g hostsetup.Se
 		if enabled[unit] && others == 0 {
 			return refuse(resp, CodeRefused, "%s is the last enabled instance of %s; stop the service instead", req.Instance, svc)
 		}
-		if r := run("disable", "--now", "--quiet", unit); r != nil {
+		if r := link(unit, "disable", "--now", "--quiet"); r != nil {
 			return *r
 		}
 	}

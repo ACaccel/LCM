@@ -8,6 +8,8 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"path"
+	"slices"
 	"strings"
 	"time"
 )
@@ -299,4 +301,97 @@ func realOS(fsys FS) (OS, bool) {
 	}
 	o, ok := fsys.(OS)
 	return o, ok
+}
+
+// enablementDirs lists the directories of UnitDir in which systemd keeps
+// the links of enabled units.
+func enablementDirs(fsys FS) []string {
+	names, err := fsys.ReadDir(UnitDir)
+	if err != nil {
+		return nil
+	}
+	var dirs []string
+	for _, name := range names {
+		if !strings.HasSuffix(name, ".wants") && !strings.HasSuffix(name, ".requires") {
+			continue
+		}
+		if info, err := fsys.Lstat(UnitDir + "/" + name); err == nil && info.IsDir() {
+			dirs = append(dirs, UnitDir+"/"+name)
+		}
+	}
+	return dirs
+}
+
+// enablementLinks lists the links in dirs that enable one of units: links
+// named after the unit that point at its own file in UnitDir, or for an
+// instance at its template. Any other entry of that name is not a link
+// systemd made for the unit and is left out.
+func enablementLinks(fsys FS, dirs, units []string) []string {
+	var links []string
+	for _, dir := range dirs {
+		for _, unit := range units {
+			link := dir + "/" + unit
+			info, err := fsys.Lstat(link)
+			if err != nil || !info.IsLink() {
+				continue
+			}
+			target, err := fsys.Readlink(link)
+			if err != nil {
+				continue
+			}
+			if !strings.HasPrefix(target, "/") {
+				target = dir + "/" + target
+			}
+			file := unit
+			if name, rest, ok := strings.Cut(unit, "@"); ok {
+				if i := strings.LastIndex(rest, "."); i > 0 {
+					file = name + "@" + rest[i:]
+				}
+			}
+			target = path.Clean(target)
+			if target != UnitDir+"/"+unit && target != UnitDir+"/"+file {
+				continue
+			}
+			if at, err := fsys.Lstat(target); err != nil || !at.IsRegular() {
+				continue
+			}
+			links = append(links, link)
+		}
+	}
+	return links
+}
+
+// RecordEnablement runs change, a systemctl command that enables or
+// disables units whose files are in UnitDir, and records the links it made
+// or removed. systemd writes those links, not the caller, so without this
+// the first enablement of a unit would be an unexplained change. Only links
+// that point at the unit's own file count, and one that was there before
+// and after is not recorded again. Without a recording fsys change just runs.
+func RecordEnablement(fsys FS, units []string, change func() error) error {
+	r, ok := fsys.(*Recorded)
+	if !ok {
+		return change()
+	}
+	dirsBefore := enablementDirs(r)
+	before := enablementLinks(r, dirsBefore, units)
+	err := change()
+	dirsAfter := enablementDirs(r)
+	after := enablementLinks(r, dirsAfter, units)
+	for _, link := range before {
+		if !slices.Contains(after, link) {
+			r.record(link)
+			if dir := path.Dir(link); !slices.Contains(dirsAfter, dir) {
+				r.record(dir)
+			}
+		}
+	}
+	for _, link := range after {
+		if !slices.Contains(before, link) {
+			if dir := path.Dir(link); !slices.Contains(dirsBefore, dir) {
+				r.record(dir)
+			}
+			r.record(link)
+		}
+	}
+	return err
 }

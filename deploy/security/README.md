@@ -196,6 +196,7 @@ The daily check explains each difference from the baseline before it reports ([h
 | `writer` | `host-setup`, `deploy-helper`, `self-install`, `security-installer` or `security-helper`. Informational. |
 
 - A writer records what is at the path after its own change, never what a caller asked for, and only inside the watched scope.
+- A writer that enables or disables a unit also records the links systemd makes or removes for it in the `.wants` and `.requires` directories. Only a link named after the unit that points at the unit's own file counts.
 - A record that cannot be written is skipped. The path then stays unexplained and is reported for review.
 - The check accepts a record only when its file name matches its `path` and the scanned entry equals it in type, owner, mode and content.
 - The directory is `root:workstation-security` 0750 and each record 0644, so the collector can read `path` and `at`. It reports an audited change as `origin=recorded` when records cover every path of that minute's changes within two minutes ([security](../../docs/security.md#origin-of-audited-changes)); it never reads the recorded files themselves.

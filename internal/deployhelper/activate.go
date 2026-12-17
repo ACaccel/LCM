@@ -350,14 +350,14 @@ func (h *Helper) switchAndRestart(ctx context.Context, req Request, resp Respons
 		result.Removed = append(result.Removed, inst)
 	}
 	if len(orphans) > 0 {
-		if res, err := h.run(ctx, systemctlTimeout, append([]string{systemctl, "disable", "--now", "--quiet"}, orphans...)...); err != nil {
+		if res, err := h.enablement(ctx, orphans, "disable", "--now", "--quiet"); err != nil {
 			resp.Log = sanitizeLog(res.Output)
 			result.Removed = nil
 			return refuse(resp, CodeFailed, "%s; the release is current", commandFailure("systemctl disable --now", res.Output, err))
 		}
 	}
 	if res, _ := h.run(ctx, systemctlTimeout, systemctl, "is-enabled", unitName(svc)); strings.TrimSpace(res.Output) != "enabled" {
-		if res, err := h.run(ctx, systemctlTimeout, systemctl, "enable", "--quiet", unitName(svc)); err != nil {
+		if res, err := h.enablement(ctx, []string{unitName(svc)}, "enable", "--quiet"); err != nil {
 			resp.Log = sanitizeLog(res.Output)
 			return refuse(resp, CodeFailed, "%s", commandFailure("systemctl enable", res.Output, err))
 		}

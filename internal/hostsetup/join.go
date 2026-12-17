@@ -531,7 +531,10 @@ func (j *joiner) removeSocket(ctx context.Context, s *step) error {
 		return err
 	}
 	return s.change("remove "+AgentSocket+" (no --security)", func() error {
-		if _, err := j.run(ctx, Command{Path: "systemctl", Args: []string{"disable", "--now", AgentSocketName}, Timeout: time.Minute}); err != nil {
+		if err := RecordEnablement(j.h.FS, []string{AgentSocketName}, func() error {
+			_, err := j.run(ctx, Command{Path: "systemctl", Args: []string{"disable", "--now", AgentSocketName}, Timeout: time.Minute})
+			return err
+		}); err != nil {
 			return err
 		}
 		return j.h.FS.Remove(AgentSocket)
@@ -584,8 +587,14 @@ func (j *joiner) security(ctx context.Context, s *step) error {
 // observing; the socket's failure is still returned.
 func (j *joiner) service(ctx context.Context, s *step) error {
 	systemctl := func(args ...string) error {
-		_, err := j.run(ctx, Command{Path: "systemctl", Args: args, Timeout: time.Minute})
-		return err
+		run := func() error {
+			_, err := j.run(ctx, Command{Path: "systemctl", Args: args, Timeout: time.Minute})
+			return err
+		}
+		if args[0] == "enable" {
+			return RecordEnablement(j.h.FS, args[1:], run)
+		}
+		return run()
 	}
 	if !j.jo.Security {
 		return s.change("enable and restart "+AgentUnitName, func() error {

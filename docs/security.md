@@ -239,7 +239,7 @@ The deploy helper's changes get the fingerprint `change:<category>:lcm`, recorde
 - `origin=recorded` lowers the tier in every category. Records are writable by root alone and exist only for paths the host commands, the self-deploy installer and the security component's installer and helper install.
 - The audit layer compares path and time only. Whether the content is the recorded one is the question of the daily AIDE check, which is a separate layer and never closes an audited change.
 - A file created and removed again leaves no record, so it notifies even though the next AIDE check finds no difference.
-- The executable alone cannot say who drove a generic tool. Changes by shells, `cp` or `mv`, systemd (for example the links `systemctl enable` creates) and `python3` stay `other` unless a write record covers them.
+- The executable alone cannot say who drove a generic tool. Changes by shells, `cp` or `mv`, systemd and `python3` stay `other` unless a write record covers them. LCM's root programs record the links systemd makes or removes when they enable or disable their own units.
 - Operator commands run with `sudo` keep the operator's login UID. They stay `other` unless the command is one of LCM's host commands and left write records.
 
 Every title names the tool that reported it, `(auditd)` or `(AIDE)`. A notification card adds `Detected by` and, for a change, `Explained by`: the deploy helper's process, write records, the package manager or nothing. The console's incident view shows the same two facts.

@@ -239,7 +239,7 @@ deploy helper 的變更使用 fingerprint `change:<category>:lcm`，有紀錄的
 - `origin=recorded` 會降低每個類別的層級。紀錄只有 root 能寫，而且只存在於主機指令、self-deploy 安裝程式與資安元件的安裝程式和 helper 所安裝的路徑。
 - 稽核層只比對路徑與時間。內容是否與紀錄相符，由每日的 AIDE 檢查判斷；AIDE 是獨立的一層，不會替稽核變更結案。
 - 建立後又移除的檔案不會留下紀錄，所以即使下一次 AIDE 檢查找不到差異，它仍會通知。
-- 光看執行檔，無法判斷是誰在驅動一個通用工具。由 shell、`cp` 或 `mv`、systemd（例如 `systemctl enable` 建立的連結）與 `python3` 做的變更維持 `other`，除非有寫入紀錄。
+- 光看執行檔，無法判斷是誰在驅動一個通用工具。由 shell、`cp` 或 `mv`、systemd 與 `python3` 做的變更維持 `other`，除非有寫入紀錄。LCM 的 root 程式啟用或停用自己的 unit 時，會為 systemd 建立或移除的連結留下紀錄。
 - 操作者用 `sudo` 執行的指令會保留操作者的 login UID。除非該指令是 LCM 的主機指令並留下寫入紀錄，否則維持 `other`。
 
 每個標題都會標明回報的工具，`(auditd)` 或 `(AIDE)`。通知卡片另外加上 `Detected by`，變更類的事件還有 `Explained by`：deploy helper 的程序、寫入紀錄、套件管理程式，或沒有。控制台的事件檢視顯示相同的兩項資訊。

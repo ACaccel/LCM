@@ -69,10 +69,19 @@ class FakeSystem:
                 return I.Result(0 if state['active'] else 3, '')
             if verb == 'show':
                 return I.Result(0, 'loaded\n' if unit in self.vendor else 'not-found\n')
+            # Like systemd, enabling a unit whose file is installed links it
+            # from the directory of its target.
+            wants = self.root / 'etc/systemd/system' / (
+                'timers.target.wants' if unit.endswith('.timer') else 'multi-user.target.wants')
             if verb == 'enable':
                 state.update(enabled=True, active=state['active'] or '--now' in args)
+                if (self.root / 'etc/systemd/system' / unit).is_file() and not (wants / unit).is_symlink():
+                    wants.mkdir(parents=True, exist_ok=True)
+                    os.symlink('/etc/systemd/system/' + unit, wants / unit)
             elif verb == 'disable':
                 state.update(enabled=False, active=False if '--now' in args else state['active'])
+                if (wants / unit).is_symlink():
+                    os.unlink(wants / unit)
             elif verb in ('start', 'restart'):
                 state['active'] = True
                 if unit == I.AUDIT_STATUS:
@@ -573,6 +582,21 @@ class InstallerTests(unittest.TestCase):
         self.install()
         self.run_action('remove')
         name = hashlib.sha256(str(I.SYSTEMD / I.AIDE_TIMER).encode()).hexdigest() + '.json'
+        self.assertEqual(json.loads(self.read(I.BASE / 'expected' / name))['kind'], 'removed')
+
+    def test_links_of_enabled_units_are_recorded(self):
+        self.install()
+        link = I.SYSTEMD / 'timers.target.wants' / I.AIDE_TIMER
+        name = hashlib.sha256(str(link).encode()).hexdigest() + '.json'
+        row = json.loads(self.read(I.BASE / 'expected' / name))
+        self.assertEqual((row['kind'], row['link'], row['writer']),
+                         ('link', str(I.SYSTEMD / I.AIDE_TIMER), 'security-installer'))
+        # A link of that name that points elsewhere is not the unit's.
+        stray = self.root / 'etc/systemd/system/sockets.target.wants'
+        stray.mkdir()
+        os.symlink('/etc/shadow', stray / I.AIDE_TIMER)
+        self.assertEqual(I.unit_links(self.host, I.AIDE_TIMER), {str(link)})
+        self.run_action('remove')
         self.assertEqual(json.loads(self.read(I.BASE / 'expected' / name))['kind'], 'removed')
 
     def test_aide_skips_ignored_service_trees(self):

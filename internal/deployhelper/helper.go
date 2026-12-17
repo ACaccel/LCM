@@ -469,6 +469,16 @@ func (h *Helper) run(ctx context.Context, timeout time.Duration, argv ...string)
 	return h.Runner.Run(ctx, execx.Cmd{Argv: argv, Dir: "/", Env: commandEnv, Timeout: timeout, MaxOutput: 2 * MaxLog})
 }
 
+// enablement runs systemctl with args, an enable or disable of units the
+// helper wrote, and records the links systemd makes or removes for them.
+func (h *Helper) enablement(ctx context.Context, units []string, args ...string) (res execx.Result, err error) {
+	_ = hostsetup.RecordEnablement(h.FS, units, func() error {
+		res, err = h.run(ctx, systemctlTimeout, append(append([]string{systemctl}, args...), units...)...)
+		return err
+	})
+	return res, err
+}
+
 // sanitizeLog keeps the last MaxLog bytes of a command's output, with
 // control and format characters other than newlines and tabs replaced:
 // builds and services choose what they print.

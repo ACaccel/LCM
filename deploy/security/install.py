@@ -754,9 +754,38 @@ def unit_now(host: Host, unit: str) -> dict:
     return {'enabled': enabled, 'active': active}
 
 
+UNIT_DIRS = (SYSTEMD, Path('/usr/lib/systemd/system'), Path('/lib/systemd/system'))
+
+
+def unit_links(host: Host, unit: str) -> set[str]:
+    """The links that enable a unit: entries named after it in the .wants
+    and .requires directories that point at the unit's own file. Any other
+    entry of that name is not a link systemd made for the unit."""
+    own = {str(directory / unit) for directory in UNIT_DIRS}
+    found = set()
+    for name in host.listdir(SYSTEMD):
+        if not name.endswith(('.wants', '.requires')):
+            continue
+        link = SYSTEMD / name / unit
+        try:
+            target = os.readlink(host.p(link))
+        except OSError:
+            continue
+        if os.path.normpath(os.path.join(str(SYSTEMD / name), target)) in own:
+            found.add(str(link))
+    return found
+
+
 def put_unit(host: Host, unit: str, want: dict, now: dict) -> None:
     if want['enabled'] != now['enabled']:
-        host.run(['/usr/bin/systemctl', 'enable' if want['enabled'] else 'disable', unit])
+        # systemd writes the links, not this program: record the ones it
+        # made or removed, or enabling a unit would be an unexplained change.
+        before = unit_links(host, unit)
+        try:
+            host.run(['/usr/bin/systemctl', 'enable' if want['enabled'] else 'disable', unit])
+        finally:
+            for link in sorted(before ^ unit_links(host, unit)):
+                host.record(link)
     if want['active'] != now['active']:
         host.run(['/usr/bin/systemctl', 'start' if want['active'] else 'stop', unit])
 
