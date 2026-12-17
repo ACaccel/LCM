@@ -510,6 +510,43 @@ class InstallerTests(unittest.TestCase):
                 self.run_action('apply', token='lcm_example-token')
         self.assertEqual(len(I.transactions(self.host)), 2)
 
+    def test_integrity_settings_name_the_scope_and_writes_are_recorded(self):
+        self.install()
+        settings = json.loads(self.read(I.INTEGRITY))
+        self.assertEqual((settings['version'], settings['accept']), (1, True))
+        self.assertIn('/etc/web', settings['paths'])
+        self.assertIn(str(I.INTEGRITY), settings['paths'])
+        self.assertEqual(settings['ignore'], ['/opt/web/releases'])
+        self.assertEqual(self.mode(I.INTEGRITY), 0o600)
+        for directory in ('expected', 'acceptances'):
+            self.assertEqual(self.mode(I.BASE / directory), 0o700)
+        unit = self.read(I.SYSTEMD / I.AIDE_SERVICE).decode()
+        self.assertIn('/var/lib/workstation-security/aide /var/lib/workstation-security/acceptances', unit)
+        records = {}
+        for name in os.listdir(self.root / 'var/lib/workstation-security/expected'):
+            row = json.loads(self.read(I.BASE / 'expected' / name))
+            self.assertEqual(name, hashlib.sha256(row['path'].encode()).hexdigest() + '.json')
+            records[row['path']] = row
+        runtime = records[str(I.LIB / 'runtime.py')]
+        self.assertEqual((runtime['kind'], runtime['sha256'], runtime['mode'], runtime['writer']),
+                         ('file', hashlib.sha256(SOURCES['runtime.py']).hexdigest(), 0o644, 'security-installer'))
+        self.assertIn(str(I.SYSTEMD / I.AIDE_TIMER), records)
+        # Nothing outside the watched scope is recorded, such as the token.
+        self.assertNotIn(str(I.TOKEN), records)
+        self.assertTrue(all(H.watched(path, settings) for path in records))
+
+    def test_accepting_explained_changes_can_be_switched_off(self):
+        self.run_action('apply', token='lcm_example-token', acceptExplained=False)
+        self.assertFalse(json.loads(self.read(I.INTEGRITY))['accept'])
+        with self.assertRaises(I.Failure):
+            I.validate_inputs(dict(INPUT, acceptExplained='yes'), 'apply')
+
+    def test_removed_files_are_recorded_as_removed(self):
+        self.install()
+        self.run_action('remove')
+        name = hashlib.sha256(str(I.SYSTEMD / I.AIDE_TIMER).encode()).hexdigest() + '.json'
+        self.assertEqual(json.loads(self.read(I.BASE / 'expected' / name))['kind'], 'removed')
+
     def test_aide_skips_ignored_service_trees(self):
         self.run_action('apply', token='lcm_example-token', aideIgnore=['/opt/web'])
         aide = self.read(H.AIDE_CONFIG).decode()

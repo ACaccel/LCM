@@ -57,7 +57,7 @@ const (
 // any error from opening dir itself.
 func MeasureTree(fsys FS, dir string, lim MeasureLimits) (TreeUsage, error) {
 	m := &measurer{lim: lim}
-	if o, ok := fsys.(OS); ok {
+	if o, ok := realOS(fsys); ok {
 		p, err := o.path(dir)
 		if err != nil {
 			return TreeUsage{}, err

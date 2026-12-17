@@ -17,7 +17,7 @@ import (
 // else controls cannot send the walk elsewhere. rel "." is root itself.
 func MeasureTreeBelow(fsys FS, root, rel string, lim MeasureLimits) (TreeUsage, error) {
 	m := &measurer{lim: lim}
-	if o, ok := fsys.(OS); ok {
+	if o, ok := realOS(fsys); ok {
 		p, err := o.path(root)
 		if err != nil {
 			return TreeUsage{}, err
@@ -69,7 +69,7 @@ func openBelow(fd int, rel string) (int, error) {
 // is an error and leaves the rest of the tree unsecured.
 func SecureTree(fsys FS, dir string, want Info, uid, gid int, lim MeasureLimits) error {
 	m := &measurer{lim: lim}
-	if o, ok := fsys.(OS); ok {
+	if o, ok := realOS(fsys); ok {
 		p, err := o.path(dir)
 		if err != nil {
 			return err

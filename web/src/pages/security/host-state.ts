@@ -29,6 +29,10 @@ export function aideState(host: HostStatus): Conclusion {
   switch (host.aide.result) {
     case "clean":
       return { tone: "ok", word: t.aideClean, help: "" };
+    case "accepted":
+      return { tone: "ok", word: t.aideAccepted, help: "" };
+    case "explained":
+      return { tone: "ok", word: t.aideExplained, help: "" };
     case "changed":
       return { tone: "warn", word: t.aideChanged, help: "" };
     case "error":

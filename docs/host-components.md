@@ -536,13 +536,14 @@ The console's host controls (incident handling, notification settings, host chec
 `components.security` in `host.json`:
 
 ```json
-{"components": {"security": {"machineId": "<immutable Machine ID>", "watch": {"deploy": ["/opt/extra"]}}}}
+{"components": {"security": {"machineId": "<immutable Machine ID>", "watch": {"deploy": ["/opt/extra"]}, "acceptExplained": true}}}
 ```
 
 - `machineId` is the registered Machine the collector reports for. `lcm host init` sets it with `--security-machine-id`.
 - Watched paths are fixed categories plus `watch` (at most 32 absolute paths per category). Paths that do not exist are skipped and reported. Hosts where projects still deploy with their own root tooling must list those directories in `watch.deploy`, or they stop being watched.
 - Audit watches record writes and attribute changes. AIDE checks the same paths plus `sudo`, `sshd`, `nginx`, the Python binary and the component's programs.
-- A change to the integrity scope itself (a new grant, a new `watch` path) makes the next AIDE check report the difference until the baseline is reviewed and accepted locally.
+- A change to the integrity scope itself (a new grant, a new `watch` path) adds files that nothing explains, so the next AIDE check reports them until the baseline is reviewed and accepted locally.
+- `acceptExplained` (default `true`) lets the check accept a new baseline by itself when every difference is explained; see [AIDE baseline](#aide-baseline).
 
 | Category | Paths |
 |---|---|
@@ -568,8 +569,8 @@ The console's host controls (incident handling, notification settings, host chec
 | `/etc/sudoers.d/lcm-security-host` | Lets `lcm` run exactly `python3 -I` with the helper |
 | `/etc/lcm/security-host/policy.json` | Helper policy: digests of the files the component renders, AIDE schedule, profiles, Nginx thresholds |
 | `/var/lib/lcm-security-host/` | Helper journal and local approval receipts |
-| `/etc/workstation-security/` | `collector.json`, `aide.conf`, `ingest-token` (root 0600) |
-| `/var/lib/workstation-security/` | AIDE baseline `aide/aide.db`, reports, collector state, log rotation state, `backups/transactions/` |
+| `/etc/workstation-security/` | `collector.json`, `aide.conf`, `integrity.json` (the watched scope and `acceptExplained`), `ingest-token` (root 0600) |
+| `/var/lib/workstation-security/` | AIDE baseline `aide/aide.db`, reports, collector state, log rotation state, `backups/transactions/`, `expected/` (what LCM's root programs wrote) and `acceptances/` (baselines the check accepted) |
 | `/etc/audit/rules.d/50-workstation-security.rules` | Managed watches, keys `wssec_<category>`. Approved optional profiles go to `60-lcm-security-optional.rules` |
 | `/etc/nginx/conf.d/20-workstation-security.conf` | Observation log format and dry-run zones per category |
 | `/etc/nginx/lcm/hooks/<service>/<category>-10-observation.conf` | Dry-run thresholds that ingress locations include |
@@ -650,7 +651,21 @@ The collector authenticates to LCM with an ingest-scope API token.
 
 ### AIDE baseline
 
-`apply` never creates or accepts an AIDE baseline. A baseline is accepted locally by root:
+The daily check compares the watched files with the baseline and explains every difference before it reports:
+
+| Explanation | Condition |
+|---|---|
+| Rewritten unchanged | Type, owner, mode, link target and content are those of the baseline; only times or the inode differ. |
+| LCM | The path holds exactly what one of LCM's root programs recorded when it last wrote it: the `lcm host` commands, the deploy helper, the self-deploy installer, this component's installer and helper. |
+| Package | The package manager owns the file and its database holds the digest of this content, and owner and mode are those of the baseline. A new file must be root-owned and not writable by others. |
+
+- When every difference is explained, the check makes the state it scanned the new baseline and keeps the previous one as `aide.db.previous`. It writes each accepted entry with its explanation to `acceptances/`, and LCM lists the run as a recorded incident without notifying.
+- One unexplained difference keeps the whole baseline as it was. The incident names up to ten unexplained paths; the full report stays in the root-only directory.
+- Typically unexplained: a configuration file edited by hand, an account that a package's script added, links that `systemctl enable` created, the files of a newly watched path.
+- With `"acceptExplained": false` the baseline is never updated automatically. Explained differences are then recorded and stay differences.
+- The records and the package database are writable by root alone, like the baseline, so an explanation protects exactly as far as the baseline does. A binary that the `lcm` account installs through the self-deploy installer counts as LCM's own write.
+
+`apply` never creates or accepts a baseline, and neither the console nor the API can. Differences that stay unexplained are accepted locally by root:
 
 1. Review the host: `sudo python3 -I /usr/local/lib/workstation-security/install.py review`. It writes a root-only report with package verification and the digests of LCM's own root tools (`/usr/local/bin/lcm`, `/usr/local/libexec/lcm*`, the component's programs), read without following links.
 2. Accept the baseline: `sudo python3 -I /usr/local/lib/workstation-security/install.py baseline --reviewed-source`. `--replace-reviewed` replaces an existing one; the previous one is kept as `aide.db.previous`.

@@ -170,6 +170,37 @@ After manually reviewing differences and completing the existing local sudo base
 
 A receipt alone cannot complete a profile change while the previous scope remains active. The request then stays awaiting local approval, with a scope review reason in its result.
 
+## Integrity records
+
+The daily check explains each difference from the baseline before it reports ([host components](../../docs/host-components.md#aide-baseline)). Two root-only inputs make that possible.
+
+`/etc/workstation-security/integrity.json`, written by `install.py`:
+
+```json
+{"version": 1, "accept": true, "paths": ["/etc/ssh", "/usr/local/bin/lcm"], "ignore": ["/opt/web"]}
+```
+
+- `paths` and `ignore` are the scope of `aide.conf`. A path is watched when it is one of `paths` or below one, and not one of `ignore` or below one.
+- `accept` is the host's `acceptExplained`. Without readable settings nothing is accepted automatically.
+
+`/var/lib/workstation-security/expected/<SHA-256 of the path>.json`, one record per watched path, replaced atomically by whichever of LCM's root programs last changed the path:
+
+```json
+{"version": 1, "path": "/usr/local/bin/lcm", "kind": "file", "sha256": "<hex>", "mode": 493, "uid": 0, "gid": 0, "writer": "self-install", "at": "<UTC time, RFC 3339>"}
+```
+
+| Field | Value |
+|---|---|
+| `kind` | `file` (with `sha256`, `mode`, `uid`, `gid`), `dir` (with `mode`, `uid`, `gid`), `link` (with `link`, the target) or `removed`. |
+| `mode` | Permission bits as a number, including set-user-ID, set-group-ID and sticky. |
+| `writer` | `host-setup`, `deploy-helper`, `self-install`, `security-installer` or `security-helper`. Informational. |
+
+- A writer records what is at the path after its own change, never what a caller asked for, and only inside the watched scope.
+- A record that cannot be written is skipped. The path then stays unexplained and is reported for review.
+- The check accepts a record only when its file name matches its `path` and the scanned entry equals it in type, owner, mode and content.
+
+A run that accepts a baseline writes `/var/lib/workstation-security/acceptances/<run ID>.json` with the digests of the previous and the new baseline and every accepted entry (`path`, `change`, `source`). The latest 400 are kept.
+
 ## Validation
 
 `make security-check` runs the Python tests of the installer, collector and helper; `make check` includes it. The tests use only temporary files and fake OS commands and never invoke live sudo or systemctl.

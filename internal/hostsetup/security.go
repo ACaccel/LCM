@@ -32,7 +32,9 @@ type securityInput struct {
 	Watch     map[string][]string `json:"watch,omitempty"`
 	// AIDEIgnore are subtrees of watched paths the integrity check skips.
 	AIDEIgnore []string `json:"aideIgnore,omitempty"`
-	Token      string   `json:"token,omitempty"`
+	// AcceptExplained is Security.AcceptExplained with its default applied.
+	AcceptExplained bool   `json:"acceptExplained"`
+	Token           string `json:"token,omitempty"`
 }
 
 // securityReply is the installer's stdout.
@@ -150,7 +152,8 @@ func (a *applier) securityInput(sec *Security) securityInput {
 		slices.Sort(paths)
 		watch[category] = slices.Compact(paths)
 	}
-	return securityInput{Version: 1, MachineID: sec.MachineID, Endpoint: SecurityEndpoint, Services: services, Watch: watch, AIDEIgnore: ignore}
+	return securityInput{Version: 1, MachineID: sec.MachineID, Endpoint: SecurityEndpoint, Services: services, Watch: watch, AIDEIgnore: ignore,
+		AcceptExplained: sec.AcceptExplained == nil || *sec.AcceptExplained}
 }
 
 func (s *step) installerReport(r securityReply) {

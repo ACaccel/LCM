@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime as dt
 import fcntl
 import hashlib
@@ -14,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import resource
+import shutil
 import socket
 import stat
 import struct
@@ -72,6 +74,25 @@ RELAY_OWNER = 0
 # without an event of its own.
 GAP_KINDS = ("rotation:", "truncate:", "oversize:", "partial:", "parse:", "capacity:", "traffic:")
 GAP_QUIET = 600
+# The integrity check explains each difference between the baseline and the
+# host before it reports. Records of what LCM's root programs wrote live in
+# EXPECTED, one bounded JSON file per path; SETTINGS holds the watched scope
+# and whether an explained difference advances the baseline.
+INTEGRITY_SETTINGS = Path("/etc/workstation-security/integrity.json")
+EXPECTED = Path("/var/lib/workstation-security/expected")
+ACCEPTANCES = Path("/var/lib/workstation-security/acceptances")
+MAX_DATABASE = 128 * 1024 * 1024
+MAX_EXPECTED = 10000
+MAX_RECORD = 4096
+MAX_EXPLAINED_FILE = 512 * 1024 * 1024
+MAX_ACCEPTED_ENTRIES = 2000
+KEEP_ACCEPTANCES = 400
+REPORT_PATHS = 10
+# Unexplained paths go into the event summary, which the server limits to
+# 500 characters, so they are listed only while they fit this budget.
+REPORT_PATH_BUDGET = 260
+SAFE_PATH = re.compile(r"/[A-Za-z0-9_./-]+")
+PACKAGE_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 
 
 def stamp(value: float | None = None) -> str:
@@ -348,6 +369,29 @@ def syscall_origin(fields: dict, exe: str | None) -> str:
     if fields.get("auid") not in ("-1", str(UNSET_AUID)):
         return "other"
     return "lcm"
+
+
+def integrity_summary(row: dict) -> str:
+    """What the integrity check explained, as summary fields. The report is
+    written by root, yet it is read here like any input: counts must be
+    small integers and paths plain ones."""
+    def count(value) -> int:
+        return value if type(value) is int and 0 <= value <= 10_000_000 else 0
+    explained = row.get("explained")
+    if not isinstance(explained, dict):
+        return ""
+    parts = [f"{key}={count(explained.get(key))}" for key in ("same", "lcm", "package")]
+    text = f"; unexplained={count(row.get('unexplained'))}; explained: " + ", ".join(parts)
+    # A run with unexplained differences names those; any other run names
+    # the files whose new content was explained, each with its source.
+    explained_only = count(row.get("unexplained")) == 0
+    paths = row.get("explainedPaths" if explained_only else "paths")
+    shape = re.compile(r"(?:lcm|package):" + SAFE_PATH.pattern) if explained_only else SAFE_PATH
+    if isinstance(paths, list) and paths and all(isinstance(path, str) and shape.fullmatch(path) for path in paths):
+        listed = ",".join(paths[:REPORT_PATHS])
+        if len(listed) <= REPORT_PATH_BUDGET + 8 * REPORT_PATHS:
+            text += f"; paths={listed}"
+    return text
 
 
 def token_path(config: dict) -> Path:
@@ -766,9 +810,22 @@ class Collector:
                         self.state["aideRun"] = run_id
                         result = row.get("result")
                         if result in {"changed", "error", "baseline-missing"}:
-                            self.enqueue(event(self.config, "aide", "integrity", f"AIDE result={result}; additionsDetected={bool(row.get('added', 0))}, removalsDetected={bool(row.get('removed', 0))}, changesDetected={bool(row.get('changed', 0))}; review protected local report; baseline not updated.",
+                            self.enqueue(event(self.config, "aide", "integrity", f"AIDE result={result}; additionsDetected={bool(row.get('added', 0))}, removalsDetected={bool(row.get('removed', 0))}, changesDetected={bool(row.get('changed', 0))}{integrity_summary(row)}; review protected local report; baseline not updated.",
                                                identity=run_id, observed=observed,
                                                severity="critical" if result == "error" else "warning"))
+                        elif result in {"accepted", "explained"}:
+                            # Every difference is what LCM's root programs or the package
+                            # manager wrote: nothing to review, so this closes an open
+                            # integrity condition like a clean check does.
+                            # A resolved report leaves no incident behind, so the run
+                            # is also reported as a happening of its own: a record of
+                            # what was accepted, which never notifies.
+                            done = "baseline advanced" if result == "accepted" else "baseline not updated"
+                            summary = f"AIDE result={result}{integrity_summary(row)}; {done}."
+                            self.enqueue(event(self.config, "aide", result, summary, identity=run_id + ":record",
+                                               observed=observed, severity="info"))
+                            self.enqueue(event(self.config, "aide", "integrity", summary,
+                                               identity=run_id, observed=observed, status="resolved", severity="info"))
                         elif result == "clean":
                             self.enqueue(event(self.config, "aide", "integrity", "AIDE check clean against reviewed baseline.",
                                                identity=run_id, observed=observed, status="resolved", severity="info"))
@@ -880,7 +937,310 @@ def audit_status(reports: Path) -> None:
     atomic_json(reports / "audit-status.json", result, 0o640)
 
 
-def aide_check(config: Path, reports: Path, database: Path) -> None:
+def parse_database(path: Path) -> dict[str, dict]:
+    """The entries of an AIDE database by path. The format is a line of
+    field names (@@db_spec) followed by one line of space-separated values
+    per entry; names are percent-encoded, so no value holds a space. Anything
+    unexpected raises ValueError: a database that cannot be read in full
+    explains nothing."""
+    with path.open("rb") as stream:
+        content = stream.read(MAX_DATABASE + 1)
+    if len(content) > MAX_DATABASE:
+        raise ValueError("AIDE database exceeds size limit")
+    spec: list[str] | None = None
+    entries: dict[str, dict] = {}
+    for line in content.decode("ascii").split("\n"):
+        if not line or line.startswith("#") or line in ("@@begin_db", "@@end_db"):
+            continue
+        if line.startswith("@@db_spec "):
+            spec = line.split()[1:]
+            if not {"name", "lname", "perm", "uid", "gid", "sha256"} <= set(spec):
+                raise ValueError("AIDE database lacks compared fields")
+            continue
+        fields = line.split(" ")
+        if spec is None or line.startswith("@@") or len(fields) != len(spec):
+            raise ValueError("Unexpected AIDE database line")
+        entry = dict(zip(spec, fields))
+        name = urllib.parse.unquote_to_bytes(entry.pop("name")).decode("utf-8", "surrogateescape")
+        if not name.startswith("/") or name in entries:
+            raise ValueError("Unexpected AIDE database entry")
+        entries[name] = entry
+    if spec is None:
+        raise ValueError("AIDE database has no field list")
+    return entries
+
+
+def entry_state(entry: dict) -> tuple:
+    """What an entry is, apart from when and where it was written: type,
+    permissions, owner, link target and content. Times, inode, size and link
+    count change whenever a file is written again with the same content."""
+    mode = int(entry["perm"], 8)
+    return (stat.S_IFMT(mode), stat.S_IMODE(mode), int(entry["uid"]), int(entry["gid"]), entry["lname"], entry["sha256"])
+
+
+def entry_digest(entry: dict) -> str:
+    """The SHA-256 of an entry's content in hexadecimal, empty without one."""
+    value = entry["sha256"]
+    if value == "0":
+        return ""
+    digest = base64.b64decode(value, validate=True)
+    if len(digest) != 32:
+        raise ValueError("Unexpected AIDE digest")
+    return digest.hex()
+
+
+def read_expected(directory: Path) -> dict[str, dict]:
+    """What LCM's root programs last wrote, by path. A record that is not
+    exactly the documented shape is ignored, which leaves its path
+    unexplained."""
+    records: dict[str, dict] = {}
+    try:
+        names = sorted(os.listdir(directory))[:MAX_EXPECTED]
+    except FileNotFoundError:
+        return records
+    for name in names:
+        if not re.fullmatch(r"[0-9a-f]{64}\.json", name):
+            continue
+        try:
+            row = read_json(directory / name, MAX_RECORD)
+        except (OSError, ValueError):
+            continue
+        path = row.get("path")
+        if isinstance(path, str) and hashlib.sha256(path.encode("utf-8", "surrogateescape")).hexdigest() + ".json" == name:
+            records[path] = row
+    return records
+
+
+def expected_matches(record: dict, entry: dict | None) -> bool:
+    """Whether the host holds exactly what the record says LCM wrote."""
+    kind = record.get("kind")
+    if entry is None:
+        return kind == "removed"
+    kinds, mode, uid, gid, link, _ = entry_state(entry)
+    if kind == "link":
+        return stat.S_ISLNK(kinds) and record.get("link") == urllib.parse.unquote(link)
+    meta = (record.get("mode"), record.get("uid"), record.get("gid")) == (mode, uid, gid)
+    if kind == "dir":
+        return stat.S_ISDIR(kinds) and meta
+    digest = record.get("sha256")
+    return (kind == "file" and stat.S_ISREG(kinds) and meta and isinstance(digest, str)
+            and re.fullmatch(r"[0-9a-f]{64}", digest) is not None and digest == entry_digest(entry))
+
+
+def safe_ownership(entry: dict) -> bool:
+    """Root-owned and writable by root only (or by the root group)."""
+    _, mode, uid, gid, _, _ = entry_state(entry)
+    return uid == 0 and not mode & 0o002 and (not mode & 0o020 or gid == 0)
+
+
+class Packages:
+    """What the system package manager installed, read from its database.
+    Root can rewrite that database, and root can rewrite the baseline too,
+    so it explains a file exactly as far as the baseline protects one."""
+
+    def __init__(self, run=None, root: Path = Path("/")):
+        self.run = run or self.query
+        self.root = root
+        self.sums: dict[str, dict[str, str]] = {}
+
+    @staticmethod
+    def query(argv: list[str]) -> str:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=30, check=True, env=PACKAGE_ENV).stdout
+
+    def owners(self, path: str) -> list[str]:
+        try:
+            out = self.run(["/usr/bin/dpkg-query", "-S", "--", path])
+        except (OSError, subprocess.SubprocessError):
+            return []
+        owners: list[str] = []
+        for line in out.splitlines():
+            names, sep, owned = line.rpartition(": ")
+            if sep and owned == path and not names.startswith("diversion "):
+                owners += [name.strip() for name in names.split(",")]
+        return [name for name in owners if re.fullmatch(r"[a-z0-9][a-z0-9+.-]*(?::[a-z0-9-]+)?", name)]
+
+    def recorded(self, package: str) -> dict[str, str]:
+        """The MD5 the package manager holds for each file of a package:
+        shipped files and configuration files, the obsolete ones left out."""
+        if package in self.sums:
+            return self.sums[package]
+        sums: dict[str, str] = {}
+        try:
+            for line in self.run(["/usr/bin/dpkg-query", "-W", "-f", "${Conffiles}\n", "--", package]).splitlines():
+                fields = line.split()
+                if len(fields) == 2 and re.fullmatch(r"[0-9a-f]{32}", fields[1]):
+                    sums[fields[0]] = fields[1]
+            listed = self.run(["/usr/bin/dpkg-query", "--control-path", package, "md5sums"]).strip()
+            if listed.startswith("/") and "\n" not in listed:
+                with (self.root / listed.lstrip("/")).open("rb") as stream:
+                    for line in stream.read(MAX_STATE).decode("utf-8", "replace").splitlines():
+                        digest, _, name = line.partition("  ")
+                        if re.fullmatch(r"[0-9a-f]{32}", digest) and name:
+                            sums.setdefault("/" + name, digest)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        self.sums[package] = sums
+        return sums
+
+    def content(self, path: str) -> tuple[str, str] | None:
+        """MD5 and SHA-256 of a regular file, read once without following a link."""
+        try:
+            descriptor = os.open(self.root / path.lstrip("/"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        except OSError:
+            return None
+        with os.fdopen(descriptor, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_EXPLAINED_FILE:
+                return None
+            weak, strong, read = hashlib.md5(usedforsecurity=False), hashlib.sha256(), 0
+            while chunk := stream.read(1 << 20):
+                read += len(chunk)
+                if read > MAX_EXPLAINED_FILE:
+                    return None
+                weak.update(chunk)
+                strong.update(chunk)
+        return weak.hexdigest(), strong.hexdigest()
+
+    def explains(self, path: str, old: dict | None, new: dict) -> bool:
+        """Whether an added or changed entry is what a package installed. A
+        file must hold the content the package manager recorded (and the
+        content AIDE just saw), with the owner and mode it had in the
+        baseline, or root's alone when it is new. A directory is explained
+        only when it is new: the database holds no owner or mode to compare
+        a changed one with."""
+        kinds = entry_state(new)[0]
+        if old is not None and entry_state(old)[:4] != entry_state(new)[:4]:
+            return False
+        if old is None and not safe_ownership(new):
+            return False
+        if stat.S_ISDIR(kinds):
+            return old is None and bool(self.owners(path))
+        if not stat.S_ISREG(kinds):
+            return False
+        owners = self.owners(path)
+        if not owners:
+            return False
+        digests = self.content(path)
+        if digests is None or digests[1] != entry_digest(new):
+            return False
+        return any(self.recorded(package).get(path) == digests[0] for package in owners)
+
+
+def explain_differences(old: dict[str, dict], new: dict[str, dict], expected: dict[str, dict], packages) -> dict:
+    """Sort every difference between two databases by what explains it:
+    "same" (written again, identical in type, owner, mode and content),
+    "lcm" (a record of LCM's root programs), "package" (the package
+    manager's database) or nothing. Any doubt leaves an entry unexplained."""
+    explained = {"same": 0, "lcm": 0, "package": 0}
+    unexplained: list[str] = []
+    entries: list[dict] = []
+    for path in sorted(set(old) | set(new)):
+        before, after = old.get(path), new.get(path)
+        if before == after:
+            continue
+        change = "added" if before is None else "removed" if after is None else "changed"
+        source = None
+        try:
+            record = expected.get(path)
+            if before is not None and after is not None and entry_state(before) == entry_state(after):
+                source = "same"
+            elif record is not None and expected_matches(record, after):
+                source = "lcm"
+            elif after is not None and packages.explains(path, before, after):
+                source = "package"
+        except (ValueError, KeyError, TypeError, OSError, struct.error):
+            source = None
+        if source is None:
+            unexplained.append(path)
+        else:
+            explained[source] += 1
+        entries.append({"path": path, "change": change, "source": source or "unexplained"})
+    return {"explained": explained, "unexplained": unexplained, "entries": entries}
+
+
+def report_paths(paths: list[str]) -> list[str]:
+    """The unexplained paths a report may name: plain paths only, at most
+    REPORT_PATHS and only while they fit the summary."""
+    listed: list[str] = []
+    used = 0
+    for path in paths:
+        if len(listed) == REPORT_PATHS or not SAFE_PATH.fullmatch(path) or used + len(path) + 1 > REPORT_PATH_BUDGET:
+            continue
+        listed.append(path)
+        used += len(path) + 1
+    return listed
+
+
+def file_digest(path: Path) -> str:
+    with path.open("rb") as stream:
+        content = stream.read(MAX_DATABASE + 1)
+    if len(content) > MAX_DATABASE:
+        raise ValueError("AIDE database exceeds size limit")
+    return hashlib.sha256(content).hexdigest()
+
+
+def accept_baseline(database: Path, candidate: Path, acceptances: Path, run_id: str, entries: list[dict]) -> str:
+    """Make the candidate of this very scan the baseline, keep the previous
+    one and record what was accepted and why."""
+    previous = file_digest(database)
+    accepted = file_digest(candidate)
+    shutil.copyfile(database, database.with_suffix(".db.previous"))
+    os.chmod(database.with_suffix(".db.previous"), 0o600)
+    os.chmod(candidate, 0o600)
+    record = acceptances / f"{run_id}.json"
+    atomic_json(record, {
+        "acceptedAt": stamp(), "runId": run_id, "previousDigest": previous, "baselineDigest": accepted,
+        "entries": entries[:MAX_ACCEPTED_ENTRIES], "entriesOmitted": max(0, len(entries) - MAX_ACCEPTED_ENTRIES)})
+    try:
+        os.replace(candidate, database)
+    except OSError:
+        record.unlink()
+        raise
+    names = sorted(name for name in os.listdir(acceptances) if re.fullmatch(r"[0-9]+\.json", name))
+    for name in names[:-KEEP_ACCEPTANCES]:
+        os.unlink(acceptances / name)
+    return accepted
+
+
+def integrity_settings(path: Path) -> dict:
+    """The installer's settings. Without readable settings nothing is
+    accepted automatically."""
+    try:
+        value = read_json(path, 65536)
+    except (OSError, ValueError):
+        return {"accept": False}
+    return {"accept": value.get("version") == 1 and value.get("accept") is True}
+
+
+def explain_run(result: dict, database: Path, candidate: Path, *, settings: Path, expected: Path,
+                acceptances: Path, packages=None) -> None:
+    """Explain the differences a scan found and, when every one is explained
+    and the settings allow it, advance the baseline. On any failure the
+    result stays "changed" and the baseline stays as it was."""
+    try:
+        outcome = explain_differences(parse_database(database), parse_database(candidate),
+                                      read_expected(expected), packages or Packages())
+        result["explained"] = outcome["explained"]
+        result["unexplained"] = len(outcome["unexplained"])
+        result["paths"] = report_paths(outcome["unexplained"])
+        # What the record of an accepted run names: the files that changed
+        # in content, with what explained each.
+        notable = {row["path"]: row["source"] for row in outcome["entries"] if row["source"] in ("lcm", "package")}
+        result["explainedPaths"] = [f"{notable[path]}:{path}" for path in report_paths(list(notable))]
+        if outcome["unexplained"] or not outcome["entries"]:
+            return
+        if integrity_settings(settings)["accept"]:
+            result["baselineDigest"] = accept_baseline(database, candidate, acceptances, result["runId"], outcome["entries"])
+            result["result"] = "accepted"
+        else:
+            result["result"] = "explained"
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        result["result"] = "changed"
+        result.pop("baselineDigest", None)
+
+
+def aide_check(config: Path, reports: Path, database: Path, *, settings: Path = INTEGRITY_SETTINGS,
+               expected: Path = EXPECTED, acceptances: Path = ACCEPTANCES) -> None:
     trusted_root_path(reports)
     trusted_root_path(config)
     trusted_root_path(database.parent)
@@ -894,13 +1254,17 @@ def aide_check(config: Path, reports: Path, database: Path) -> None:
         return
     result = {"observedAt": stamp(), "runId": str(time.time_ns()), "added": 0, "removed": 0,
               "changed": 0, "result": "baseline-missing"}
+    candidate = database.with_suffix(".db.new")
     if database.exists():
         try:
             with protected_root_file(reports / "aide-last-output.txt") as output:
                 os.ftruncate(output.fileno(), 0)
                 def bound_file_size() -> None:
-                    resource.setrlimit(resource.RLIMIT_FSIZE, (16 * 1024 * 1024, 16 * 1024 * 1024))
-                completed = subprocess.run(["/usr/bin/aide", "--config", str(config), "--check"],
+                    resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_DATABASE, MAX_DATABASE))
+                # --update compares like --check and writes the scanned state
+                # as a candidate database, so the differences explained below
+                # and the baseline that may replace the old one are one scan.
+                completed = subprocess.run(["/usr/bin/aide", "--config", str(config), "--update"],
                                            stdout=output, stderr=subprocess.STDOUT, timeout=3600,
                                            preexec_fn=bound_file_size, check=False)
             code = completed.returncode
@@ -908,8 +1272,19 @@ def aide_check(config: Path, reports: Path, database: Path) -> None:
                           added=int(bool(code & 1)) if 0 <= code <= 7 else 0,
                           removed=int(bool(code & 2)) if 0 <= code <= 7 else 0,
                           changed=int(bool(code & 4)) if 0 <= code <= 7 else 0)
-        except (OSError, subprocess.SubprocessError):
-            result["result"] = "error"
+            if result["result"] == "changed":
+                for directory in (expected, acceptances, settings.parent):
+                    trusted_root_path(directory)
+                trusted_root_path(candidate)
+                explain_run(result, database, candidate, settings=settings, expected=expected, acceptances=acceptances)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            if result["result"] not in ("changed", "accepted", "explained"):
+                result["result"] = "error"
+        finally:
+            try:
+                candidate.unlink()
+            except OSError:
+                pass
     atomic_json(reports / "aide-status.json", result, 0o640)
     lock.close()
 

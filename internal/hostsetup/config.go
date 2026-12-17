@@ -159,6 +159,10 @@ type Security struct {
 	// Watch adds absolute paths to the fixed watched categories. The
 	// directories of every granted service are watched as deploy already.
 	Watch map[string][]string `json:"watch,omitempty"`
+	// AcceptExplained lets the integrity check advance its baseline when
+	// LCM's own writes and the package manager explain every difference.
+	// Unset means true; false keeps every baseline update manual.
+	AcceptExplained *bool `json:"acceptExplained,omitempty"`
 }
 
 // SecurityWatchCategories are the categories Security.Watch may extend.
@@ -246,7 +250,7 @@ var configKeys = keys{
 	"tailscale":  {"port": nil},
 	"components": {
 		"machinePower": nil, "deploy": nil,
-		"security":     {"machineId": nil, "watch": {anyKey: nil}},
+		"security":     {"machineId": nil, "watch": {anyKey: nil}, "acceptExplained": nil},
 		"securityHost": {"machineId": nil},
 		"ingress": {
 			"domain": nil, "listen": nil, "acmeWebroot": nil, "tls": {"email": nil, "keyType": nil}, "hsts": nil,

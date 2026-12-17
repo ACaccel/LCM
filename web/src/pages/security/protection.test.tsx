@@ -27,6 +27,8 @@ describe("protection states", () => {
     expect(aideState(withHost({ aide: { ...host.aide, result: "changed" } })).tone).toBe("warn");
     expect(aideState(withHost({ aide: { ...host.aide, result: "error" } })).tone).toBe("bad");
     expect(aideState(withHost({ aide: { ...host.aide, result: "baseline-missing" } })).word).toBe(sec.machine.states.aideNoBaseline);
+    expect(aideState(withHost({ aide: { ...host.aide, result: "accepted" } }))).toMatchObject({ tone: "ok", word: sec.machine.states.aideAccepted });
+    expect(aideState(withHost({ aide: { ...host.aide, result: "explained" } }))).toMatchObject({ tone: "ok", word: sec.machine.states.aideExplained });
     expect(aideState(withHost({ aide: { ...host.aide, result: null } })).tone).toBe("off");
   });
   it("tells observing from limiting and reads no mode as unknown", () => {

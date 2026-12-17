@@ -2466,10 +2466,12 @@ const sec = {
     kinds: {
       auditChange: "稽核紀錄看到帳號、SSH、sudo、排程、systemd 或網站設定等敏感設定被修改。若不是你或你授權的人做的，要查出是誰改的；否則確認即可。",
       auditLcm: "LCM 部署時修改了系統設定，屬於預期內的變更，只記錄，不需要處理。",
-      aideChanged: "受保護的檔案和基準不同。請確認是不是你改的；是的話確認並到機器的「資安」分頁要求更新基準，不是的話要調查。",
+      aideChanged: "受保護的檔案和基準不同，而且不是 LCM 部署或套件更新造成的。請確認是不是你改的；是的話確認並在主機上接受新基準，不是的話要調查。",
       aideError: "檔案完整性檢查沒有跑成功，變更可能沒被發現。請在主機上查看 AIDE 報告，並再執行一次檢查。",
       aideBaselineMissing: "還沒有可比對的基準。確認檔案目前沒問題後，到機器的「資安」分頁要求建立基準。",
       aideClean: "最近一次檔案完整性檢查沒有發現變更，不需要處理。",
+      aideAccepted: "檔案完整性檢查發現的差異，全部是 LCM 自己的 root 程式或套件管理員寫入的，所以基準已自動更新。只記錄，不需要處理。",
+      aideExplained: "檔案完整性檢查發現的差異，全部是 LCM 自己的 root 程式或套件管理員寫入的。這台主機設定為手動更新基準，所以基準沒有變動。不需要處理。",
       auditLoss: "稽核紀錄有遺失，部分變更可能沒被看到。請在主機上檢查 auditd 與它的待處理上限。",
       auditDisabled: "稽核已停用或規則沒有載入，變更不會被記錄。請在主機上恢復 auditd 和規則。",
       auditBacklog: "稽核待處理量接近上限，很快可能遺失紀錄。請在主機上檢查 auditd 的負載。",
@@ -2660,6 +2662,8 @@ const sec = {
       lost: "有遺失",
       notReported: "未回報",
       aideClean: "運作中",
+      aideAccepted: "運作中，基準已更新",
+      aideExplained: "運作中，變更可解釋",
       aideChanged: "有差異",
       aideError: "檢查失敗",
       aideNoBaseline: "尚無基準",
@@ -3072,6 +3076,12 @@ const msg: Record<string, (p: Params) => string> = {
   "security.aideError": () => "檔案完整性檢查失敗（AIDE）",
   "security.aideBaselineMissing": () => "缺少檔案完整性基準（AIDE）",
   "security.aideClean": () => "檔案完整性檢查正常（AIDE）",
+  "security.aideAccepted": () => "檔案完整性基準已依可解釋的變更更新（AIDE）",
+  "security.aideExplained": () => "檔案完整性變更全部可解釋（AIDE）",
+  "security.aideUnexplainedDetail": (p) =>
+    `${p.unexplained} 項無法解釋${p.paths ? `：${p.paths}` : ""}；可解釋：LCM ${p.lcm} 項、套件 ${p.package} 項、內容未變重寫 ${p.same} 項`,
+  "security.aideExplainedDetail": (p) =>
+    `LCM ${p.lcm} 項、套件 ${p.package} 項、內容未變重寫 ${p.same} 項${p.paths ? `：${p.paths}` : ""}`,
   "security.aideDetail": (p) =>
     [p.added === "true" && "有新增檔案", p.removed === "true" && "有刪除檔案", p.changed === "true" && "有修改檔案"].filter(Boolean).join("、") || "沒有檔案變更",
   "security.auditLoss": () => "稽核紀錄有遺失",

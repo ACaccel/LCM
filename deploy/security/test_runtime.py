@@ -1,10 +1,13 @@
 """Collector tests: temporary files only, no host writes or network."""
+import base64
+import hashlib
 import http.server
 import importlib.util
 import json
 import os
 from pathlib import Path
 import socketserver
+import stat
 import struct
 import tempfile
 import threading
@@ -534,6 +537,32 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(len(aide_rows), 1)
         self.assertTrue(self.collector.state['health']['stale:aide-status']['problem'])
 
+    def test_explained_integrity_results_resolve_and_unexplained_ones_name_paths(self):
+        reports = self.root / 'reports'
+        reports.mkdir()
+        base = {'observedAt': runtime.stamp(), 'added': 1, 'removed': 0, 'changed': 1,
+                'explained': {'same': 1, 'lcm': 1, 'package': 2}}
+        explained = ['lcm:/usr/local/bin/lcm', 'package:/usr/bin/python3.12']
+        rows = [dict(base, runId='1', result='changed', unexplained=2, paths=['/etc/app/env', '/etc/app/env.bak'], explainedPaths=explained),
+                dict(base, runId='2', result='accepted', unexplained=0, paths=[], explainedPaths=explained),
+                dict(base, runId='3', result='explained', unexplained=0, paths=[], explainedPaths=[])]
+        for row in rows:
+            runtime.atomic_json(reports / 'aide-status.json', row)
+            self.collector.reports(reports)
+        events = [row['event'] for row in self.collector.state['queue'] if row['event']['source'] == 'aide']
+        self.assertEqual([(event['fingerprint'], event['status'], event['severity']) for event in events],
+                         [('integrity', 'firing', 'warning'), ('accepted', 'firing', 'info'), ('integrity', 'resolved', 'info'),
+                          ('explained', 'firing', 'info'), ('integrity', 'resolved', 'info')])
+        self.assertEqual(len({event['eventId'] for event in events}), 5)
+        self.assertEqual(events[0]['summary'], 'AIDE result=changed; additionsDetected=True, removalsDetected=False, '
+                         'changesDetected=True; unexplained=2; explained: same=1, lcm=1, package=2; '
+                         'paths=/etc/app/env,/etc/app/env.bak; review protected local report; baseline not updated.')
+        self.assertEqual(events[1]['summary'], 'AIDE result=accepted; unexplained=0; explained: same=1, lcm=1, package=2; '
+                         'paths=lcm:/usr/local/bin/lcm,package:/usr/bin/python3.12; baseline advanced.')
+        self.assertEqual(events[2]['summary'], events[1]['summary'])
+        self.assertEqual(events[3]['summary'], 'AIDE result=explained; unexplained=0; explained: same=1, lcm=1, package=2; baseline not updated.')
+        self.assertTrue(all(len(event['summary']) <= 500 for event in events))
+
     def test_queue_is_bounded_and_loss_observable(self):
         with mock.patch.object(runtime, 'MAX_QUEUE', 2):
             for number in range(4):
@@ -703,6 +732,240 @@ class RelayDeliveryTests(unittest.TestCase):
         os.unlink(self.socket)
         self.deliver()
         self.assert_kept_without_sending()
+
+
+class IntegrityTests(unittest.TestCase):
+    """Explaining AIDE differences: databases in AIDE's own text format, a
+    fake package database and records as LCM's root programs write them."""
+
+    SPEC = '@@db_spec name lname perm uid gid size ctime mtime inode lcount attr sha256 '
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        for name in ('expected', 'acceptances', 'aide', 'files'):
+            (self.root / name).mkdir()
+        self.database = self.root / 'aide/aide.db'
+        self.candidate = self.root / 'aide/aide.db.new'
+        self.settings = self.root / 'integrity.json'
+        self.settings.write_text(json.dumps({'version': 1, 'accept': True}))
+        self.inode = 100
+
+    @staticmethod
+    def b64(content: bytes) -> str:
+        return base64.b64encode(hashlib.sha256(content).digest()).decode()
+
+    def line(self, path, content=None, perm='100644', uid=0, gid=0, link='0', when='MQ=='):
+        self.inode += 1
+        digest = self.b64(content) if content is not None else '0'
+        return ' '.join([path.replace(' ', '%20'), link, perm, str(uid), str(gid), '1', when, when, str(self.inode), '1', '3', digest])
+
+    def write(self, target, lines):
+        target.write_text('\n'.join(['@@begin_db', '# generated', self.SPEC, *lines, '@@end_db', '']))
+
+    def record(self, path, **fields):
+        name = hashlib.sha256(path.encode()).hexdigest() + '.json'
+        (self.root / 'expected' / name).write_text(json.dumps(dict(fields, version=1, path=path, writer='test')))
+
+    def packages(self, files):
+        """A package database owning files: {path: content the package shipped}."""
+        for path, content in files.items():
+            target = self.root / 'files' / path.lstrip('/')
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if not target.exists():
+                target.write_bytes(content)
+        md5sums = self.root / 'pkg.md5sums'
+        md5sums.write_text(''.join('{}  {}\n'.format(hashlib.md5(content).hexdigest(), path.lstrip('/'))
+                                   for path, content in files.items() if not path.startswith('/etc/')))
+
+        def run(argv):
+            if argv[1] == '-S':
+                if argv[-1] not in files:
+                    raise runtime.subprocess.CalledProcessError(1, argv)
+                return 'pkg:amd64: {}\n'.format(argv[-1])
+            if argv[1] == '-W':
+                return ''.join(' {} {}\n'.format(path, hashlib.md5(content).hexdigest())
+                               for path, content in files.items() if path.startswith('/etc/'))
+            return '/pkg.md5sums\n'
+        database = runtime.Packages(run, self.root)
+        real = database.content
+        database.content = lambda path: real('files/' + path.lstrip('/'))
+        return database
+
+    def run_check(self, packages=None):
+        result = {'runId': '1700000000000000000', 'result': 'changed'}
+        runtime.explain_run(result, self.database, self.candidate, settings=self.settings,
+                            expected=self.root / 'expected', acceptances=self.root / 'acceptances',
+                            packages=packages or self.packages({}))
+        return result
+
+    def test_database_is_parsed_strictly(self):
+        self.write(self.database, [self.line('/etc/a b', b'x'), self.line('/etc/link', link='a%20b', perm='120777')])
+        entries = runtime.parse_database(self.database)
+        self.assertEqual(set(entries), {'/etc/a b', '/etc/link'})
+        self.assertEqual(runtime.entry_digest(entries['/etc/a b']), hashlib.sha256(b'x').hexdigest())
+        for broken in (['/etc/a 0 100644'], [self.line('/etc/a', b'x'), self.line('/etc/a', b'y')], ['@@unknown x']):
+            self.write(self.database, broken)
+            with self.assertRaises(ValueError):
+                runtime.parse_database(self.database)
+        self.database.write_text('@@begin_db\n/etc/a 0 100644 0 0 1 MQ== MQ== 1 1 3 0\n@@end_db\n')
+        with self.assertRaises(ValueError):
+            runtime.parse_database(self.database)
+
+    def test_lcm_and_package_changes_advance_the_baseline(self):
+        self.write(self.database, [self.line('/usr/local/bin/lcm', b'old', perm='100755'), self.line('/etc/cron.d', perm='40755'),
+                                   self.line('/usr/bin/python3.12', b'py1', perm='100755'), self.line('/etc/gone', b'g')])
+        new = [self.line('/usr/local/bin/lcm', b'new', perm='100755'), self.line('/etc/cron.d', perm='40755', when='Mg=='),
+               self.line('/usr/bin/python3.12', b'py2', perm='100755'), self.line('/etc/nginx/site', b'site')]
+        self.write(self.candidate, new)
+        self.record('/usr/local/bin/lcm', kind='file', sha256=hashlib.sha256(b'new').hexdigest(), mode=0o755, uid=0, gid=0)
+        self.record('/etc/nginx/site', kind='file', sha256=hashlib.sha256(b'site').hexdigest(), mode=0o644, uid=0, gid=0)
+        self.record('/etc/gone', kind='removed')
+        before = self.database.read_bytes()
+        result = self.run_check(self.packages({'/usr/bin/python3.12': b'py2'}))
+        self.assertEqual(result['result'], 'accepted')
+        self.assertEqual((result['explained'], result['unexplained'], result['paths']), ({'same': 1, 'lcm': 3, 'package': 1}, 0, []))
+        self.assertEqual(result['explainedPaths'], ['lcm:/etc/gone', 'lcm:/etc/nginx/site', 'package:/usr/bin/python3.12', 'lcm:/usr/local/bin/lcm'])
+        self.assertEqual(runtime.parse_database(self.database)['/usr/local/bin/lcm']['sha256'], self.b64(b'new'))
+        self.assertEqual((self.root / 'aide/aide.db.previous').read_bytes(), before)
+        self.assertEqual(stat.S_IMODE(self.database.stat().st_mode), 0o600)
+        accepted = json.loads((self.root / 'acceptances/1700000000000000000.json').read_text())
+        self.assertEqual(accepted['baselineDigest'], result['baselineDigest'])
+        self.assertEqual(accepted['previousDigest'], hashlib.sha256(before).hexdigest())
+        self.assertEqual({row['path']: (row['change'], row['source']) for row in accepted['entries']},
+                         {'/usr/local/bin/lcm': ('changed', 'lcm'), '/etc/cron.d': ('changed', 'same'),
+                          '/usr/bin/python3.12': ('changed', 'package'), '/etc/nginx/site': ('added', 'lcm'),
+                          '/etc/gone': ('removed', 'lcm')})
+
+    def test_one_unexplained_change_keeps_the_baseline(self):
+        self.write(self.database, [self.line('/usr/local/bin/lcm', b'old', perm='100755'), self.line('/etc/app/env', b'a')])
+        self.write(self.candidate, [self.line('/usr/local/bin/lcm', b'new', perm='100755'), self.line('/etc/app/env', b'b'),
+                                    self.line('/etc/app/env.bak', b'a'), self.line('/etc/odd name', b'z')])
+        self.record('/usr/local/bin/lcm', kind='file', sha256=hashlib.sha256(b'new').hexdigest(), mode=0o755, uid=0, gid=0)
+        before = self.database.read_bytes()
+        result = self.run_check()
+        self.assertEqual((result['result'], result['unexplained'], result['explained']['lcm']), ('changed', 3, 1))
+        # Only plain paths are named in a report.
+        self.assertEqual(result['paths'], ['/etc/app/env', '/etc/app/env.bak'])
+        self.assertEqual(self.database.read_bytes(), before)
+        self.assertEqual(os.listdir(self.root / 'acceptances'), [])
+        self.assertNotIn('baselineDigest', result)
+
+    def test_a_record_must_match_content_owner_and_mode(self):
+        digest = hashlib.sha256(b'new').hexdigest()
+        cases = [
+            (dict(kind='file', sha256=hashlib.sha256(b'other').hexdigest(), mode=0o755, uid=0, gid=0), {}),
+            (dict(kind='file', sha256=digest, mode=0o755, uid=0, gid=0), {'perm': '104755'}),
+            (dict(kind='file', sha256=digest, mode=0o755, uid=0, gid=0), {'uid': 1000}),
+            (dict(kind='file', sha256=digest, mode=0o755, uid=0, gid=0), {'perm': '120777', 'link': '/tmp/x'}),
+            (dict(kind='removed'), {}),
+            (dict(kind='file', sha256='', mode=0o755, uid=0, gid=0), {}),
+        ]
+        for record, changed in cases:
+            with self.subTest(record=record, changed=changed):
+                self.write(self.database, [self.line('/usr/local/bin/lcm', b'old', perm='100755')])
+                self.write(self.candidate, [self.line('/usr/local/bin/lcm', b'new', **dict({'perm': '100755'}, **changed))])
+                self.record('/usr/local/bin/lcm', **record)
+                self.assertEqual(self.run_check()['result'], 'changed')
+        # A record stored under another path's name explains nothing.
+        self.write(self.candidate, [self.line('/usr/local/bin/lcm', b'new', perm='100755')])
+        for name in os.listdir(self.root / 'expected'):
+            os.unlink(self.root / 'expected' / name)
+        (self.root / 'expected' / (hashlib.sha256(b'/etc/other').hexdigest() + '.json')).write_text(json.dumps(
+            {'path': '/usr/local/bin/lcm', 'kind': 'file', 'sha256': digest, 'mode': 0o755, 'uid': 0, 'gid': 0}))
+        self.assertEqual(self.run_check()['result'], 'changed')
+
+    def test_links_and_directories_follow_their_records(self):
+        self.write(self.database, [])
+        self.write(self.candidate, [self.line('/etc/systemd/system/a.wants', perm='40755'),
+                                    self.line('/etc/systemd/system/a.wants/b.service', perm='120777', link='/etc/systemd/system/b.service')])
+        self.record('/etc/systemd/system/a.wants', kind='dir', mode=0o755, uid=0, gid=0)
+        self.record('/etc/systemd/system/a.wants/b.service', kind='link', link='/etc/systemd/system/b.service')
+        self.assertEqual(self.run_check()['result'], 'accepted')
+        self.write(self.candidate, [self.line('/etc/systemd/system/a.wants', perm='40755'),
+                                    self.line('/etc/systemd/system/a.wants/b.service', perm='120777', link='/tmp/evil')])
+        result = self.run_check()
+        self.assertEqual((result['result'], result['paths']), ('changed', ['/etc/systemd/system/a.wants/b.service']))
+
+    def test_package_files_need_the_recorded_content_and_safe_ownership(self):
+        shipped = {'/usr/sbin/sshd': b'sshd2', '/etc/cron.d/certbot': b'cron2'}
+        base = [self.line('/usr/sbin/sshd', b'sshd1', perm='100755')]
+        cases = [
+            ([self.line('/usr/sbin/sshd', b'sshd2', perm='100755'), self.line('/etc/cron.d/certbot', b'cron2')], 'accepted'),
+            # The content differs from what the package shipped.
+            ([self.line('/usr/sbin/sshd', b'trojan', perm='100755')], 'changed'),
+            # The mode changed along with the content.
+            ([self.line('/usr/sbin/sshd', b'sshd2', perm='104755')], 'changed'),
+            # A new file that others can write.
+            ([self.line('/usr/sbin/sshd', b'sshd1', perm='100755'), self.line('/etc/cron.d/certbot', b'cron2', perm='100666')], 'changed'),
+            # A file no package owns.
+            ([self.line('/usr/sbin/sshd', b'sshd1', perm='100755'), self.line('/etc/cron.d/mine', b'job')], 'changed'),
+        ]
+        for lines, want in cases:
+            with self.subTest(lines=lines):
+                self.write(self.database, base)
+                self.write(self.candidate, lines)
+                self.assertEqual(self.run_check(self.packages(shipped))['result'], want)
+        # The file on disk is no longer what AIDE scanned.
+        self.write(self.database, base)
+        self.write(self.candidate, [self.line('/usr/sbin/sshd', b'sshd2', perm='100755')])
+        packages = self.packages(shipped)
+        (self.root / 'files/usr/sbin/sshd').write_bytes(b'swapped')
+        self.assertEqual(self.run_check(packages)['result'], 'changed')
+
+    def test_package_directories_are_explained_only_when_new(self):
+        self.write(self.database, [self.line('/etc/nginx', perm='40755')])
+        self.write(self.candidate, [self.line('/etc/nginx', perm='40755'), self.line('/etc/nginx/snippets', perm='40755')])
+        self.assertEqual(self.run_check(self.packages({'/etc/nginx/snippets': b''}))['result'], 'accepted')
+        self.write(self.database, [self.line('/etc/nginx', perm='40755')])
+        self.write(self.candidate, [self.line('/etc/nginx', perm='40777')])
+        self.assertEqual(self.run_check(self.packages({'/etc/nginx': b''}))['result'], 'changed')
+
+    def test_settings_decide_whether_the_baseline_advances(self):
+        for settings in ('{"version":1,"accept":false}', 'not json', '{"version":2,"accept":true}', None):
+            with self.subTest(settings=settings):
+                self.write(self.database, [self.line('/etc/cron.d', perm='40755')])
+                self.write(self.candidate, [self.line('/etc/cron.d', perm='40755', when='Mg==')])
+                if settings is None:
+                    self.settings.unlink()
+                else:
+                    self.settings.write_text(settings)
+                before = self.database.read_bytes()
+                result = self.run_check()
+                self.assertEqual((result['result'], result['unexplained']), ('explained', 0))
+                self.assertEqual(self.database.read_bytes(), before)
+
+    def test_an_unreadable_database_explains_nothing(self):
+        self.write(self.database, [self.line('/etc/a', b'x')])
+        self.candidate.write_text('@@begin_db\ngarbage\n')
+        result = self.run_check()
+        self.assertEqual(result['result'], 'changed')
+        self.assertNotIn('explained', result)
+
+    def test_old_acceptances_are_pruned(self):
+        with mock.patch.object(runtime, 'KEEP_ACCEPTANCES', 2):
+            for run in range(4):
+                self.write(self.database, [self.line('/etc/cron.d', perm='40755', when='MQ==')])
+                self.write(self.candidate, [self.line('/etc/cron.d', perm='40755', when='Mg==')])
+                result = {'runId': str(1700000000000000000 + run), 'result': 'changed'}
+                runtime.explain_run(result, self.database, self.candidate, settings=self.settings,
+                                    expected=self.root / 'expected', acceptances=self.root / 'acceptances',
+                                    packages=self.packages({}))
+        self.assertEqual(sorted(os.listdir(self.root / 'acceptances')), ['1700000000000000002.json', '1700000000000000003.json'])
+
+    def test_report_names_few_plain_paths(self):
+        paths = ['/etc/a{}'.format(number) for number in range(30)] + ['/etc/has space', '/etc/' + 'x' * 400]
+        listed = runtime.report_paths(paths)
+        self.assertEqual(listed, paths[:10])
+        row = {'explained': {'same': 1, 'lcm': 2, 'package': 3}, 'unexplained': 32, 'paths': listed}
+        self.assertEqual(runtime.integrity_summary(row),
+                         '; unexplained=32; explained: same=1, lcm=2, package=3; paths=' + ','.join(listed))
+        self.assertEqual(runtime.integrity_summary({'result': 'changed'}), '')
+        forged = dict(row, paths=['/etc/a; result=clean'])
+        self.assertEqual(runtime.integrity_summary(forged), '; unexplained=32; explained: same=1, lcm=2, package=3')
+        forged = dict(row, unexplained='many', explainedPaths=['root:/etc/a', 'lcm:/etc/b'])
+        self.assertEqual(runtime.integrity_summary(forged), '; unexplained=0; explained: same=1, lcm=2, package=3')
 
 
 class RootHelperTests(unittest.TestCase):

@@ -25,7 +25,7 @@ class HelperTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         names = ('BASE', 'POLICY', 'LIB', 'REPORTS', 'AIDE_TIMER', 'AIDE_DROPIN', 'AIDE_CONFIG', 'BASELINE', 'AUDIT_OPTIONAL',
-                 'AUDIT_CORE', 'NGINX_CONF', 'HOOKS', 'NGINX_LOCK', 'CONTROL_LOCK')
+                 'AUDIT_CORE', 'NGINX_CONF', 'HOOKS', 'NGINX_LOCK', 'CONTROL_LOCK', 'INTEGRITY', 'EXPECTED')
         self.patchers = []
         for name in names:
             value = self.root / str(getattr(H, name)).lstrip('/')
@@ -373,6 +373,51 @@ class HelperTests(unittest.TestCase):
         self.assertFalse(caps['aide.schedule']['enabled'])
         self.assertTrue(caps['baseline.request']['enabled'])
 
+
+    def test_changes_are_recorded_for_the_integrity_check(self):
+        H.EXPECTED.mkdir(parents=True)
+        H.INTEGRITY.write_bytes(H.canonical({'version': 1, 'accept': True, 'paths': [str(H.AIDE_DROPIN.parent), str(H.HOOKS)],
+                                             'ignore': [str(H.HOOKS / 'web')]}))
+
+        def record(path):
+            name = H.EXPECTED / (hashlib.sha256(str(path).encode()).hexdigest() + '.json')
+            return json.loads(name.read_bytes()) if name.exists() else None
+        request, preview = self.preview('aide.schedule', {'hour': 9, 'minute': 35})
+        self.assertEqual(self.apply(request, preview)['state'], 'succeeded')
+        row = record(H.AIDE_DROPIN)
+        self.assertEqual((row['kind'], row['sha256'], row['mode'], row['writer'], row['path']),
+                         ('file', hashlib.sha256(H.AIDE_DROPIN.read_bytes()).hexdigest(), 0o644, 'security-helper', str(H.AIDE_DROPIN)))
+        # The policy and the journal are outside the watched scope.
+        self.assertIsNone(record(H.POLICY))
+        self.assertEqual(len(os.listdir(H.EXPECTED)), 1)
+        # A change that is rolled back records what the rollback left.
+        before = H.AIDE_DROPIN.read_bytes()
+        request, preview = self.preview('aide.schedule', {'hour': 5, 'minute': 30}, identity='request-b')
+        self.assertEqual(self.apply(request, preview)['state'], 'failed')
+        self.assertEqual(record(H.AIDE_DROPIN)['sha256'], hashlib.sha256(before).hexdigest())
+        # A removed file is recorded as removed, an ignored subtree not at all.
+        target = H.HOOKS / 'site' / 'api-10-observation.conf'
+        H.atomic(target, b'x', 0o644)
+        H.atomic(H.HOOKS / 'web' / 'api-10-observation.conf', b'x', 0o644)
+        target.unlink()
+        H.record_expected(target, 'security-helper')
+        self.assertEqual(record(target)['kind'], 'removed')
+        self.assertIsNone(record(H.HOOKS / 'web' / 'api-10-observation.conf'))
+        # Without the record directory the change itself still succeeds.
+        for name in os.listdir(H.EXPECTED):
+            os.unlink(H.EXPECTED / name)
+        H.EXPECTED.rmdir()
+        H.atomic(target, b'y', 0o644)
+        self.assertEqual(target.read_bytes(), b'y')
+
+    def test_explained_integrity_results_are_reported_and_complete_a_check(self):
+        for result in ('accepted', 'explained'):
+            request, preview = self.preview('aide.check', {}, identity='request-' + result)
+            self.apply(request, preview)
+            future = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=1)).isoformat().replace('+00:00', 'Z')
+            (H.REPORTS / 'aide-status.json').write_bytes(H.canonical({'observedAt': future, 'result': result}))
+            self.assertEqual(H.Controls().operation({'requestId': request['requestId']})['state'], 'succeeded')
+            self.assertEqual(H.Controls().status()['aide']['result'], result)
 
     def test_aide_completion_requires_report_after_execution_start(self):
         request, preview = self.preview('aide.check', {})

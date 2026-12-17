@@ -29,6 +29,12 @@ AIDE_TIMER = Path('/etc/systemd/system/workstation-security-aide.timer')
 AIDE_DROPIN = Path('/etc/systemd/system/workstation-security-aide.timer.d/50-lcm-schedule.conf')
 AIDE_CONFIG = Path('/etc/workstation-security/aide.conf')
 BASELINE = Path('/var/lib/workstation-security/aide/aide.db')
+# What the integrity check compares LCM's own writes with: the installer's
+# settings name the watched scope, and every root program of LCM records
+# there what it left at a watched path (deploy/security/README.md).
+INTEGRITY = Path('/etc/workstation-security/integrity.json')
+EXPECTED = Path('/var/lib/workstation-security/expected')
+MAX_RECORDED = 512 * 1024 * 1024
 AUDIT_OPTIONAL = Path('/etc/audit/rules.d/60-lcm-security-optional.rules')
 AUDIT_CORE = Path('/etc/audit/rules.d/50-workstation-security.rules')
 NGINX_CONF = Path('/etc/nginx/conf.d/20-workstation-security.conf')
@@ -164,6 +170,69 @@ def atomic(path, value, mode=0o600):
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+    record_expected(path, 'security-helper')
+
+
+def watched(path, settings):
+    """Whether the integrity check covers path."""
+    def below(roots):
+        return isinstance(roots, list) and any(
+            isinstance(root, str) and (path == root or path.startswith(root + '/')) for root in roots)
+    return below(settings.get('paths')) and not below(settings.get('ignore'))
+
+
+def describe_expected(path, real):
+    """What is at a path now, as an integrity record. real is where the path
+    is on this filesystem (a test root maps it elsewhere)."""
+    try:
+        info = os.lstat(real)
+    except FileNotFoundError:
+        return {'kind': 'removed'}
+    meta = {'mode': stat.S_IMODE(info.st_mode), 'uid': info.st_uid, 'gid': info.st_gid}
+    if stat.S_ISLNK(info.st_mode):
+        return {'kind': 'link', 'link': os.readlink(real)}
+    if stat.S_ISDIR(info.st_mode):
+        return {'kind': 'dir', **meta}
+    if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_RECORDED:
+        return None
+    hashed = hashlib.sha256()
+    fd = os.open(real, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    with os.fdopen(fd, 'rb') as source:
+        opened = os.fstat(source.fileno())
+        if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
+            return None
+        while chunk := source.read(1 << 20):
+            hashed.update(chunk)
+    return {'kind': 'file', 'sha256': hashed.hexdigest(), **meta}
+
+
+def record_expected(path, writer, root=Path('/')):
+    """Record what this program left at a watched path, so that the
+    integrity check can tell LCM's own change from any other. A record that
+    cannot be written is skipped: its path then stays unexplained, which
+    only costs a review."""
+    try:
+        name = str(path)
+        at = lambda target: root / str(target).lstrip('/')
+        with open(at(INTEGRITY), 'rb') as source:
+            settings = json.loads(source.read(MAX_JSON))
+        if not isinstance(settings, dict) or not watched(name, settings) or not os.path.isdir(at(EXPECTED)):
+            return
+        record = describe_expected(name, at(name))
+        if record is None:
+            return
+        record.update(version=1, path=name, writer=writer, at=stamp())
+        target = at(EXPECTED) / (hashlib.sha256(name.encode('utf-8', 'surrogateescape')).hexdigest() + '.json')
+        fd, temporary = tempfile.mkstemp(prefix='.record-', dir=at(EXPECTED))
+        try:
+            with os.fdopen(fd, 'wb') as output:
+                output.write(canonical(record))
+            os.replace(temporary, target)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+    except (OSError, ValueError):
+        return
 
 
 def lock_file(path):
@@ -520,7 +589,7 @@ class Controls:
                      'deliveryError': None, 'health': {}}
         try:
             report = read_json(REPORTS / 'aide-status.json')
-            if report.get('result') in ('clean', 'changed', 'error', 'baseline-missing'):
+            if report.get('result') in ('clean', 'changed', 'accepted', 'explained', 'error', 'baseline-missing'):
                 aide['result'] = report['result']
             aide['lastRunAt'] = nullable_time(report.get('observedAt'))
             aide['reportSummary'] = 'Integrity comparison: {}; added={}, removed={}, changed={}.'.format(
@@ -655,7 +724,7 @@ class Controls:
                     state = run(['/usr/bin/systemctl', 'show', 'workstation-security-aide.service', '--property=ActiveState', '--value']).strip()
                     if state not in ('active', 'activating', 'deactivating'):
                         report = read_json(REPORTS / 'aide-status.json')
-                        if nullable_time(report.get('observedAt')) and dt.datetime.fromisoformat(report['observedAt'].replace('Z', '+00:00')) >= dt.datetime.fromisoformat(journal.get('startedAt', operation['createdAt']).replace('Z', '+00:00')) and report.get('result') in ('clean', 'changed'):
+                        if nullable_time(report.get('observedAt')) and dt.datetime.fromisoformat(report['observedAt'].replace('Z', '+00:00')) >= dt.datetime.fromisoformat(journal.get('startedAt', operation['createdAt']).replace('Z', '+00:00')) and report.get('result') in ('clean', 'changed', 'accepted', 'explained'):
                             operation.update(state='succeeded', result='AIDE comparison completed: ' + report['result'] + '.')
                         elif nullable_time(report.get('observedAt')) and dt.datetime.fromisoformat(report['observedAt'].replace('Z', '+00:00')) >= dt.datetime.fromisoformat(journal.get('startedAt', operation['createdAt']).replace('Z', '+00:00')):
                             operation.update(state='failed', error='The AIDE comparison did not complete successfully; inspect the protected report locally.')
@@ -828,6 +897,7 @@ class Controls:
                     old = before[str(path)]
                     if old is None:
                         path.unlink()
+                        record_expected(path, 'security-helper')
                     else:
                         atomic(path, old, 0o644)
                 atomic(POLICY, canonical(policy_before))

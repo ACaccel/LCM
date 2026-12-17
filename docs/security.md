@@ -187,9 +187,9 @@ Every incident is recorded and listed. Its tier, fixed when it opens, decides wh
 
 | Tier | Notifies | Conditions |
 |---|---|---|
-| `immediate` | When it opens. | Audited changes to accounts, ssh, sudoers or cron. Deploy, systemd and nginx changes not attributed to LCM. AIDE changes or errors. Audit records lost, audit disabled or rules missing. Collector queue loss. |
+| `immediate` | When it opens. | Audited changes to accounts, ssh, sudoers or cron. Deploy, systemd and nginx changes not attributed to LCM. Unexplained AIDE changes, and AIDE errors. Audit records lost, audit disabled or rules missing. Collector queue loss. |
 | `sustained` | Only if still firing after the grace period (default 15 minutes). | Collector backlogs, overdue or missing reports, unreadable inputs. Machine resource pressure and observation gaps. Nginx server errors. Collector conditions this server does not know yet. |
-| `record` | Never. | LCM's own changes to deploy, systemd and nginx files (`change:<category>:lcm`). Probes. Short collection gaps (truncation, rotation, capacity, parse, oversize, partial, traffic metrics). Nginx dry-run observations. A clean AIDE check. |
+| `record` | Never. | LCM's own changes to deploy, systemd and nginx files (`change:<category>:lcm`). Probes. Short collection gaps (truncation, rotation, capacity, parse, oversize, partial, traffic metrics). Nginx dry-run observations. A clean AIDE check, and one whose differences were all [explained](host-components.md#aide-baseline) (`accepted`, or `explained` when the baseline is kept manual). |
 
 - Under `important`, an ongoing incident notifies again only for the recovery of an announced episode, a rise in severity or a rise in [notification level](#notification-levels). A sustained condition that recovers within its grace period sends nothing.
 - The `all` preset notifies for every incident at or above the minimum severity. Updates are coalesced to once per cooldown (default 15 minutes); recovery and rising severity bypass the cooldown.
@@ -205,8 +205,8 @@ Every notification carries a level that says what it asks of the reader. The tie
 | Level | Meaning | Conditions |
 |---|---|---|
 | `urgent` | Act now. | A change to accounts, ssh, sudo rules or scheduled jobs in which the package manager took no part. Audit disabled or its rules missing, audit records lost. An AIDE check that failed. |
-| `attention` | Look when convenient. | A change the package manager made only part of, or made in a login session. Deploy, systemd and nginx changes not attributed to LCM. AIDE changes or a missing baseline. Audit backlog, collector queue loss, sustained collector conditions. Machine pressure and observation gaps, Nginx server errors. |
-| `info` | No action needed. | A change the package manager made alone without a login session. LCM's own changes, probes, short collection gaps, Nginx limit observations, a clean AIDE check, a notification test. |
+| `attention` | Look when convenient. | A change the package manager made only part of, or made in a login session. Deploy, systemd and nginx changes not attributed to LCM. Unexplained AIDE changes or a missing baseline. Audit backlog, collector queue loss, sustained collector conditions. Machine pressure and observation gaps, Nginx server errors. |
+| `info` | No action needed. | A change the package manager made alone without a login session. LCM's own changes, probes, short collection gaps, Nginx limit observations, a clean AIDE check or one whose differences were all explained, a notification test. |
 | `resolved` | The condition is over. | Every recovery and every ended incident. |
 
 A condition this server has no text for, and a [system notification](operations.md#system-notifications), take the level of their severity: `critical` is `urgent`, `warning` is `attention` and `info` is `info`.
@@ -418,7 +418,7 @@ Host changes go through `internal/securityhost` to a fixed, no-argument, root-ow
 - Without `LCM_SECURITY_MACHINE_ID`, `GET /api/v1/security/host` answers 200 with `configured: false` and every capability disabled.
 - A missing or incompatible helper stays read-only with unknown measurements.
 - Required audit coverage cannot be disabled. Optional profiles need local root approval, and the helper has no operation that enables them.
-- Baseline requests and AIDE profile choices need local sudo review. The web application cannot replace or accept an integrity baseline.
+- Baseline requests and AIDE profile choices need local sudo review. The web application cannot replace or accept an integrity baseline; only the host's own check does, for differences it can [explain](host-components.md#aide-baseline).
 - Complete raw reports stay local. The console receives bounded status, configured targets and counts.
 - The `actor` in the helper's protected journal is declared by its caller and not verified. Anything that can run the helper's sudo entry point as the `lcm` account, including commands in resource documents, can name any actor. Treat it as a reference only.
 - LCM's audit log (`security.host.preview`, `security.host.apply.start`, `security.host.apply`) is the authoritative record of who requested a host change.

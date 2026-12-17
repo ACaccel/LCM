@@ -536,13 +536,14 @@ Revert 不會等待 `legacyLock`，因此鎖被持有時仍可以退回。下一
 `host.json` 中的 `components.security`：
 
 ```json
-{"components": {"security": {"machineId": "<immutable Machine ID>", "watch": {"deploy": ["/opt/extra"]}}}}
+{"components": {"security": {"machineId": "<immutable Machine ID>", "watch": {"deploy": ["/opt/extra"]}, "acceptExplained": true}}}
 ```
 
 - `machineId` 是 collector 回報對象的已註冊 Machine。`lcm host init` 以 `--security-machine-id` 設定它。
 - 監看的路徑是固定的分類加上 `watch`（每個分類最多 32 個絕對路徑）。不存在的路徑會被略過並回報。專案仍以自己的 root 工具部署的主機，必須把那些目錄列在 `watch.deploy`，否則它們就不再被監看。
 - audit watch 記錄寫入與屬性變更。AIDE 檢查相同的路徑，再加上 `sudo`、`sshd`、`nginx`、Python 執行檔與元件的程式。
-- 完整性範圍本身有變更（新的授權、新的 `watch` 路徑）時，下一次 AIDE 檢查會回報差異，直到在本機審查並接受基準為止。
+- 完整性範圍本身有變更（新的授權、新的 `watch` 路徑）時，會多出沒有來源可以解釋的檔案，所以下一次 AIDE 檢查會回報它們，直到在本機審查並接受基準為止。
+- `acceptExplained`（預設 `true`）讓檢查在每一項差異都可解釋時自行接受新基準；見 [AIDE baseline](#aide-baseline)。
 
 | 分類 | 路徑 |
 |---|---|
@@ -568,8 +569,8 @@ Revert 不會等待 `legacyLock`，因此鎖被持有時仍可以退回。下一
 | `/etc/sudoers.d/lcm-security-host` | 讓 `lcm` 只能以 helper 執行 `python3 -I` |
 | `/etc/lcm/security-host/policy.json` | helper 政策：元件所渲染檔案的摘要、AIDE 排程、profile、Nginx 閾值 |
 | `/var/lib/lcm-security-host/` | helper 的 journal 與本機核准收據 |
-| `/etc/workstation-security/` | `collector.json`、`aide.conf`、`ingest-token`（root 0600） |
-| `/var/lib/workstation-security/` | AIDE 基準 `aide/aide.db`、報告、collector 狀態、日誌輪替狀態、`backups/transactions/` |
+| `/etc/workstation-security/` | `collector.json`、`aide.conf`、`integrity.json`（監看範圍與 `acceptExplained`）、`ingest-token`（root 0600） |
+| `/var/lib/workstation-security/` | AIDE 基準 `aide/aide.db`、報告、collector 狀態、日誌輪替狀態、`backups/transactions/`、`expected/`（LCM 的 root 程式寫了什麼）與 `acceptances/`（檢查自行接受的基準） |
 | `/etc/audit/rules.d/50-workstation-security.rules` | 受管理的 watch，鍵為 `wssec_<category>`。已核准的選用 profile 放在 `60-lcm-security-optional.rules` |
 | `/etc/nginx/conf.d/20-workstation-security.conf` | 觀測日誌格式，以及每個分類的 dry-run zone |
 | `/etc/nginx/lcm/hooks/<service>/<category>-10-observation.conf` | ingress location 會包含的 dry-run 閾值 |
@@ -650,7 +651,21 @@ collector 以 ingest scope 的 API token 向 LCM 驗證。
 
 ### AIDE baseline
 
-`apply` 絕不建立或接受 AIDE 基準。基準由 root 在本機接受：
+每日檢查把受監看的檔案和基準比對，回報之前先逐項解釋每一項差異：
+
+| 解釋 | 條件 |
+|---|---|
+| 內容未變的重寫 | 類型、擁有者、權限、連結目標與內容都和基準相同，只有時間或 inode 不同。 |
+| LCM | 該路徑的現況，和 LCM 的某個 root 程式上次寫入時留下的紀錄完全一致：`lcm host` 各指令、deploy helper、自我部署的安裝程式、本元件的安裝程式與 helper。 |
+| 套件 | 檔案屬於套件管理程式，它的資料庫記有這份內容的摘要，而且擁有者與權限和基準相同。新增的檔案必須由 root 擁有，且其他人不可寫入。 |
+
+- 每一項差異都可解釋時，檢查把它掃描到的狀態設為新基準，先前的基準保留為 `aide.db.previous`。它把每個被接受的項目和解釋寫到 `acceptances/`，LCM 把這次執行列為只記錄的 incident，不通知。
+- 只要有一項差異無法解釋，整份基準就維持原狀。incident 會列出最多十個無法解釋的路徑；完整報告留在只有 root 能存取的目錄。
+- 常見的無法解釋項目：手動編輯的設定檔、套件的指令稿新增的帳號、`systemctl enable` 建立的連結、新監看路徑裡的檔案。
+- 設定 `"acceptExplained": false` 時，基準絕不自動更新。可解釋的差異只會被記錄，仍然是差異。
+- 這些紀錄和套件資料庫都只有 root 能寫入，和基準一樣，所以解釋的防護範圍和基準完全相同。`lcm` 帳號透過自我部署安裝程式裝上的執行檔，算是 LCM 自己的寫入。
+
+`apply` 絕不建立或接受基準，主控台和 API 也不行。仍然無法解釋的差異由 root 在本機接受：
 
 1. 審查主機：`sudo python3 -I /usr/local/lib/workstation-security/install.py review`。它會寫出只有 root 能存取的報告，包含套件驗證與 LCM 自己的 root 工具（`/usr/local/bin/lcm`、`/usr/local/libexec/lcm*`、元件的程式）的摘要，讀取時不跟隨連結。
 2. 接受基準：`sudo python3 -I /usr/local/lib/workstation-security/install.py baseline --reviewed-source`。`--replace-reviewed` 會取代既有的基準；先前的基準會保留為 `aide.db.previous`。

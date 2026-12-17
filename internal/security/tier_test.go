@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -25,6 +26,8 @@ func TestClassify(t *testing.T) {
 		{"aide", "integrity", "warning", TierImmediate},
 		{"aide", "integrity", "critical", TierImmediate},
 		{"aide", "integrity", "info", TierRecord},
+		{"aide", "accepted", "info", TierRecord},
+		{"aide", "explained", "info", TierRecord},
 		{"collector", "audit:loss", "warning", TierImmediate},
 		{"collector", "audit:disabled", "warning", TierImmediate},
 		{"collector", "queue:loss", "warning", TierImmediate},
@@ -95,6 +98,29 @@ func TestTitleAndDetail(t *testing.T) {
 	ad := Detail("aide", "integrity", "AIDE result=changed; additionsDetected=True, removalsDetected=False, changesDetected=True; review")
 	if ad.Params["added"] != "true" || ad.Params["removed"] != "false" || ad.Params["changed"] != "true" {
 		t.Errorf("aide detail = %+v", ad)
+	}
+	const unexplained = "AIDE result=changed; additionsDetected=True, removalsDetected=False, changesDetected=True; unexplained=2; explained: same=1, lcm=3, package=4; paths=/etc/app/env,/etc/app/env.bak; review protected local report; baseline not updated."
+	if got := Title("aide", "integrity", "", "warning", unexplained); got.Code != "security.aideChanged" {
+		t.Errorf("unexplained title = %+v", got)
+	}
+	if got := Detail("aide", "integrity", unexplained); got.Code != "security.aideUnexplainedDetail" || got.Params["unexplained"] != "2" ||
+		got.Params["lcm"] != "3" || got.Params["package"] != "4" || got.Params["paths"] != "/etc/app/env, /etc/app/env.bak" {
+		t.Errorf("unexplained detail = %+v", got)
+	}
+	const accepted = "AIDE result=accepted; unexplained=0; explained: same=1, lcm=1, package=2; paths=lcm:/usr/local/bin/lcm,package:/usr/bin/python3.12; baseline advanced."
+	if got := Title("aide", "accepted", "", "info", accepted); got.Code != "security.aideAccepted" {
+		t.Errorf("accepted title = %+v", got)
+	}
+	if got := Detail("aide", "accepted", accepted); got.Code != "security.aideExplainedDetail" || got.Params["same"] != "1" ||
+		got.Params["paths"] != "lcm:/usr/local/bin/lcm, package:/usr/bin/python3.12" {
+		t.Errorf("accepted detail = %+v", got)
+	}
+	if got := Title("aide", "explained", "", "info", "AIDE result=explained; unexplained=0; explained: same=1, lcm=0, package=0; baseline not updated."); got.Code != "security.aideExplained" {
+		t.Errorf("explained title = %+v", got)
+	}
+	// A path list that is not plain paths is not passed on.
+	if got := Detail("aide", "integrity", strings.Replace(unexplained, "/etc/app/env,", "/etc/app/env <b>,", 1)); got.Params["paths"] != "" {
+		t.Errorf("forged paths were passed on: %+v", got)
 	}
 	if got := Detail("collector", "backlog:audit", "Security input backlog cleared: audit."); got.Code != "" || got.Message != "" {
 		t.Errorf("collector detail should be empty: %+v", got)
@@ -184,6 +210,7 @@ func TestOneShotIncidentsEndAfterAQuietDay(t *testing.T) {
 	e := f.event("c1")
 	first := f.ingest(t, e).IncidentID
 	nginx := f.ingest(t, Event{EventID: "n1", MachineID: "machine-a", Source: "nginx", Fingerprint: "server-error:api", Status: "firing", Severity: "info", Summary: "Nginx server-error: category=api, records=3 in one minute", ObservedAt: f.clk.Now()}).IncidentID
+	accepted := f.ingest(t, Event{EventID: "a1", MachineID: "machine-a", Source: "aide", Fingerprint: "accepted", Status: "firing", Severity: "info", Summary: "AIDE result=accepted; unexplained=0; explained: same=1, lcm=1, package=0; baseline advanced.", ObservedAt: f.clk.Now()}).IncidentID
 	f.clk.Advance(23 * time.Hour)
 	if err := f.m.EndQuiet(f.ctx); err != nil {
 		t.Fatal(err)
@@ -202,7 +229,11 @@ func TestOneShotIncidentsEndAfterAQuietDay(t *testing.T) {
 	if n, _ := f.m.IncidentByID(f.ctx, nginx); n.State != "firing" {
 		t.Fatalf("a condition with recoveries was ended: %s", n.State)
 	}
-	ended, err := f.m.ListFiltered(f.ctx, IncidentFilter{State: "ended"}, 0, 10)
+	// The record of an accepted integrity run is a single happening too.
+	if a, _ := f.m.IncidentByID(f.ctx, accepted); a.State != "ended" || a.Tier != TierRecord {
+		t.Fatalf("accepted integrity run: state %s, tier %s", a.State, a.Tier)
+	}
+	ended, err := f.m.ListFiltered(f.ctx, IncidentFilter{State: "ended", Source: "auditd"}, 0, 10)
 	if err != nil || len(ended) != 1 || ended[0].ID != first {
 		t.Fatalf("ended filter = %+v %v", ended, err)
 	}

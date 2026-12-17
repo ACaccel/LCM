@@ -187,9 +187,9 @@ Webhook 管道會把每個 incident 修訂以一筆 JSON 事件 POST 到你指�
 
 | 層級 | 何時通知 | 條件 |
 |---|---|---|
-| `immediate` | 開啟時。 | 帳號、ssh、sudoers 或 cron 的稽核變更。未歸因於 LCM 的 deploy、systemd 與 nginx 變更。AIDE 變更或錯誤。稽核紀錄遺失、稽核停用或規則缺少。collector 佇列遺失。 |
+| `immediate` | 開啟時。 | 帳號、ssh、sudoers 或 cron 的稽核變更。未歸因於 LCM 的 deploy、systemd 與 nginx 變更。無法解釋的 AIDE 變更，以及 AIDE 錯誤。稽核紀錄遺失、稽核停用或規則缺少。collector 佇列遺失。 |
 | `sustained` | 寬限期（預設 15 分鐘）過後仍在觸發時。 | collector 積壓、逾時或缺少的回報、無法讀取的輸入。機器資源壓力與觀測缺口。Nginx 伺服器錯誤。此伺服器尚不認識的 collector 條件。 |
-| `record` | 從不。 | LCM 自己對 deploy、systemd 與 nginx 檔案的變更（`change:<category>:lcm`）。探測。短暫的收集缺口（截斷、輪替、容量、解析、過大、不完整、流量指標）。Nginx dry-run 觀測。乾淨的 AIDE 檢查。 |
+| `record` | 從不。 | LCM 自己對 deploy、systemd 與 nginx 檔案的變更（`change:<category>:lcm`）。探測。短暫的收集缺口（截斷、輪替、容量、解析、過大、不完整、流量指標）。Nginx dry-run 觀測。乾淨的 AIDE 檢查，以及差異全部[可解釋](host-components.md#aide-baseline)的檢查（`accepted`，或基準維持手動時的 `explained`）。 |
 
 - 在 `important` 下，進行中的 incident 只有在已通知 episode 恢復、嚴重度上升，或[通知等級](#通知等級)上升時才會再次通知。在寬限期內就恢復的 sustained 條件，不會送出任何通知。
 - `all` 預設組合會為每個達到最低嚴重度的 incident 通知。更新會合併為每個冷卻期一次（預設 15 分鐘）；恢復與嚴重度上升不受冷卻期限制。
@@ -205,8 +205,8 @@ Webhook 管道會把每個 incident 修訂以一筆 JSON 事件 POST 到你指�
 | 等級 | 意思 | 條件 |
 |---|---|---|
 | `urgent` | 立即處理。 | 帳號、ssh、sudo 規則或排程工作的變更，且套件管理程式完全沒有參與。稽核被停用或規則遺失、稽核紀錄遺失。AIDE 檢查失敗。 |
-| `attention` | 有空時確認。 | 套件管理程式只完成一部分的變更，或在登入工作階段中完成的變更。不屬於 LCM 的 deploy、systemd 與 nginx 變更。AIDE 發現變更或缺少 baseline。稽核積壓、collector 佇列遺失、持續的 collector 狀況。機器壓力與觀測中斷、Nginx 伺服器錯誤。 |
-| `info` | 不需動作。 | 套件管理程式在沒有登入工作階段下獨自完成的變更。LCM 自己的變更、probe、短暫的收集缺口、Nginx 限流觀察、AIDE 檢查無變更、通知測試。 |
+| `attention` | 有空時確認。 | 套件管理程式只完成一部分的變更，或在登入工作階段中完成的變更。不屬於 LCM 的 deploy、systemd 與 nginx 變更。AIDE 發現無法解釋的變更或缺少 baseline。稽核積壓、collector 佇列遺失、持續的 collector 狀況。機器壓力與觀測中斷、Nginx 伺服器錯誤。 |
+| `info` | 不需動作。 | 套件管理程式在沒有登入工作階段下獨自完成的變更。LCM 自己的變更、probe、短暫的收集缺口、Nginx 限流觀察、AIDE 檢查無變更或差異全部可解釋、通知測試。 |
 | `resolved` | 狀況已結束。 | 所有解除與結束的 incident。 |
 
 這個伺服器沒有對應文字的狀況，以及[系統通知](operations.md#系統通知)，依嚴重度決定等級：`critical` 為 `urgent`，`warning` 為 `attention`，`info` 為 `info`。
@@ -418,7 +418,7 @@ LCM 自己的變更使用 fingerprint `change:<category>:lcm`；其他變更維�
 - 沒有 `LCM_SECURITY_MACHINE_ID` 時，`GET /api/v1/security/host` 回應 200，並帶 `configured: false`，所有能力皆停用。
 - helper 缺少或不相容時，維持唯讀，量測值為未知。
 - 必要的稽核涵蓋範圍無法停用。選用範本需要本機 root 核准，helper 沒有啟用它們的操作。
-- 基準更新要求與 AIDE 範本選擇，需要本機 sudo 審閱。網頁應用程式無法取代或接受完整性基準。
+- 基準更新要求與 AIDE 範本選擇，需要本機 sudo 審閱。網頁應用程式無法取代或接受完整性基準；只有主機自己的檢查可以，而且只針對它能[解釋](host-components.md#aide-baseline)的差異。
 - 完整的原始報告留在本機。主控台收到的是有上限的狀態、已設定的目標與數量。
 - helper 受保護日誌中的 `actor` 是由呼叫者宣告的，沒有經過驗證。任何能以 `lcm` 帳號執行 helper 的 sudo 進入點的東西，包括資源文件中的指令，都能指定任何 actor。請只當作參考。
 - LCM 的稽核日誌（`security.host.preview`、`security.host.apply.start`、`security.host.apply`）才是誰要求主機變更的權威紀錄。

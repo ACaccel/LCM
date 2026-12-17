@@ -43,7 +43,7 @@ func ServeLocal(ctx context.Context, in io.Reader, out io.Writer) error {
 		_, err = out.Write(encodeResponse(Response{Version: Version, Code: CodeRefused, Message: "the request could not be read"}))
 		return err
 	}
-	fsys := hostsetup.OS{}
+	fsys := hostsetup.NewRecorded(hostsetup.OS{}, "deploy-helper", time.Now)
 	runner := execx.New(execx.WithEnvAllow())
 	host := Host{
 		FS: fsys, Runner: runner, Clock: clock.Real(),

@@ -140,6 +140,14 @@ func TestSecurityInputWatchesGrantedServices(t *testing.T) {
 	if !slices.Equal(in.Watch["cron"], []string{"/etc/cron.extra"}) {
 		t.Errorf("cron watches = %v", in.Watch["cron"])
 	}
+	// Explained integrity changes are accepted unless the host says no.
+	if !in.AcceptExplained {
+		t.Error("acceptExplained defaults to false")
+	}
+	no := false
+	if a.securityInput(&Security{MachineID: "m-1", AcceptExplained: &no}).AcceptExplained {
+		t.Error("acceptExplained: false was not passed on")
+	}
 }
 
 func TestSecurityReviewStopsBeforeTheGrant(t *testing.T) {

@@ -287,6 +287,11 @@ Choices that are costly to reverse, or that a maintainer would likely undo witho
 - Reason: a second writer forced ownership, drift and conflict states into every document view, the console and the action rules, for a feature a single-operator instance did not use.
 - Rejected: Git sync as an opt-in, which keeps that surface for no user. Git stays the backup of exported definitions, restored with `lcm apply`.
 
+**The integrity baseline advances only for changes that root-side records explain.**
+- Decision: the daily AIDE check accepts a new baseline by itself only when every difference is what LCM's root programs recorded writing or what the package database holds; any other difference needs the operator's local review ([host-components.md](host-components.md#aide-baseline)). The server and the console cannot touch the baseline.
+- Reason: every deployment and package update raised the same warning, so the one change nobody could explain read as routine.
+- Rejected: accepting the baseline at the end of each deployment, which would also accept whatever else changed since the last review, on the word of the unprivileged account that started the deployment.
+
 **LCM's own state is restored offline only.**
 - Decision: `lcm admin restore` replaces the database and secrets on the host with the server stopped; there is no API or console operation for it ([operations.md](operations.md#restore)).
 - Reason: a running server cannot replace the database it holds open, and a restore that any session could start would let a stolen session rewind the audit log and the credentials.

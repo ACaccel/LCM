@@ -548,7 +548,7 @@ func (j *joiner) security(ctx context.Context, s *step) error {
 	}
 	in := securityInput{
 		Version: 1, MachineID: j.conf.MachineID, Endpoint: agent.RelayEndpoint(j.conf.Relay),
-		Watch: map[string][]string{"deploy": {AgentDir, AgentLibDir}},
+		Watch: map[string][]string{"deploy": {AgentDir, AgentLibDir}}, AcceptExplained: true,
 	}
 	plan, err := runSecurityInstaller(ctx, j.h, "plan", in)
 	if err != nil {

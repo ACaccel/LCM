@@ -89,10 +89,29 @@ healthy() {
 	return 1
 }
 
+# record tells the integrity check of the security component, when it is
+# installed and watches the binary, what this script left in place, so that
+# the check can tell this update from any other change of the file
+# (deploy/security/README.md). A record that cannot be written is skipped:
+# the check then reports the binary for review.
+record() {
+	settings=$root/etc/workstation-security/integrity.json
+	expected=$root/var/lib/workstation-security/expected
+	path=/usr/local/bin/lcm
+	[ -d "$expected" ] && grep -Fqs "\"$path\"" "$settings" || return 0
+	sum=$(sha256sum -- "$bin") && meta=$(stat -c '%a %u %g' -- "$bin") || return 0
+	key=$(printf %s "$path" | sha256sum) || return 0
+	set -- "${sum%% *}" $meta
+	printf '{"version":1,"path":"%s","kind":"file","sha256":"%s","mode":%d,"uid":%d,"gid":%d,"writer":"self-install","at":"%s"}\n' \
+		"$path" "$1" "$((0$2))" "$3" "$4" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$expected/.record.$$" &&
+		mv -f -- "$expected/.record.$$" "$expected/${key%% *}.json" || rm -f -- "$expected/.record.$$"
+	return 0
+}
+
 # restore puts lcm.prev back in place atomically.
 restore() {
 	same_schema "$bin" "$bin.prev" || die 1 "automatic binary rollback refused: storage schema unknown or changed; restore a matching DB and binary in maintenance"
-	cp -p -- "$bin.prev" "$bin.new" && mv -f -- "$bin.new" "$bin"
+	cp -p -- "$bin.prev" "$bin.new" && mv -f -- "$bin.new" "$bin" && record
 }
 
 install_binary() {
@@ -121,6 +140,7 @@ install_binary() {
 		mv -f -- "$bin.prev.tmp" "$bin.prev"
 	fi
 	mv -f -- "$bin.new" "$bin"
+	record
 
 	name=$run_prefix-$(date +%Y%m%d-%H%M%S)-$$
 	date +%s >"$pending"

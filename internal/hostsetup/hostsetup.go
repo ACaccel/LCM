@@ -59,7 +59,7 @@ func OSHost() (Host, error) {
 		return Host{}, err
 	}
 	return Host{
-		FS: OS{}, Runner: OSRunner{}, Clock: clock.Real(), Health: httpHealth,
+		FS: NewRecorded(OS{}, "host-setup", time.Now), Runner: OSRunner{}, Clock: clock.Real(), Health: httpHealth,
 		Privileged: os.Geteuid() == 0, Executable: exe, OpenExecutable: openSelf,
 		Probe: ProbeHTTP, ProbeAttempts: 10, ProbeWait: 500 * time.Millisecond,
 		LockIngress: func(legacy string) (func(), error) { return LockIngress("", 0, legacy, time.Minute) },

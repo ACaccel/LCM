@@ -2470,10 +2470,12 @@ const sec = {
     kinds: {
       auditChange: "The audit log saw a sensitive setting change: accounts, SSH, sudo, schedules, systemd or website configuration. If it was not you or someone you authorised, find out who made it; otherwise acknowledge it.",
       auditLcm: "LCM changed system settings during a deployment. This is expected, only recorded, and needs no action.",
-      aideChanged: "Protected files differ from the baseline. Check whether you changed them; if so, acknowledge and request a new baseline on the machine's Security tab. If not, investigate.",
+      aideChanged: "Protected files differ from the baseline in a way that no LCM deployment and no package update explains. Check whether you changed them; if so, acknowledge and accept a new baseline on the host. If not, investigate.",
       aideError: "The file integrity check did not complete, so changes may have gone unnoticed. Read the AIDE report on the host and run the check again.",
       aideBaselineMissing: "There is no baseline to compare against yet. Once the files look right, request a baseline on the machine's Security tab.",
       aideClean: "The latest file integrity check found no changes. Nothing to do.",
+      aideAccepted: "Every difference the file integrity check found is what LCM's own root programs or the package manager wrote, so it updated its baseline. Only recorded, nothing to do.",
+      aideExplained: "Every difference the file integrity check found is what LCM's own root programs or the package manager wrote. The host keeps baseline updates manual, so the baseline stayed as it was. Nothing to do.",
       auditLoss: "The audit log lost records, so some changes may not have been seen. Check auditd and its backlog limit on the host.",
       auditDisabled: "Auditing is disabled or its rules are not loaded, so changes are not recorded. Restore auditd and its rules on the host.",
       auditBacklog: "The audit backlog is close to its limit and records may be lost soon. Check auditd's load on the host.",
@@ -2664,6 +2666,8 @@ const sec = {
       lost: "Records lost",
       notReported: "Not reported",
       aideClean: "Running",
+      aideAccepted: "Running, baseline updated",
+      aideExplained: "Running, changes explained",
       aideChanged: "Differences",
       aideError: "Check failed",
       aideNoBaseline: "No baseline",
@@ -3077,6 +3081,12 @@ const msg: Record<string, (p: Params) => string> = {
   "security.aideError": () => "File integrity check failed (AIDE)",
   "security.aideBaselineMissing": () => "File integrity baseline missing (AIDE)",
   "security.aideClean": () => "File integrity check clean (AIDE)",
+  "security.aideAccepted": () => "File integrity baseline updated for explained changes (AIDE)",
+  "security.aideExplained": () => "File integrity changes all explained (AIDE)",
+  "security.aideUnexplainedDetail": (p) =>
+    `${p.unexplained} unexplained${p.paths ? `: ${p.paths}` : ""}; explained: ${p.lcm} by LCM, ${p.package} by packages, ${p.same} rewritten unchanged`,
+  "security.aideExplainedDetail": (p) =>
+    `${p.lcm} by LCM, ${p.package} by packages, ${p.same} rewritten unchanged${p.paths ? `: ${p.paths}` : ""}`,
   "security.aideDetail": (p) =>
     [p.added === "true" && "files added", p.removed === "true" && "files removed", p.changed === "true" && "files modified"].filter(Boolean).join(", ") || "no file changes",
   "security.auditLoss": () => "Audit records were lost",

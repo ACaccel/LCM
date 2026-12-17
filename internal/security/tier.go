@@ -117,14 +117,21 @@ func OffAttentionList(source, fingerprint string) bool {
 }
 
 // oneShotSQL selects the conditions the detector never resolves: audited
-// changes and the collector's one-shot gaps. Each report is a single
+// changes, the records of an integrity check whose differences were all
+// explained, and the collector's one-shot gaps. Each report is a single
 // happening, so their incidents end after EndAfter of quiet instead.
-const oneShotSQL = `(source='auditd' OR (source='collector' AND (fingerprint LIKE 'truncate:%' OR fingerprint LIKE 'rotation:%' OR fingerprint LIKE 'capacity:%' OR fingerprint LIKE 'parse:%' OR fingerprint LIKE 'oversize:%' OR fingerprint LIKE 'partial:%' OR fingerprint LIKE 'traffic:%')))`
+const oneShotSQL = `(source='auditd' OR (source='aide' AND fingerprint IN ('accepted','explained')) OR (source='collector' AND (fingerprint LIKE 'truncate:%' OR fingerprint LIKE 'rotation:%' OR fingerprint LIKE 'capacity:%' OR fingerprint LIKE 'parse:%' OR fingerprint LIKE 'oversize:%' OR fingerprint LIKE 'partial:%' OR fingerprint LIKE 'traffic:%')))`
 
 var (
 	summaryField = regexp.MustCompile(`\b(loginUid|effectiveUid|records|origin|result|packageManager)=([A-Za-z0-9_-]+)`)
 	aideFlags    = regexp.MustCompile(`\b(additionsDetected|removalsDetected|changesDetected)=(True|False)`)
 	aideResult   = regexp.MustCompile(`\bAIDE result=([a-z-]+)`)
+	// The integrity check's own account of a run: how many differences
+	// each source explained, how many none did, and a few paths (those
+	// without explanation, or for a run without any, the explained ones
+	// prefixed with their source).
+	aideCount    = regexp.MustCompile(`\b(unexplained|same|lcm|package)=(\d{1,8})\b`)
+	aidePaths    = regexp.MustCompile(`; paths=((?:(?:lcm|package):)?/[A-Za-z0-9_./-]+(?:,(?:(?:lcm|package):)?/[A-Za-z0-9_./-]+)*);`)
 	nginxRecords = regexp.MustCompile(`\brecords=(\d+)`)
 )
 
@@ -168,6 +175,10 @@ func Title(source, fingerprint, service, severity, summary string) message.Messa
 			return message.New("security.aideError", "File integrity check failed")
 		case r != nil && r[1] == "baseline-missing":
 			return message.New("security.aideBaselineMissing", "File integrity baseline missing")
+		case r != nil && r[1] == "accepted":
+			return message.New("security.aideAccepted", "File integrity baseline updated for explained changes")
+		case r != nil && r[1] == "explained":
+			return message.New("security.aideExplained", "File integrity changes all explained")
 		case severity == "info":
 			return message.New("security.aideClean", "File integrity check clean")
 		}
@@ -232,7 +243,20 @@ func Detail(source, fingerprint, summary string) message.Message {
 		for _, m := range aideFlags.FindAllStringSubmatch(summary, -1) {
 			f[m[1]] = m[2]
 		}
-		if r := aideResult.FindStringSubmatch(summary); r == nil || r[1] != "changed" {
+		r := aideResult.FindStringSubmatch(summary)
+		if r != nil && (r[1] == "accepted" || r[1] == "explained" || (r[1] == "changed" && strings.Contains(summary, "unexplained="))) {
+			a := aideAccount(summary)
+			code := "security.aideExplainedDetail"
+			text := "same=" + a["same"] + ", lcm=" + a["lcm"] + ", package=" + a["package"]
+			if r[1] == "changed" {
+				code, text = "security.aideUnexplainedDetail", "unexplained="+a["unexplained"]+", "+text
+			}
+			if a["paths"] != "" {
+				text += ": " + a["paths"]
+			}
+			return message.New(code, text, "unexplained", a["unexplained"], "same", a["same"], "lcm", a["lcm"], "package", a["package"], "paths", a["paths"])
+		}
+		if r == nil || r[1] != "changed" {
 			return message.Message{Params: map[string]string{}}
 		}
 		yes := func(k string) string { return strings.ToLower(f[k]) }
@@ -250,4 +274,18 @@ func Detail(source, fingerprint, summary string) message.Message {
 		}
 	}
 	return message.Message{Params: map[string]string{}}
+}
+
+// aideAccount reads the integrity check's account of a run from a summary:
+// the counts (zero when absent) and the listed paths, comma-separated with a
+// space after each comma.
+func aideAccount(summary string) map[string]string {
+	a := map[string]string{"unexplained": "0", "same": "0", "lcm": "0", "package": "0", "paths": ""}
+	for _, m := range aideCount.FindAllStringSubmatch(summary, -1) {
+		a[m[1]] = m[2]
+	}
+	if m := aidePaths.FindStringSubmatch(summary); m != nil {
+		a["paths"] = strings.ReplaceAll(m[1], ",", ", ")
+	}
+	return a
 }

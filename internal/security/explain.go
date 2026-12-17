@@ -257,8 +257,21 @@ func describeAIDE(i Incident) Notice {
 	case result == "baseline-missing":
 		return Notice{LevelAttention, "The file integrity check (AIDE) has no accepted baseline, so it cannot detect file changes.",
 			"Review the host and accept a baseline as root (" + baseline + ")."}
+	case result == "accepted":
+		return Notice{LevelInfo, "The file integrity check (AIDE) found only changes that LCM's own deployments and package updates explain, and updated its baseline.", ""}
+	case result == "explained":
+		return Notice{LevelInfo, "The file integrity check (AIDE) found only changes that LCM's own deployments and package updates explain. The baseline was not updated.", ""}
 	case i.Severity == "info":
 		return Notice{LevelInfo, "The file integrity check (AIDE) found no changes.", ""}
+	}
+	if strings.Contains(i.Summary, "unexplained=") {
+		a := aideAccount(i.Summary)
+		what := "The file integrity check (AIDE) found " + a["unexplained"] + " change(s) that no LCM deployment and no package update explains"
+		if a["paths"] != "" {
+			what += ": " + a["paths"]
+		}
+		return Notice{LevelAttention, what + ".",
+			"Check whether you or a program you run made them. When every change is accounted for, accept a new baseline (" + baseline + ")."}
 	}
 	var kinds []string
 	for _, k := range [][2]string{{"additionsDetected", "added"}, {"removalsDetected", "removed"}, {"changesDetected", "modified"}} {

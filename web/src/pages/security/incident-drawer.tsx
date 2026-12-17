@@ -32,7 +32,7 @@ export function incidentKind(incident: Pick<Incident, "source" | "fingerprint" |
     case "auditd":
       return fingerprint.endsWith(":lcm") ? "auditLcm" : "auditChange";
     case "aide":
-      return ({ "security.aideError": "aideError", "security.aideBaselineMissing": "aideBaselineMissing", "security.aideClean": "aideClean" } as Record<string, string>)[incident.title.code] ?? "aideChanged";
+      return ({ "security.aideError": "aideError", "security.aideBaselineMissing": "aideBaselineMissing", "security.aideClean": "aideClean", "security.aideAccepted": "aideAccepted", "security.aideExplained": "aideExplained" } as Record<string, string>)[incident.title.code] ?? "aideChanged";
     case "collector":
       if (head === "notification-test") return "test";
       if (fingerprint === "audit:loss") return "auditLoss";

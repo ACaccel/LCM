@@ -43,6 +43,7 @@ import urllib.parse
 BASE = Path('/var/lib/workstation-security')
 LIB = Path('/usr/local/lib/workstation-security')
 ETC = Path('/etc/workstation-security')
+INTEGRITY = ETC / 'integrity.json'
 USER = 'workstation-security'
 TOKEN = ETC / 'ingest-token'
 CREDENTIAL = 'ingest-token'
@@ -164,6 +165,13 @@ class Host:
         self.runner = runner
         # Tests describe accounts as {name: (uid, gid, shell, groups)}.
         self.accounts = accounts
+        # helper.record_expected once the helper of this build is loaded: it
+        # records what this program leaves at a watched path.
+        self.recorder = None
+
+    def record(self, path) -> None:
+        if self.recorder is not None:
+            self.recorder(Path(path), 'security-installer', self.root)
 
     def p(self, path) -> Path:
         return self.root / str(path).lstrip('/')
@@ -253,6 +261,7 @@ class Host:
         finally:
             if os.path.lexists(temporary):
                 os.unlink(temporary)
+        self.record(path)
 
     def sync_dir(self, path) -> None:
         descriptor = os.open(self.p(path), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
@@ -283,6 +292,7 @@ class Host:
             os.fchmod(descriptor, mode)
         finally:
             os.close(descriptor)
+        self.record(path)
 
     def remove(self, path) -> None:
         self.trusted(Path(path).parent)
@@ -294,6 +304,7 @@ class Host:
         else:
             os.unlink(self.p(path))
         self.sync_dir(Path(path).parent)
+        self.record(path)
 
     def listdir(self, path) -> list[str]:
         return sorted(os.listdir(self.p(path))) if self.exists(path) else []
@@ -503,8 +514,7 @@ Description=Check reviewed workstation integrity baseline
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/python3 -I /usr/local/lib/workstation-security/runtime.py aide-check
-ReadWritePaths=/var/lib/workstation-security/reports
-ReadOnlyPaths=/var/lib/workstation-security/aide
+ReadWritePaths=/var/lib/workstation-security/reports /var/lib/workstation-security/aide /var/lib/workstation-security/acceptances
 Nice=19
 IOSchedulingClass=idle
 MemoryMax=512M
@@ -585,7 +595,7 @@ def validate_inputs(value: object, action: str) -> dict:
     """Every input is checked again here: the installer runs as root."""
     if not isinstance(value, dict) or value.get('version') != 1:
         raise Failure('unsupported installer input')
-    allowed = {'version', 'machineId', 'endpoint', 'services', 'watch', 'aideIgnore', 'token'}
+    allowed = {'version', 'machineId', 'endpoint', 'services', 'watch', 'aideIgnore', 'acceptExplained', 'token'}
     if set(value) - allowed:
         raise Failure('unexpected installer input fields')
     if action in ('plan', 'apply'):
@@ -618,6 +628,8 @@ def validate_inputs(value: object, action: str) -> dict:
             isinstance(path, str) and SAFE_PATH.fullmatch(path) and not path.endswith('/') and '//' not in path
             and not any(part in ('.', '..') for part in path.split('/')) for path in ignore):
         raise Failure('aideIgnore must hold absolute, clean paths')
+    if type(value.get('acceptExplained', True)) is not bool:
+        raise Failure('acceptExplained must be true or false')
     token = value.get('token')
     if token is not None and (not isinstance(token, str) or not re.fullmatch(r'[!-~]{1,4096}', token)):
         raise Failure('token must be printable ASCII without spaces')
@@ -1073,7 +1085,7 @@ class Component:
         python = self.python_binary()
         if python:
             paths.append(python)
-        paths.append(str(ETC / 'aide.conf'))
+        paths += [str(ETC / 'aide.conf'), str(INTEGRITY)]
         return paths
 
     def python_binary(self) -> str | None:
@@ -1097,13 +1109,18 @@ class Component:
                   'tokenCredential': CREDENTIAL, 'nginxLog': self.H.NGINX_LOG,
                   'auditLog': '/var/log/audit/audit.log', 'reportsDir': str(BASE / 'reports'),
                   'stateDir': str(BASE / 'collector')}
+        ignore = self.inputs.get('aideIgnore', [])
+        scope = sorted({path for path in self.critical(watches) if path not in ignore})
+        # First, so that the files written after it in the same run are
+        # recorded against the scope they will be checked in.
         files = {
+            INTEGRITY: (json.dumps({'version': 1, 'accept': self.inputs.get('acceptExplained', True),
+                                    'paths': scope, 'ignore': sorted(set(ignore))}, indent=2).encode() + b'\n', 0o600, 0, 0),
             LIB / 'runtime.py': (self.sources['runtime.py'], 0o644, 0, 0),
             LIB / 'install.py': (self.sources['install.py'], 0o644, 0, 0),
             HELPER: (self.sources['helper.py'], 0o644, 0, 0),
             COLLECTOR_CONFIG: (json.dumps(config, indent=2).encode() + b'\n', 0o640, 0, gid),
-            self.H.AIDE_CONFIG: (aide_config([path for path in self.critical(watches) if path not in self.inputs.get('aideIgnore', [])],
-                                             self.inputs.get('aideIgnore', [])).encode(), 0o600, 0, 0),
+            self.H.AIDE_CONFIG: (aide_config(scope, ignore).encode(), 0o600, 0, 0),
             self.H.AUDIT_CORE: (audit_rules(watches).encode(), 0o600, 0, 0),
         }
         for name, content in unit_files(self.nginx).items():
@@ -1116,7 +1133,8 @@ class Component:
         uid, gid = ids
         dirs = [(BASE, 0o755, 0, 0), (BASE / 'reports', 0o2750, 0, gid), (BASE / 'aide', 0o700, 0, 0),
                 (BASE / 'collector', 0o700, uid, gid), (BASE / 'audit-probe', 0o700, 0, 0),
-                (BASE / 'backups', 0o700, 0, 0), (ETC, 0o750, 0, gid), (LIB, 0o755, 0, 0),
+                (BASE / 'backups', 0o700, 0, 0), (BASE / 'expected', 0o700, 0, 0),
+                (BASE / 'acceptances', 0o700, 0, 0), (ETC, 0o750, 0, gid), (LIB, 0o755, 0, 0),
                 (HELPER.parent.parent, 0o755, 0, 0), (HELPER.parent, 0o700, 0, 0), (self.H.POLICY.parent, 0o700, 0, 0),
                 (HELPER_STATE, 0o700, 0, 0), (HELPER_STATE / 'operations', 0o700, 0, 0),
                 (HELPER_STATE / 'approvals', 0o700, 0, 0), (self.H.AIDE_DROPIN.parent, 0o700, 0, 0)]
@@ -1502,7 +1520,7 @@ def removal_plan(host: Host, helper) -> Plan:
         if record is not None:
             plan.add('restore the permissions of {} ({}:{} {:04o})'.format(AUDIT_LOG_DIR, uid, gid, mode),
                      lambda tx: change_meta(tx, AUDIT_LOG_DIR, mode & 0o7777, uid, gid))
-    plan.notes.append('kept: the AIDE baseline, reports and collector state in {}, the helper journal in {}, '
+    plan.notes.append('kept: the AIDE baseline, its acceptance and write records, reports and collector state in {}, the helper journal in {}, '
                       'the packages, the account {} and the auditd settings; revoke the ingest token in LCM'.format(
                           BASE, HELPER_STATE, USER))
     return plan
@@ -1640,7 +1658,7 @@ def baseline(host: Host, args) -> None:
             raise Failure('Untrusted baseline/lock file')
     descriptor = lock(host, BASE / 'reports/aide.lock', 'an AIDE check is running; retry')
     try:
-        # A separate AIDE output; a scheduled check difference is never accepted automatically.
+        # A scan of its own: the operator accepts the host as it is now, whatever a scheduled check explained.
         result = host.run(['/usr/bin/aide', '--config', str(ETC / 'aide.conf'), '--init'], timeout=3600, check=False)
         if result.code != 0:
             raise Failure('AIDE initialization failed; inspect protected configuration and run manually for details')
@@ -1781,6 +1799,8 @@ def read_sources(directory: Path) -> dict[str, bytes]:
 
 
 def run_action(host: Host, helper, action: str, inputs: dict, sources: dict[str, bytes], transaction: str | None) -> dict:
+    if helper is not None:
+        host.recorder = helper.record_expected
     if action in ('plan', 'apply'):
         component = Component(host, helper, inputs, sources)
         plan = component.plan()
