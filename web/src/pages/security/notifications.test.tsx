@@ -17,7 +17,7 @@ afterEach(() => {
 
 const receipt = (state: string): TestReceipt => ({ requestId: "r", incidentId: "i", state, pending: false });
 const history = (n: number) => ({
-  items: Array.from({ length: n }, (_, i) => ({ version: n - i, actor: "admin", at: "2026-11-02T01:00:00Z", reason: `change ${n - i}`, notificationsEnabled: true, preset: "important", graceSeconds: 900, cooldownSeconds: 900, minimumSeverity: "info" })),
+  items: Array.from({ length: n }, (_, i) => ({ version: n - i, actor: "admin", at: "2026-11-02T01:00:00Z", reason: `change ${n - i}`, notificationsEnabled: true, preset: "important", graceSeconds: 900, changeBurstSeconds: 1800, cooldownSeconds: 900, minimumSeverity: "info" })),
 });
 
 describe("words for settings", () => {
@@ -84,7 +84,7 @@ describe("notification settings", () => {
     await userEvent.type(within(dialog).getByLabelText("理由"), "Quiet week");
     await userEvent.click(confirm);
     await waitFor(() => expect(seen.some((r) => r.method === "PUT")).toBe(true));
-    expect(seen.find((r) => r.method === "PUT")).toMatchObject({ match: '"3"', body: { notificationsEnabled: false, reason: "Quiet week", preset: "important", graceSeconds: 900 } });
+    expect(seen.find((r) => r.method === "PUT")).toMatchObject({ match: '"3"', body: { notificationsEnabled: false, reason: "Quiet week", preset: "important", graceSeconds: 900, changeBurstSeconds: 1800 } });
   });
 
   it("shows each preset's own settings and refuses a grace period outside 60 to 86400 seconds", async () => {
@@ -101,6 +101,23 @@ describe("notification settings", () => {
     await userEvent.click(within(dialog).getByRole("radio", { name: new RegExp(sec.notify.presets.all) }));
     expect(within(dialog).getByLabelText(sec.notify.cooldown)).toBeTruthy();
     expect(within(dialog).queryByLabelText(sec.notify.grace)).toBeNull();
+  });
+
+  it("sets the quiet time between two bursts of audited changes, within 300 to 86400 seconds", async () => {
+    const seen = await open();
+    await userEvent.click(within(row(sec.notify.rows.security)).getByRole("button", { name: sec.notify.change }));
+    const dialog = await screen.findByRole("dialog");
+    const burst = within(dialog).getByLabelText(sec.notify.burst);
+    await userEvent.type(within(dialog).getByLabelText("理由"), "x");
+    const confirm = within(dialog).getByRole("button", { name: sec.notify.save }) as HTMLButtonElement;
+    await userEvent.clear(burst);
+    await userEvent.type(burst, "120");
+    expect(confirm.disabled).toBe(true);
+    await userEvent.clear(burst);
+    await userEvent.type(burst, "3600");
+    expect(confirm.disabled).toBe(false);
+    await userEvent.click(confirm);
+    await waitFor(() => expect(seen.find((r) => r.method === "PUT")).toMatchObject({ body: { changeBurstSeconds: 3600 } }));
   });
 
   it("tells a dialog opened before another operator's change to reload", async () => {

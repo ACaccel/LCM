@@ -111,8 +111,8 @@ func TestSecuritySettingsPersistenceOriginAndSecretExclusion(t *testing.T) {
 	if got := settings.obj(); got["preset"] != "important" || got["graceSeconds"] != float64(900) {
 		t.Fatalf("update without preset reset it: %v", got)
 	}
-	x.call("PUT", v1+"/security/settings", map[string]any{"notificationsEnabled": true, "cooldownSeconds": 120, "minimumSeverity": "info", "preset": "all", "graceSeconds": 600, "reason": "Everything"}, ifMatch(`"1"`)).want(200)
-	if got := x.call("GET", v1+"/security/settings", nil).want(200).obj(); got["preset"] != "all" || got["graceSeconds"] != float64(600) {
+	x.call("PUT", v1+"/security/settings", map[string]any{"notificationsEnabled": true, "cooldownSeconds": 120, "minimumSeverity": "info", "preset": "all", "graceSeconds": 600, "changeBurstSeconds": 3600, "reason": "Everything"}, ifMatch(`"1"`)).want(200)
+	if got := x.call("GET", v1+"/security/settings", nil).want(200).obj(); got["preset"] != "all" || got["graceSeconds"] != float64(600) || got["changeBurstSeconds"] != float64(3600) {
 		t.Fatalf("preset not stored: %v", got)
 	}
 	x.call("PUT", v1+"/security/settings", map[string]any{"notificationsEnabled": true, "cooldownSeconds": 120, "minimumSeverity": "info", "preset": "loud", "reason": "Check"}, ifMatch(`"2"`)).wantError(422, "validation_failed")

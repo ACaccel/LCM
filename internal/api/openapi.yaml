@@ -3833,10 +3833,12 @@ components:
       - minimumSeverity
       - preset
       - graceSeconds
+      - changeBurstSeconds
       additionalProperties: false
       properties:
         preset: { $ref: '#/components/schemas/SecurityPreset' }
         graceSeconds: { type: integer }
+        changeBurstSeconds: { type: integer }
         version:
           type: integer
         actor:
@@ -3964,6 +3966,7 @@ components:
       - maxSilenceSeconds
       - preset
       - graceSeconds
+      - changeBurstSeconds
       properties:
         version:
           type: integer
@@ -3971,6 +3974,9 @@ components:
         graceSeconds:
           type: integer
           description: How long a sustained condition must keep firing before the important preset notifies.
+        changeBurstSeconds:
+          type: integer
+          description: How long watched files must stay quiet before a further audited change opens a new incident.
         notificationsEnabled:
           type: boolean
         cooldownSeconds:
@@ -4043,6 +4049,11 @@ components:
         graceSeconds:
           type: integer
           minimum: 60
+          maximum: 86400
+          description: Keeps the stored value when omitted.
+        changeBurstSeconds:
+          type: integer
+          minimum: 300
           maximum: 86400
           description: Keeps the stored value when omitted.
         notificationsEnabled:

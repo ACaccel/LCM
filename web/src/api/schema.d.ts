@@ -2412,6 +2412,7 @@ export interface components {
         SecuritySettingsHistory: {
             preset: components["schemas"]["SecurityPreset"];
             graceSeconds: number;
+            changeBurstSeconds: number;
             version: number;
             actor: string;
             /** Format: date-time */
@@ -2463,6 +2464,8 @@ export interface components {
             preset: components["schemas"]["SecurityPreset"];
             /** @description How long a sustained condition must keep firing before the important preset notifies. */
             graceSeconds: number;
+            /** @description How long watched files must stay quiet before a further audited change opens a new incident. */
+            changeBurstSeconds: number;
             notificationsEnabled: boolean;
             cooldownSeconds: number;
             /** @enum {string} */
@@ -2507,6 +2510,8 @@ export interface components {
             preset?: components["schemas"]["SecurityPreset"];
             /** @description Keeps the stored value when omitted. */
             graceSeconds?: number;
+            /** @description Keeps the stored value when omitted. */
+            changeBurstSeconds?: number;
             notificationsEnabled: boolean;
             cooldownSeconds: number;
             /** @enum {string} */

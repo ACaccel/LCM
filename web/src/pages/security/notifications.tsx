@@ -44,6 +44,9 @@ export function Notifications() {
 const PRESETS = ["important", "all"] as const satisfies readonly Preset[];
 const GRACE_MIN = 60;
 const GRACE_MAX = 86_400;
+/** The server's bounds of the quiet time that separates two bursts of audited changes. */
+const BURST_MIN = 300;
+const BURST_MAX = 86_400;
 
 /** The scope of notifications in one phrase. */
 export function scopeText(settings: Pick<SecuritySettings, "preset" | "graceSeconds" | "cooldownSeconds" | "minimumSeverity">): string {
@@ -136,6 +139,7 @@ function SettingsDialog({ settings, onClose }: { settings: SecuritySettings; onC
   const [enabled, setEnabled] = useState(settings.notificationsEnabled);
   const [preset, setPreset] = useState<Preset>(settings.preset);
   const [grace, setGrace] = useState(settings.graceSeconds);
+  const [burst, setBurst] = useState(settings.changeBurstSeconds);
   const [cooldown, setCooldown] = useState(settings.cooldownSeconds);
   const [severity, setSeverity] = useState(settings.minimumSeverity);
   const qc = useQueryClient();
@@ -146,6 +150,7 @@ function SettingsDialog({ settings, onClose }: { settings: SecuritySettings; onC
         // A scope that is hidden because notifications are off keeps its stored values.
         preset: enabled ? preset : settings.preset,
         graceSeconds: enabled ? grace : settings.graceSeconds,
+        changeBurstSeconds: enabled ? burst : settings.changeBurstSeconds,
         cooldownSeconds: enabled ? cooldown : settings.cooldownSeconds,
         minimumSeverity: enabled ? severity : settings.minimumSeverity,
         reason,
@@ -157,7 +162,8 @@ function SettingsDialog({ settings, onClose }: { settings: SecuritySettings; onC
   });
   const outdated = settings.version !== version;
   const graceValid = Number.isInteger(grace) && grace >= GRACE_MIN && grace <= GRACE_MAX;
-  const valid = !outdated && (!enabled || (!Number.isNaN(cooldown) && graceValid));
+  const burstValid = Number.isInteger(burst) && burst >= BURST_MIN && burst <= BURST_MAX;
+  const valid = !outdated && (!enabled || (!Number.isNaN(cooldown) && graceValid && burstValid));
   return (
     <ConfirmDialog
       title={t.settingsDialog}
@@ -220,6 +226,11 @@ function SettingsDialog({ settings, onClose }: { settings: SecuritySettings; onC
                 </div>
               ))}
             </fieldset>
+          )}
+          {enabled && (
+            <Field label={t.burst} htmlFor="notify-burst" hint={t.burstHint}>
+              <input id="notify-burst" type="number" step={1} min={BURST_MIN} max={BURST_MAX} value={Number.isNaN(burst) ? "" : burst} onChange={(e) => setBurst(e.target.valueAsNumber)} />
+            </Field>
           )}
         </div>
       }

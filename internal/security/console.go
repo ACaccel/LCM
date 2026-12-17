@@ -31,7 +31,10 @@ type Settings struct {
 	Preset string `json:"preset"`
 	// GraceSeconds is how long a sustained condition must keep firing
 	// before the "important" preset notifies.
-	GraceSeconds           int  `json:"graceSeconds"`
+	GraceSeconds int `json:"graceSeconds"`
+	// ChangeBurstSeconds is how long watched files must stay quiet before
+	// a further audited change opens a new incident.
+	ChangeBurstSeconds     int  `json:"changeBurstSeconds"`
 	RootEnabled            bool `json:"rootEnabled"`
 	NotificationConfigured bool `json:"notificationConfigured"`
 	// NotificationChannels lists the configured channel kinds, empty when
@@ -45,8 +48,8 @@ type rowQuerier interface {
 }
 
 func (m *Manager) settings(ctx context.Context, db rowQuerier) (Settings, error) {
-	s := Settings{NotificationsEnabled: true, CooldownSeconds: int(m.cfg.Cooldown / time.Second), MinimumSeverity: "info", Preset: PresetImportant, GraceSeconds: DefaultGrace, RootEnabled: m.cfg.Enabled, NotificationConfigured: len(m.cfg.Channels) > 0, NotificationChannels: m.ChannelKinds(), MaxSilenceSeconds: int(MaxSilence / time.Second)}
-	err := db.QueryRowContext(ctx, `SELECT version,notifications_enabled,cooldown_seconds,minimum_severity,preset,grace_seconds FROM security_settings WHERE singleton=1`).Scan(&s.Version, &s.NotificationsEnabled, &s.CooldownSeconds, &s.MinimumSeverity, &s.Preset, &s.GraceSeconds)
+	s := Settings{NotificationsEnabled: true, CooldownSeconds: int(m.cfg.Cooldown / time.Second), MinimumSeverity: "info", Preset: PresetImportant, GraceSeconds: DefaultGrace, ChangeBurstSeconds: ChangeBurst, RootEnabled: m.cfg.Enabled, NotificationConfigured: len(m.cfg.Channels) > 0, NotificationChannels: m.ChannelKinds(), MaxSilenceSeconds: int(MaxSilence / time.Second)}
+	err := db.QueryRowContext(ctx, `SELECT version,notifications_enabled,cooldown_seconds,minimum_severity,preset,grace_seconds,change_burst_seconds FROM security_settings WHERE singleton=1`).Scan(&s.Version, &s.NotificationsEnabled, &s.CooldownSeconds, &s.MinimumSeverity, &s.Preset, &s.GraceSeconds, &s.ChangeBurstSeconds)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 	}
@@ -61,11 +64,12 @@ type SettingsUpdate struct {
 	NotificationsEnabled bool   `json:"notificationsEnabled"`
 	CooldownSeconds      int    `json:"cooldownSeconds"`
 	MinimumSeverity      string `json:"minimumSeverity"`
-	// Preset and GraceSeconds keep their stored values when empty or zero,
-	// so clients that predate them do not reset them.
-	Preset       string `json:"preset,omitempty"`
-	GraceSeconds int    `json:"graceSeconds,omitempty"`
-	Reason       string `json:"reason"`
+	// Preset, GraceSeconds and ChangeBurstSeconds keep their stored values
+	// when empty or zero, so clients that predate them do not reset them.
+	Preset             string `json:"preset,omitempty"`
+	GraceSeconds       int    `json:"graceSeconds,omitempty"`
+	ChangeBurstSeconds int    `json:"changeBurstSeconds,omitempty"`
+	Reason             string `json:"reason"`
 }
 
 func validReason(s string) bool {
@@ -101,6 +105,9 @@ func (m *Manager) UpdateSettings(ctx context.Context, version int64, u SettingsU
 	if u.GraceSeconds != 0 && (u.GraceSeconds < 60 || u.GraceSeconds > 86400) {
 		return Settings{}, invalidField("graceSeconds", "must be between 60 and 86400")
 	}
+	if u.ChangeBurstSeconds != 0 && (u.ChangeBurstSeconds < MinChangeBurst || u.ChangeBurstSeconds > 86400) {
+		return Settings{}, invalidField("changeBurstSeconds", "must be between 300 and 86400")
+	}
 	if _, err := operator(ctx); err != nil {
 		return Settings{}, err
 	}
@@ -122,12 +129,15 @@ func (m *Manager) UpdateSettings(ctx context.Context, version int64, u SettingsU
 		if u.GraceSeconds == 0 {
 			u.GraceSeconds = current.GraceSeconds
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO security_settings(singleton,version,notifications_enabled,cooldown_seconds,minimum_severity,preset,grace_seconds) VALUES(1,?,?,?,?,?,?) ON CONFLICT(singleton) DO UPDATE SET version=excluded.version,notifications_enabled=excluded.notifications_enabled,cooldown_seconds=excluded.cooldown_seconds,minimum_severity=excluded.minimum_severity,preset=excluded.preset,grace_seconds=excluded.grace_seconds`, version+1, u.NotificationsEnabled, u.CooldownSeconds, u.MinimumSeverity, u.Preset, u.GraceSeconds)
+		if u.ChangeBurstSeconds == 0 {
+			u.ChangeBurstSeconds = current.ChangeBurstSeconds
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO security_settings(singleton,version,notifications_enabled,cooldown_seconds,minimum_severity,preset,grace_seconds,change_burst_seconds) VALUES(1,?,?,?,?,?,?,?) ON CONFLICT(singleton) DO UPDATE SET version=excluded.version,notifications_enabled=excluded.notifications_enabled,cooldown_seconds=excluded.cooldown_seconds,minimum_severity=excluded.minimum_severity,preset=excluded.preset,grace_seconds=excluded.grace_seconds,change_burst_seconds=excluded.change_burst_seconds`, version+1, u.NotificationsEnabled, u.CooldownSeconds, u.MinimumSeverity, u.Preset, u.GraceSeconds, u.ChangeBurstSeconds)
 		if err != nil {
 			return err
 		}
 		actor, _ := operator(ctx)
-		if _, err = tx.ExecContext(ctx, `INSERT INTO security_settings_history(version,actor,at,reason,notifications_enabled,cooldown_seconds,minimum_severity,preset,grace_seconds) VALUES(?,?,?,?,?,?,?,?,?)`, version+1, actor, m.cfg.Clock.Now().UnixMilli(), u.Reason, u.NotificationsEnabled, u.CooldownSeconds, u.MinimumSeverity, u.Preset, u.GraceSeconds); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO security_settings_history(version,actor,at,reason,notifications_enabled,cooldown_seconds,minimum_severity,preset,grace_seconds,change_burst_seconds) VALUES(?,?,?,?,?,?,?,?,?,?)`, version+1, actor, m.cfg.Clock.Now().UnixMilli(), u.Reason, u.NotificationsEnabled, u.CooldownSeconds, u.MinimumSeverity, u.Preset, u.GraceSeconds, u.ChangeBurstSeconds); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, `DELETE FROM security_settings_history WHERE version IN (SELECT version FROM security_settings_history ORDER BY version DESC LIMIT -1 OFFSET 100)`); err != nil {
@@ -172,7 +182,9 @@ func quieter(before, after Settings) string {
 	case before.Preset == PresetAll && after.Preset == PresetImportant,
 		before.Preset == PresetAll && after.Preset == PresetAll && severityRank(after.MinimumSeverity) > severityRank(before.MinimumSeverity),
 		before.Preset == PresetAll && after.Preset == PresetAll && after.CooldownSeconds > before.CooldownSeconds,
-		before.Preset == PresetImportant && after.Preset == PresetImportant && after.GraceSeconds > before.GraceSeconds:
+		before.Preset == PresetImportant && after.Preset == PresetImportant && after.GraceSeconds > before.GraceSeconds,
+		// A longer burst folds more audited changes into one incident.
+		after.ChangeBurstSeconds > before.ChangeBurstSeconds:
 		return "reduced"
 	}
 	return ""
@@ -418,10 +430,11 @@ type SettingsHistory struct {
 	MinimumSeverity      string    `json:"minimumSeverity"`
 	Preset               string    `json:"preset"`
 	GraceSeconds         int       `json:"graceSeconds"`
+	ChangeBurstSeconds   int       `json:"changeBurstSeconds"`
 }
 
 func (m *Manager) SettingsHistory(ctx context.Context) ([]SettingsHistory, error) {
-	rows, err := m.cfg.DB.Reader().QueryContext(ctx, `SELECT version,actor,at,reason,notifications_enabled,cooldown_seconds,minimum_severity,preset,grace_seconds FROM security_settings_history ORDER BY version DESC LIMIT 100`)
+	rows, err := m.cfg.DB.Reader().QueryContext(ctx, `SELECT version,actor,at,reason,notifications_enabled,cooldown_seconds,minimum_severity,preset,grace_seconds,change_burst_seconds FROM security_settings_history ORDER BY version DESC LIMIT 100`)
 	if err != nil {
 		return nil, err
 	}
@@ -430,7 +443,7 @@ func (m *Manager) SettingsHistory(ctx context.Context) ([]SettingsHistory, error
 	for rows.Next() {
 		var h SettingsHistory
 		var at int64
-		if err = rows.Scan(&h.Version, &h.Actor, &at, &h.Reason, &h.NotificationsEnabled, &h.CooldownSeconds, &h.MinimumSeverity, &h.Preset, &h.GraceSeconds); err != nil {
+		if err = rows.Scan(&h.Version, &h.Actor, &at, &h.Reason, &h.NotificationsEnabled, &h.CooldownSeconds, &h.MinimumSeverity, &h.Preset, &h.GraceSeconds, &h.ChangeBurstSeconds); err != nil {
 			return nil, err
 		}
 		h.At = time.UnixMilli(at).UTC()

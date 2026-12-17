@@ -34,8 +34,13 @@ const (
 const DefaultGrace = 15 * 60
 
 // ChangeBurst is how long watched files stay quiet before a further audited
-// change counts as a new happening with its own incident.
-const ChangeBurst = 30 * 60
+// change counts as a new happening with its own incident, unless the
+// operator set another time; MinChangeBurst is the shortest one, which
+// keeps one maintenance session from notifying once a minute.
+const (
+	ChangeBurst    = 30 * 60
+	MinChangeBurst = 5 * 60
+)
 
 // EndAfter is how long a one-shot condition stays quiet before its incident ends.
 const EndAfter = 24 * 60 * 60

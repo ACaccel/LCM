@@ -302,6 +302,44 @@ func TestAuditedChangeAfterQuietOrAcknowledgementIsANewIncident(t *testing.T) {
 	}
 }
 
+func TestChangeBurstIsAnOperatorSetting(t *testing.T) {
+	f, _ := countingSetup(t)
+	update := SettingsUpdate{NotificationsEnabled: true, CooldownSeconds: 900, MinimumSeverity: "info", Reason: "Shorter bursts"}
+	for _, bad := range []int{MinChangeBurst - 1, 86401} {
+		update.ChangeBurstSeconds = bad
+		if _, err := f.m.UpdateSettings(f.ctx, 0, update); err == nil {
+			t.Fatalf("a burst of %d seconds was accepted", bad)
+		}
+	}
+	update.ChangeBurstSeconds = 600
+	s, err := f.m.UpdateSettings(f.ctx, 0, update)
+	if err != nil || s.ChangeBurstSeconds != 600 || s.GraceSeconds != DefaultGrace {
+		t.Fatalf("settings = %+v %v", s, err)
+	}
+	// A client that predates the setting leaves it as it is.
+	update.ChangeBurstSeconds, update.Reason = 0, "Other change"
+	if s, err = f.m.UpdateSettings(f.ctx, s.Version, update); err != nil || s.ChangeBurstSeconds != 600 {
+		t.Fatalf("settings after an update without the field = %+v %v", s, err)
+	}
+	history, err := f.m.SettingsHistory(f.ctx)
+	if err != nil || len(history) != 2 || history[0].ChangeBurstSeconds != 600 {
+		t.Fatalf("history = %+v %v", history, err)
+	}
+
+	e := f.event("s1")
+	first := f.ingest(t, e).IncidentID
+	f.clk.Advance(9 * time.Minute)
+	e.EventID, e.ObservedAt = "s2", f.clk.Now()
+	if again := f.ingest(t, e).IncidentID; again != first {
+		t.Fatal("a change within the set burst opened a new incident")
+	}
+	f.clk.Advance(10 * time.Minute)
+	e.EventID, e.ObservedAt = "s3", f.clk.Now()
+	if again := f.ingest(t, e).IncidentID; again == first {
+		t.Fatal("a change after the set burst joined the earlier incident")
+	}
+}
+
 func TestGroupsCountIncidentsPerCondition(t *testing.T) {
 	f, _ := countingSetup(t)
 	start := f.clk.Now()

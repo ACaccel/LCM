@@ -319,7 +319,11 @@ func (m *Manager) ingest(ctx context.Context, e Event, native bool) (Receipt, er
 				active = ""
 			}
 			if active != "" && e.Status == "firing" && auditedChange(e.Source, e.Fingerprint) {
-				over, err := burstOver(ctx, tx, active, at, e.ObservedAt, now)
+				settings, err := m.settings(ctx, tx)
+				if err != nil {
+					return err
+				}
+				over, err := burstOver(ctx, tx, active, at, e.ObservedAt, now, settings.ChangeBurstSeconds)
 				if err != nil {
 					return err
 				}
@@ -408,12 +412,12 @@ func (m *Manager) ingest(ctx context.Context, e Event, native bool) (Receipt, er
 
 // burstOver reports whether a new audited change belongs to a later burst
 // than the open incident id, whose last report was at last (Unix
-// milliseconds): the files were quiet for ChangeBurst, or the incident was
+// milliseconds): the files were quiet for burst seconds, or the incident was
 // acknowledged, which closes what the operator looked at. An ongoing incident
 // never notifies again, so without this split one reviewed change would
 // hide every later one in the same files for as long as changes keep
 // coming. A silenced incident is never split: the silence would not follow.
-func burstOver(ctx context.Context, tx *sql.Tx, id string, last int64, observed, now time.Time) (bool, error) {
+func burstOver(ctx context.Context, tx *sql.Tx, id string, last int64, observed, now time.Time, burst int) (bool, error) {
 	var acknowledged bool
 	var silence int64
 	err := tx.QueryRowContext(ctx, `SELECT acknowledged,COALESCE(silence_until,0) FROM security_handling WHERE incident_id=?`, id).Scan(&acknowledged, &silence)
@@ -423,7 +427,7 @@ func burstOver(ctx context.Context, tx *sql.Tx, id string, last int64, observed,
 	if silence > now.UnixMilli() {
 		return false, nil
 	}
-	return acknowledged || observed.UnixMilli()-last >= ChangeBurst*1000, nil
+	return acknowledged || observed.UnixMilli()-last >= int64(burst)*1000, nil
 }
 
 func conditionKey(e Event) string {

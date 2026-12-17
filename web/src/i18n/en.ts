@@ -2625,6 +2625,8 @@ const sec = {
       all: "Every incident at or above the minimum level notifies, and the same incident only once per cooldown.",
     },
     grace: "Notify after how long (seconds, 60 to 86400)",
+    burst: "Quiet time between two bursts of audited changes (seconds, 300 to 86400)",
+    burstHint: "A change to the same kind of files after this much quiet opens a new incident and notifies again.",
     cooldown: "Cooldown (seconds)",
     minimumSeverity: "Minimum level",
     save: "Save settings",

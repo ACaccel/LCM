@@ -47,6 +47,7 @@ export const settings: SecuritySettings = {
   minimumSeverity: "info",
   preset: "important",
   graceSeconds: 900,
+  changeBurstSeconds: 1800,
   rootEnabled: true,
   notificationConfigured: true,
   notificationChannels: ["konata"],

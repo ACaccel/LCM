@@ -193,7 +193,7 @@ Webhook 管道會把每個 incident 修訂以一筆 JSON 事件 POST 到你指�
 
 - 在 `important` 下，進行中的 incident 只有在已通知 episode 恢復、嚴重度上升，或[通知等級](#通知等級)上升時才會再次通知。在寬限期內就恢復的 sustained 條件，不會送出任何通知。
 - `all` 預設組合會為每個達到最低嚴重度的 incident 通知。更新會合併為每個冷卻期一次（預設 15 分鐘）；恢復與嚴重度上升不受冷卻期限制。
-- 一個稽核變更 incident 只涵蓋一波變更。同一批檔案安靜 30 分鐘之後，或進行中的 incident 已被確認之後，再出現的變更會開啟新的 incident，並依自己的層級通知。已靜音的 incident 不會被拆開。
+- 一個稽核變更 incident 只涵蓋一波變更。同一批檔案安靜 30 分鐘之後，或進行中的 incident 已被確認之後，再出現的變更會開啟新的 incident，並依自己的層級通知。安靜時間是設定 `changeBurstSeconds`（300 到 86400 秒），在控制台的通知設定裡變更。已靜音的 incident 不會被拆開。
 - 稽核變更與 collector 的一次性缺口從不回報恢復。它們的 incident 在一天沒有新回報後結束：狀態變成 `ended`，之後再有回報會開啟新的 incident。缺口發生後，collector 自己的狀態會把它列為問題，直到連續 10 分鐘沒有再發生為止。
 - 未確認的 `immediate` incident 在結束後，仍留在首頁的需要處理清單，直到有人確認（[主控台](console.md#首頁)）。
 - 主控台依條件把 incident 分組（`GET /api/v1/security/incident-groups`，可用 `machineId` 限定一台機器、用 `service` 限定一個服務），所以一週內在同一台機器上恢復了 40 次的積壓只顯示為一列，附上次數。
@@ -400,7 +400,7 @@ deploy helper 的變更使用 fingerprint `change:<category>:lcm`，有紀錄的
 - 更新時省略預設組合或寬限期，會保留已儲存的值。
 - 不可變的 root 啟用設定與管道設定，優先於已保存的偏好設定。
 - 停用投遞會取消佇列；啟用時不會重播已取消的歷史。
-- 讓 LCM 通知變少的變更，會直接向管道宣告一次，不經過佇列：關閉通知、從 `all` 改成 `important`，或在同一個預設組合內提高最低嚴重度、拉長冷卻期或寬限期。這則訊息是來源為 `lcm`、fingerprint 為 `notification-settings` 的事件，寫明操作者與理由；它不會存成 incident。收通知的人因此會知道通知被關掉了。稽核項目 `security.settings.notice` 記錄是否每個管道都收下；送出失敗不會重試，也不會還原這次變更。
+- 讓 LCM 通知變少的變更，會直接向管道宣告一次，不經過佇列：關閉通知、從 `all` 改成 `important`，或在同一個預設組合內提高最低嚴重度、拉長冷卻期或寬限期，或拉長稽核變更兩波之間的安靜時間。這則訊息是來源為 `lcm`、fingerprint 為 `notification-settings` 的事件，寫明操作者與理由；它不會存成 incident。收通知的人因此會知道通知被關掉了。稽核項目 `security.settings.notice` 記錄是否每個管道都收下；送出失敗不會重試，也不會還原這次變更。
 - 對已經投遞過的 incident，恢復更新仍然符合資格，即使低於最低的觸發嚴重度。
 - collector 提供的 fingerprint 無法繞過嚴重度篩選。
 - 目的地與憑證無法透過主控台編輯或讀取。

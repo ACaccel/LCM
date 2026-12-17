@@ -499,7 +499,7 @@ How programs and outside systems reach LCM, in up to five parts.
 Where LCM sends notifications. The settings are global, so they are here and not in *Security*. *Security incident notifications* and *Change history* are two cards side by side; editing happens in a dialog that asks for a reason.
 
 - *Channels*: the configured channels by name, with a link to [notification channels](security.md#notification-channels); without one, incidents are still recorded and shown. Destinations and keys are set in LCM's environment file and secrets on the host; the console cannot change them.
-- *Security notifications*: *Off*, or *On:* followed by its scope. *Change…* opens one dialog with the on/off switch and, while it is on, the scope: *Important incidents only (recommended)* with how long a routine condition must last (60 to 86400 seconds), or *All incidents* with the cooldown and the minimum level.
+- *Security notifications*: *Off*, or *On:* followed by its scope. *Change…* opens one dialog with the on/off switch and, while it is on, the scope: *Important incidents only (recommended)* with how long a routine condition must last (60 to 86400 seconds), or *All incidents* with the cooldown and the minimum level. Below the scope, the quiet time after which a further audited change counts as a new burst (300 to 86400 seconds).
 - *Delivery queue*: what waits, failed, was dropped or given up.
 - *Test notification*: *Send test…* opens a dialog with a reason; the result is shown in words, such as *Delivered and marked resolved*, and *Check result* asks again.
 
