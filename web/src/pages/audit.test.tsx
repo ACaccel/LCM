@@ -27,6 +27,8 @@ interface Served {
   tab: URL[];
   /** The read that counts the hidden system entries. */
   hidden: URL[];
+  /** The read that counts what LCM and its policies did on their own. */
+  automatic: URL[];
   /** Reads of one entry by cursor. */
   lone: URL[];
   router: ReturnType<typeof createMemoryRouter>;
@@ -34,7 +36,7 @@ interface Served {
 
 /** Serves the audit endpoint: a first page, an optional second page behind `before=9`, system entries for the hidden count. */
 function setup(initial = "/history/audit", first?: AuditEntry[], hiddenEntries: AuditEntry[] = [system(100), system(99)], range: TimeRange = { id: "custom" }): Served {
-  const served: Served = { tab: [], hidden: [], lone: [], router: undefined as never };
+  const served: Served = { tab: [], hidden: [], automatic: [], lone: [], router: undefined as never };
   vi.stubGlobal("fetch", async (req: Request) => {
     const url = new URL(req.url);
     if (url.pathname !== "/api/v1/audit") return jsonResponse({ error: { code: "not_found", message: url.pathname, details: {} } }, 404);
@@ -47,6 +49,10 @@ function setup(initial = "/history/audit", first?: AuditEntry[], hiddenEntries: 
     if (url.searchParams.get("action") === "security" && limit === "1000") {
       served.hidden.push(url);
       return jsonResponse({ items: hiddenEntries, nextBefore: null });
+    }
+    if (url.searchParams.get("actorKind") === "system" && limit === "1000") {
+      served.automatic.push(url);
+      return jsonResponse({ items: [system(98, { action: "service.deploy", target: "web" })], nextBefore: null });
     }
     served.tab.push(url);
     if (first && !url.searchParams.has("before")) return jsonResponse({ items: first, nextBefore: null });
@@ -125,13 +131,41 @@ describe("audit table", () => {
   it("says nothing matched, and that system entries are hidden", async () => {
     setup("/history/audit", []);
     expect(await screen.findByText(s.audit.empty)).toBeTruthy();
-    expect(await screen.findByText(s.audit.emptyHidden)).toBeTruthy();
+    // What LCM did on its own is one click away even when nobody did anything.
+    expect(await screen.findByText(s.audit.emptyAuto)).toBeTruthy();
+    expect(await screen.findByRole("button", { name: s.audit.hiddenAuto("1") })).toBeTruthy();
+  });
+});
+
+describe("automatic work", () => {
+  it("is left out as the tab opens, counted in one folded line, and shown from it", async () => {
+    const r = setup();
+    await screen.findByText(actionLabel("service.restart"));
+    expect(r.tab[0]!.searchParams.getAll("actorKind")).toEqual(["user", "ai", "token"]);
+    expect(r.automatic[0]!.searchParams.getAll("excludeAction")).toHaveLength(4);
+    // The scheduled collection is a fold within the automatic work, not beside it.
+    expect(screen.queryByRole("button", { name: s.audit.hidden("2") })).toBeNull();
+    await userEvent.click(await screen.findByRole("button", { name: s.audit.hiddenAuto("1") }));
+    expect(params(r).get("auto")).toBe("1");
+    await waitFor(() => expect(r.tab.at(-1)?.searchParams.has("actorKind")).toBe(false));
+    expect(await screen.findByRole("button", { name: s.audit.hidden("2") })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: s.audit.hideAuto }));
+    expect(params(r).has("auto")).toBe(false);
+  });
+
+  it("is not left out when a filter, an automatic actor's chip or an open entry asks for it", async () => {
+    for (const path of ["/history/audit?target=web", "/history/audit?class=system", "/history/audit?class=flow", "/history/audit?entry=10"]) {
+      const r = setup(path);
+      await waitFor(() => expect(r.tab.length).toBeGreaterThan(0));
+      expect(r.tab[0]!.searchParams.has("actorKind")).toBe(false);
+      cleanup();
+    }
   });
 });
 
 describe("system routine work", () => {
   it("is left out by the server's excludeAction and counted in one folded line", async () => {
-    const r = setup();
+    const r = setup("/history/audit?auto=1");
     await screen.findByText(actionLabel("service.restart"));
     expect(r.tab[0]!.searchParams.getAll("excludeAction")).toEqual(["security.ingest", "security.observe", "security.traffic", "security.prune"]);
     expect(r.tab[0]!.searchParams.has("routine")).toBe(false);
@@ -139,7 +173,7 @@ describe("system routine work", () => {
   });
 
   it("is shown from the folded line, with identical consecutive entries folded into a counted row", async () => {
-    const r = setup("/history/audit", [
+    const r = setup("/history/audit?auto=1", [
       system(5, { time: "2026-11-01T12:00:00Z" }),
       system(4, { time: "2026-11-01T11:00:00Z" }),
       system(3, { time: "2026-11-01T10:00:00Z" }),

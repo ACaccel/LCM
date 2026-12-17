@@ -57,7 +57,7 @@ export const qk = {
   alerts: (resource?: string) => ["alerts", resource ?? ""] as const,
   /** Under the alerts prefix, so alert events refresh it. */
   alertList: (f: AlertFilter) => ["alerts", "list", f.state ?? "firing", f.resource ?? ""] as const,
-  audit: (f: AuditFilter) => ["audit", f.from ?? "", f.to ?? "", f.actor ?? "", f.action ?? "", f.target ?? "", f.excludeActions ?? [], f.limit ?? 0] as const,
+  audit: (f: AuditFilter) => ["audit", f.from ?? "", f.to ?? "", f.actor ?? "", f.action ?? "", f.target ?? "", f.actorKinds ?? [], f.excludeActions ?? [], f.limit ?? 0] as const,
   tokens: () => ["tokens"] as const,
   secrets: () => ["secrets"] as const,
   sessions: () => ["sessions"] as const,
@@ -97,6 +97,8 @@ export interface AuditFilter {
   action?: string;
   /** Exactly this target, such as a resource name. */
   target?: string;
+  /** Only actors of these kinds; a policy run acts as `system`. */
+  actorKinds?: readonly ("user" | "ai" | "token" | "system")[];
   /** Actions to leave out, each matched exactly. */
   excludeActions?: readonly string[];
   /** The most entries one page holds; the server's default when unset. */
@@ -387,6 +389,7 @@ export const auditQuery = (f: AuditFilter = {}) =>
               actor: f.actor || undefined,
               action: f.action || undefined,
               target: f.target || undefined,
+              actorKind: f.actorKinds?.length ? [...f.actorKinds] : undefined,
               excludeAction: f.excludeActions?.length ? [...f.excludeActions] : undefined,
             },
           },

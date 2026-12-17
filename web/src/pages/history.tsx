@@ -6,7 +6,7 @@ import { RangeSwitch, rangeSearch, useTimeRange } from "../components/range-swit
 import type { TimeRange } from "../components/range-switch";
 import { Tabs } from "../components/tabs";
 import { s } from "../strings";
-import { SYSTEM_ACTIONS, AuditTab } from "./audit";
+import { MANUAL_KINDS, SYSTEM_ACTIONS, AuditTab } from "./audit";
 import { ActivityTab } from "./timeline";
 import "../styles/history.css";
 
@@ -18,8 +18,8 @@ const COUNT_LIMIT = { activity: 500, audit: 1000 } as const;
 
 /**
  * How many activity and audit entries the range holds, for the sentence under
- * the title. Both are read once with the widest page; the audit count leaves
- * out the system routine work like the tab does. Not under the `timeline`
+ * the title. Both are read once with the widest page; the audit count is of
+ * what people and API tokens did, like the tab as it opens. Not under the `timeline`
  * query prefix, whose caches the live stream edits page by page.
  */
 function useCounts(range: TimeRange): { activity: string | null; audit: string | null } {
@@ -33,7 +33,7 @@ function useCounts(range: TimeRange): { activity: string | null; audit: string |
   const audit = useQuery({
     queryKey: ["history-count", "audit", range.from ?? "", range.to ?? ""],
     queryFn: async () => {
-      const page = await unwrap(client.GET("/audit", { params: { query: { limit: COUNT_LIMIT.audit, from: range.from, to: range.to, excludeAction: [...SYSTEM_ACTIONS] } } }));
+      const page = await unwrap(client.GET("/audit", { params: { query: { limit: COUNT_LIMIT.audit, from: range.from, to: range.to, actorKind: [...MANUAL_KINDS], excludeAction: [...SYSTEM_ACTIONS] } } }));
       return { n: page.items.length, more: page.nextBefore !== null };
     },
   });

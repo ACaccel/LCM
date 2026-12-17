@@ -157,6 +157,7 @@ Resource、Policy 與 Module 文件（`lcm/v2`）以 YAML（`application/yaml`�
 |---|---|
 | `from`, `to` | 時間範圍（`from` 必須早於 `to`）。 |
 | `actor` | Actor 名稱。 |
+| `actorKind` | 只列出這些種類的操作者（`user`、`ai`、`token`、`system`），可重複或以逗號分隔。policy 的 run 以 `system` 身分行動。 |
 | `action` | 確切的動作，或以點分隔的前綴，例如 `service`。 |
 | `target` | 確切的目標，例如資源名稱。 |
 | `routine` | `false` 會略過資安元件的例行條目（`security.ingest`、`security.observe`、`security.traffic`、`security.prune`）；預設 `true`。 |

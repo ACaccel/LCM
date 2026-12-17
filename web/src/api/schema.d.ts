@@ -5403,6 +5403,8 @@ export interface operations {
                 to?: string;
                 /** @description Only entries of the actor with this name. */
                 actor?: string;
+                /** @description Only entries whose actor is of one of these kinds, repeated or comma separated. A policy run acts as `system`. */
+                actorKind?: ("user" | "ai" | "token" | "system")[];
                 /** @description Only this action, or every action under a dotted prefix (`service` matches `service.deploy`). */
                 action?: string;
                 /** @description Only entries whose target is exactly this, such as a resource name. */

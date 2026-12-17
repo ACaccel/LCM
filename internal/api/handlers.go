@@ -340,11 +340,22 @@ func (s *Server) handleListAudit(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var kinds []auth.Kind
+	for _, kind := range listParam(r, "actorKind") {
+		switch k := auth.Kind(kind); k {
+		case auth.KindUser, auth.KindAI, auth.KindToken, auth.KindSystem:
+			kinds = append(kinds, k)
+		default:
+			writeError(w, http.StatusBadRequest, codeBadRequest, "actorKind must be user, ai, token or system", map[string]any{"param": "actorKind"})
+			return
+		}
+	}
 	limit := int(limit64)
 	q := r.URL.Query()
 	entries, err := s.audit.Search(r.Context(), audit.Query{
 		Limit: limit, Before: before, From: from, To: to,
 		Actor: q.Get("actor"), Action: q.Get("action"), Target: q.Get("target"),
+		ActorKinds:     kinds,
 		ExcludeRoutine: !routine,
 		ExcludeActions: listParam(r, "excludeAction"),
 	})

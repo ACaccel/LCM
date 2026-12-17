@@ -459,7 +459,9 @@ The audit log answers who did what: people, policies, API tokens and LCM itself.
 
 Chips by actor kind, a search box and a filter for actor, action (a prefix is allowed, such as `service`) and target narrow the list. An entry opens in a drawer with *Open target* and the raw action code.
 
-Automatic system tasks (the security component's scheduled collection and housekeeping) are hidden by default; a line says how many, and one click shows them. Consecutive identical entries of a system actor fold into one row with a count and the time range, whatever their targets; the count opens the entries behind the row. A target that has a page links to it: a resource, a policy, a run or an incident (the incident opens in its drawer). Entries are never edited and never contain passwords or tokens.
+The tab opens on what people and API tokens did. What LCM and its policies did on their own (automatic deployments, backups, notifications) is hidden behind a line that says how many entries there are; one click shows them. Within them, the security component's scheduled collection and housekeeping stays behind a second such line. A filter on actor, action or target, the *Policy* or *System* chip and a link to one entry show automatic entries without that click. The count under the page title is of the entries by people and API tokens.
+
+Consecutive identical entries of a system actor fold into one row with a count and the time range, whatever their targets; the count opens the entries behind the row. A target that has a page links to it: a resource, a policy, a run or an incident (the incident opens in its drawer). Entries are never edited and never contain passwords or tokens.
 
 ## Settings
 

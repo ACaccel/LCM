@@ -157,6 +157,7 @@ Filter with the query parameters `resource`, `resourceId`, `policy`, `run` and `
 |---|---|
 | `from`, `to` | Time range (`from` must be before `to`). |
 | `actor` | The actor name. |
+| `actorKind` | Only actors of these kinds (`user`, `ai`, `token`, `system`), repeated or comma separated. A policy run acts as `system`. |
 | `action` | The exact action, or a dotted prefix such as `service`. |
 | `target` | The exact target, such as a resource name. |
 | `routine` | `false` leaves out the security component's routine entries (`security.ingest`, `security.observe`, `security.traffic`, `security.prune`); default `true`. |

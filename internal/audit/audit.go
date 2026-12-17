@@ -171,6 +171,10 @@ type Query struct {
 	From, To time.Time
 	// Actor matches the actor's name exactly.
 	Actor string
+	// ActorKinds keeps only entries whose actor is of one of these kinds,
+	// which is how a reader separates what people did from what LCM and
+	// its policies did on their own.
+	ActorKinds []auth.Kind
 	// Action matches an action exactly or as a dotted prefix, so "service"
 	// selects "service.deploy" and "service.stop".
 	Action string
@@ -261,6 +265,12 @@ func (q Query) sql() (string, []any) {
 	if q.Actor != "" {
 		where = append(where, `actor_name = ?`)
 		args = append(args, q.Actor)
+	}
+	if len(q.ActorKinds) > 0 {
+		where = append(where, `actor_kind IN (`+strings.Repeat("?, ", len(q.ActorKinds)-1)+`?)`)
+		for _, kind := range q.ActorKinds {
+			args = append(args, string(kind))
+		}
 	}
 	if q.Action != "" {
 		// The range [action, action + "/") holds the action and every

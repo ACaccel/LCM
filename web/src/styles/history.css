@@ -126,6 +126,10 @@
   cursor: pointer;
 }
 
+.hist-fold:first-child {
+  border-top: 0;
+}
+
 .hist-fold::before {
   content: "▸ ";
 }

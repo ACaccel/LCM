@@ -97,6 +97,16 @@ func TestAuditFilters(t *testing.T) {
 			t.Errorf("excludeAction kept %v", e)
 		}
 	}
+	people := list("?actorKind=user,token&actorKind=ai")
+	for _, e := range people {
+		if kind := e["actor"].(map[string]any)["kind"]; kind == "system" {
+			t.Errorf("actorKind kept %v", e)
+		}
+	}
+	if own := list("?actorKind=system"); len(people) == 0 || len(people)+len(own) != len(all) {
+		t.Errorf("actorKind split %d entries into %d and %d", len(all), len(people), len(own))
+	}
+	x.call("GET", v1+"/audit?actorKind=robot", nil).wantError(http.StatusBadRequest, "bad_request")
 	x.call("GET", v1+"/audit?routine=maybe", nil).wantError(http.StatusBadRequest, "bad_request")
 	x.call("GET", v1+"/audit?from=yesterday", nil).wantError(http.StatusBadRequest, "bad_request")
 	x.call("GET", v1+"/audit?from=2026-03-02T00:00:00Z&to=2026-03-01T00:00:00Z", nil).wantError(http.StatusBadRequest, "bad_request")

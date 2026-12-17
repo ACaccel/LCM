@@ -27,6 +27,9 @@ export function actionLabel(action: string): string {
 export const SYSTEM_ACTIONS: readonly string[] = ["security.ingest", "security.observe", "security.traffic", "security.prune"];
 const SYSTEM_SET: ReadonlySet<string> = new Set(SYSTEM_ACTIONS);
 
+/** The actor kinds of people and of what acts for them; LCM and its policy runs act as `system`. */
+export const MANUAL_KINDS = ["user", "ai", "token"] as const;
+
 /** Who acted, as the console groups it: a person, a policy run, an API token or LCM itself. */
 export type ActorClass = "user" | "flow" | "token" | "system";
 
@@ -312,12 +315,14 @@ const MIN_ROWS = 20;
 
 /**
  * The audit log: who did what to which object, in the shared time range,
- * grouped by day. Actor, action and target are filtered by the server; the
- * automatic work of LCM's own components is left out by the server and shown
- * as one folded line, and folds into counted rows when it is shown. The
- * applied filters are in the URL (`class` and `q` for the chips and search,
- * `actor`, `action`, `target` for the popover, `routine=1`, `entry` for the
- * open record).
+ * grouped by day. It opens on what people and API tokens did: what LCM and
+ * its policies did on their own is left out by the server and shown as one
+ * folded line, and within it the scheduled collection as a second one;
+ * shown entries fold into counted rows. A filter of the popover, an open
+ * entry or the chip of an automatic actor lifts the restriction, so a link
+ * to an entry always finds it. The applied filters are in the URL (`class`
+ * and `q` for the chips and search, `actor`, `action`, `target` for the
+ * popover, `auto=1`, `routine=1`, `entry` for the open record).
  */
 export function AuditTab({ range }: { range: TimeRange }) {
   const [params, setParams] = useSearchParams();
@@ -329,20 +334,33 @@ export function AuditTab({ range }: { range: TimeRange }) {
   const rawClass = params.get("class") ?? "";
   const chip: ActorClass | "all" = (CLASSES as readonly string[]).includes(rawClass) ? (rawClass as ActorClass) : "all";
   const text = params.get("q") ?? "";
-  const system = params.get("routine") === "1";
+  const auto = params.get("auto") === "1";
+  const active = applied.actor !== "" || applied.action !== "" || applied.target !== "";
+  const manualOnly = !auto && !active && chip !== "flow" && chip !== "system" && !params.has("entry");
+  const system = params.get("routine") === "1" && !manualOnly;
   const filter: AuditFilter = {
     from: range.from,
     to: range.to,
     actor: applied.actor || undefined,
     action: applied.action || undefined,
     target: applied.target || undefined,
+    actorKinds: manualOnly ? MANUAL_KINDS : undefined,
     excludeActions: system ? undefined : SYSTEM_ACTIONS,
   };
   const q = useInfiniteQuery(auditQuery(filter));
+  // What LCM and its policies did on their own, counted from one wide read.
+  const automatic = useQuery({
+    queryKey: ["audit-automatic", range.from ?? "", range.to ?? ""],
+    enabled: manualOnly,
+    queryFn: async () => {
+      const page = await unwrap(client.GET("/audit", { params: { query: { limit: 1000, actorKind: ["system"], excludeAction: [...SYSTEM_ACTIONS], from: range.from, to: range.to } } }));
+      return { n: page.items.length, more: page.nextBefore !== null };
+    },
+  });
   // The hidden entries are counted from one wide read of the security actions.
   const hidden = useQuery({
     queryKey: ["audit-hidden", range.from ?? "", range.to ?? "", applied.actor, applied.target],
-    enabled: !applied.action || applied.action.startsWith("security"),
+    enabled: !manualOnly && (!applied.action || applied.action.startsWith("security")),
     queryFn: async () => {
       const page = await unwrap(
         client.GET("/audit", { params: { query: { limit: 1000, action: "security", from: range.from, to: range.to, actor: applied.actor || undefined, target: applied.target || undefined } } }),
@@ -365,7 +383,6 @@ export function AuditTab({ range }: { range: TimeRange }) {
     }
     return out;
   }, [rows]);
-  const active = applied.actor !== "" || applied.action !== "" || applied.target !== "";
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = q;
   const pages = q.data?.pages.length ?? 0;
   const narrowed = chip !== "all" || text.trim() !== "";
@@ -422,7 +439,36 @@ export function AuditTab({ range }: { range: TimeRange }) {
   };
 
   const classChips = [{ value: "all" as const, label: s.common.all }, ...CLASSES.map((c) => ({ value: c, label: s.audit.kinds[c]! }))];
-  const hiddenCount = hidden.data ? (hidden.data.more ? `${hidden.data.n}+` : String(hidden.data.n)) : null;
+  const counted = (data: { n: number; more: boolean } | undefined) => (data ? (data.more ? `${data.n}+` : String(data.n)) : null);
+  const hiddenCount = manualOnly ? null : counted(hidden.data);
+  const autoCount = manualOnly ? counted(automatic.data) : null;
+  // The folded lines: automatic work first, and once it is shown the scheduled collection within it.
+  const folds = (
+    <>
+      {((autoCount !== null && autoCount !== "0") || auto) && (
+        <button
+          type="button"
+          className="hist-fold"
+          aria-expanded={auto}
+          onClick={() =>
+            update((next) => {
+              if (auto) {
+                next.delete("auto");
+                next.delete("routine");
+              } else next.set("auto", "1");
+            })
+          }
+        >
+          {auto ? s.audit.hideAuto : s.audit.hiddenAuto(autoCount ?? "0")}
+        </button>
+      )}
+      {hiddenCount !== null && hiddenCount !== "0" && !applied.action && (
+        <button type="button" className="hist-fold" aria-expanded={system} onClick={() => setValue("routine", system ? "" : "1")}>
+          {system ? s.audit.hideRoutine : s.audit.hidden(hiddenCount)}
+        </button>
+      )}
+    </>
+  );
 
   return (
     <>
@@ -467,7 +513,13 @@ export function AuditTab({ range }: { range: TimeRange }) {
       {q.isPending && <Spinner />}
       <ErrorBox error={q.error} onRetry={() => void q.refetch()} />
       {q.data && rows.length === 0 && !hasNextPage && (
-        <EmptyState title={s.audit.empty} hint={!system && hiddenCount !== null && hiddenCount !== "0" ? s.audit.emptyHidden : undefined} />
+        <>
+          <EmptyState
+            title={s.audit.empty}
+            hint={autoCount !== null && autoCount !== "0" ? s.audit.emptyAuto : !system && hiddenCount !== null && hiddenCount !== "0" ? s.audit.emptyHidden : undefined}
+          />
+          <Card flush>{folds}</Card>
+        </>
       )}
       {rows.length > 0 && (
         <Card flush>
@@ -492,11 +544,7 @@ export function AuditTab({ range }: { range: TimeRange }) {
               </tbody>
             ))}
           </table>
-          {hiddenCount !== null && hiddenCount !== "0" && !applied.action && (
-            <button type="button" className="hist-fold" aria-expanded={system} onClick={() => setValue("routine", system ? "" : "1")}>
-              {system ? s.audit.hideRoutine : s.audit.hidden(hiddenCount)}
-            </button>
-          )}
+          {folds}
         </Card>
       )}
       {hasNextPage && (

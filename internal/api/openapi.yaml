@@ -389,6 +389,12 @@ paths:
           in: query
           description: Only entries of the actor with this name.
           schema: { type: string }
+        - name: actorKind
+          in: query
+          description: Only entries whose actor is of one of these kinds, repeated or comma separated. A policy run acts as `system`.
+          schema: { type: array, items: { type: string, enum: [user, ai, token, system] } }
+          style: form
+          explode: true
         - name: action
           in: query
           description: Only this action, or every action under a dotted prefix (`service` matches `service.deploy`).
