@@ -166,7 +166,7 @@ type Security struct {
 }
 
 // SecurityWatchCategories are the categories Security.Watch may extend.
-var SecurityWatchCategories = []string{"accounts", "ssh", "sudoers", "cron", "systemd", "deploy", "nginx"}
+var SecurityWatchCategories = []string{"accounts", "ssh", "sudoers", "cron", "systemd", "deploy", "nginx", "auth", "packages", "login", "firewall", "code"}
 
 // maxSecurityWatch bounds the extra paths of one category.
 const maxSecurityWatch = 32

@@ -198,6 +198,7 @@ The daily check explains each difference from the baseline before it reports ([h
 - A writer records what is at the path after its own change, never what a caller asked for, and only inside the watched scope.
 - A record that cannot be written is skipped. The path then stays unexplained and is reported for review.
 - The check accepts a record only when its file name matches its `path` and the scanned entry equals it in type, owner, mode and content.
+- The directory is `root:workstation-security` 0750 and each record 0644, so the collector can read `path` and `at`. It reports an audited change as `origin=recorded` when records cover every path of that minute's changes within two minutes ([security](../../docs/security.md#origin-of-audited-changes)); it never reads the recorded files themselves.
 
 A run that accepts a baseline writes `/var/lib/workstation-security/acceptances/<run ID>.json` with the digests of the previous and the new baseline and every accepted entry (`path`, `change`, `source`). The latest 400 are kept.
 

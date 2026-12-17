@@ -2427,12 +2427,20 @@ const sec = {
       machine: "機器",
       service: "服務",
       count: "次數",
-      source: "來源",
+      source: "偵測來源",
+      explainedBy: "解釋來源",
       first: "首次發生",
       last: "最近發生",
       delivery: "通知送出",
       ended: "結束時間",
     },
+    explainedBy: {
+      helper: "LCM 部署輔助程式所做（依程序歸因）",
+      records: "LCM root 端工具的寫入紀錄",
+      package: "系統套件管理程式（dpkg）所做",
+      recordsAndPackages: "LCM 寫入紀錄與套件資料庫",
+      nothing: "無，需要人工確認",
+    } as Record<string, string>,
     countValue: (n: number) => (n === 1 ? "1 次" : `${n} 次`),
     handlingLabel: "處置方式",
     options: {
@@ -2466,6 +2474,7 @@ const sec = {
     kinds: {
       auditChange: "稽核紀錄看到帳號、SSH、sudo、排程、systemd 或網站設定等敏感設定被修改。若不是你或你授權的人做的，要查出是誰改的；否則確認即可。",
       auditLcm: "LCM 部署時修改了系統設定，屬於預期內的變更，只記錄，不需要處理。",
+      auditRecorded: "LCM 的主機工具修改了受監看的檔案，每個被改的路徑都留有寫入紀錄。屬於預期內的變更，只記錄，不需要處理；下一次完整性檢查會比對內容與紀錄是否相符。",
       aideChanged: "受保護的檔案和基準不同，而且不是 LCM 部署或套件更新造成的。請確認是不是你改的；是的話確認並在主機上接受新基準，不是的話要調查。",
       aideError: "檔案完整性檢查沒有跑成功，變更可能沒被發現。請在主機上查看 AIDE 報告，並再執行一次檢查。",
       aideBaselineMissing: "還沒有可比對的基準。確認檔案目前沒問題後，到機器的「資安」分頁要求建立基準。",
@@ -2891,7 +2900,7 @@ const checkStatus: Record<string, string> = { up: s.checks.up, down: s.checks.do
  * Server messages by code (see lib/messages.ts). A code missing here shows
  * the server's English text; parameters keep the server's values.
  */
-const changeCategory: Record<string, string> = { accounts: "帳號檔案", ssh: "ssh 設定", sudoers: "sudo 權限設定", cron: "排程（cron）", systemd: "systemd 設定", deploy: "部署目錄", nginx: "Nginx 設定", probe: "測試用 probe" };
+const changeCategory: Record<string, string> = { accounts: "帳號檔案", ssh: "ssh 設定", sudoers: "sudo 權限設定", cron: "排程（cron）", systemd: "systemd 設定", deploy: "部署目錄", nginx: "Nginx 設定", auth: "登入驗證與函式庫載入設定", packages: "套件來源設定", login: "登入腳本", firewall: "防火牆固定規則", code: "服務程式目錄", probe: "測試用 probe" };
 const routeName = (p: Params) => (p.service ? `${p.service} 的 ${p.route}` : p.route);
 const msg: Record<string, (p: Params) => string> = {
   "onboard.host.unreadable": (p) => `無法讀取主機設定：${p.reason}`,
@@ -3068,8 +3077,9 @@ const msg: Record<string, (p: Params) => string> = {
   "attention.runFailed": (p) => `${p.policy} 最近一次執行失敗`,
   "attention.backupStale": () => "LCM 自身資料庫已超過 48 小時沒有成功的備份",
   "attention.alert": (p) => (p.resource ? `${p.resource} 的告警 ${p.alert} 觸發中` : `告警 ${p.alert} 觸發中`),
-  "security.change": (p) => `${label(changeCategory, p.category)}被修改`,
-  "security.changeByLcm": (p) => `LCM 部署時修改了${label(changeCategory, p.category)}`,
+  "security.change": (p) => `${label(changeCategory, p.category)}被修改（auditd）`,
+  "security.changeRecorded": (p) => `LCM 的主機工具修改了${label(changeCategory, p.category)}（auditd）`,
+  "security.changeByLcm": (p) => `LCM 部署時修改了${label(changeCategory, p.category)}（auditd）`,
   "security.changeDetail": (p) =>
     `${p.loginUid === "unset" ? "由系統程序" : `由登入帳號 UID ${p.loginUid}`}${p.effectiveUid === "0" ? "以 root 權限" : ""}修改，${p.records} 筆紀錄${p.result === "no" ? "，操作未成功" : ""}`,
   "security.aideChanged": () => "檔案完整性有變更（AIDE）",

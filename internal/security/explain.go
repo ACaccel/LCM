@@ -13,8 +13,13 @@ var watched = map[string]string{
 	"sudoers":  "The sudo rules (/etc/sudoers, /etc/sudoers.d)",
 	"cron":     "Scheduled jobs (/etc/crontab, /etc/cron.*, user crontabs)",
 	"systemd":  "systemd units (/etc/systemd)",
-	"deploy":   "LCM's program, host configuration or a service's deploy directory",
+	"deploy":   "LCM's program, host configuration or a service's configuration directory",
 	"nginx":    "The Nginx configuration (/etc/nginx)",
+	"auth":     "Login rules and the library loader (/etc/pam.d, /etc/security, /etc/ld.so.*)",
+	"packages": "Package sources and package manager settings (/etc/apt)",
+	"login":    "Login scripts (/etc/profile, /etc/environment, shell startup files)",
+	"firewall": "The firewall's fixed rules (/etc/ufw)",
+	"code":     "A deployed service's release directory (/opt/<service>)",
 	"probe":    "The audit test file",
 }
 
@@ -104,6 +109,58 @@ type Notice struct {
 
 const noAction = "No action needed."
 
+// detectors names the monitoring layer behind each incident source, so that
+// a reader can tell which tool saw something.
+var detectors = map[string]string{
+	"auditd":    "auditd (kernel audit log, at the time of the change)",
+	"aide":      "AIDE (daily file integrity check)",
+	"nginx":     "Nginx access log",
+	"collector": "LCM security collector (its own health)",
+	"machine":   "LCM machine observation",
+	"service":   "LCM service health checks",
+	"lcm":       "LCM server",
+}
+
+// Detector returns the monitoring layer that reported an incident.
+func Detector(i Incident) string {
+	if d, ok := detectors[i.Source]; ok {
+		return d
+	}
+	return i.Source
+}
+
+// ExplainedBy returns what accounts for a change that auditd or AIDE
+// reported, "Nothing" when nothing does, and "" for incidents that are not
+// about a change.
+func ExplainedBy(i Incident) string {
+	switch i.Source {
+	case "auditd":
+		m := changeFingerprint.FindStringSubmatch(i.Fingerprint)
+		switch {
+		case m == nil || m[1] == "probe":
+			return ""
+		case m[2] == ":lcm":
+			return "LCM's deploy helper made the change (process attribution)"
+		case m[2] == ":recorded":
+			return "Write records of LCM's root programs"
+		case strings.Contains(i.Summary, "origin=package,"):
+			return "The system package manager (dpkg) made the change"
+		}
+		return "Nothing"
+	case "aide":
+		r := aideResult.FindStringSubmatch(i.Summary)
+		switch {
+		case r == nil:
+			return ""
+		case r[1] == "accepted" || r[1] == "explained":
+			return "Write records of LCM's root programs and the package database"
+		case r[1] == "changed":
+			return "Nothing"
+		}
+	}
+	return ""
+}
+
 // Describe returns the notice of an incident in its current state.
 func Describe(i Incident) Notice {
 	n := describe(i)
@@ -180,7 +237,7 @@ func describe(i Incident) Notice {
 
 // unexplained are the categories whose change asks for action now unless
 // the package manager took part: nothing else changes them routinely.
-var unexplained = map[string]bool{"accounts": true, "ssh": true, "sudoers": true, "cron": true}
+var unexplained = map[string]bool{"accounts": true, "ssh": true, "sudoers": true, "cron": true, "auth": true}
 
 func describeChange(i Incident) Notice {
 	m := changeFingerprint.FindStringSubmatch(i.Fingerprint)
@@ -198,6 +255,10 @@ func describeChange(i Incident) Notice {
 	records := f["records"] + " audit records"
 	if f["records"] == "1" {
 		records = "1 audit record"
+	}
+	if m[2] == ":recorded" {
+		return Notice{LevelInfo, subject + " changed, and each changed path has a write record of one of LCM's root programs from that time (" + records + " in one minute).",
+			noAction + " This is LCM's own work; the next integrity check compares the content with the records."}
 	}
 	if m[2] != "" {
 		return Notice{LevelInfo, subject + " changed while LCM's deploy helper was deploying (" + records + " in one minute).",

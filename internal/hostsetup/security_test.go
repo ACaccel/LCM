@@ -131,8 +131,12 @@ func TestSecurityInputWatchesGrantedServices(t *testing.T) {
 	if !slices.Equal(in.Services, []string{"docs", "site", "web"}) {
 		t.Errorf("services = %v", in.Services)
 	}
-	if want := []string{"/etc/site", "/etc/web", "/opt/extra", "/opt/site", "/opt/web"}; !slices.Equal(in.Watch["deploy"], want) {
+	if want := []string{"/etc/site", "/etc/web", "/opt/extra", "/opt/web"}; !slices.Equal(in.Watch["deploy"], want) {
 		t.Errorf("deploy watches = %v, want %v", in.Watch["deploy"], want)
+	}
+	// Release directories are audited as code and never part of the baseline.
+	if want := []string{"/opt/site", "/opt/web"}; !slices.Equal(in.Watch["code"], want) {
+		t.Errorf("code watches = %v, want %v", in.Watch["code"], want)
 	}
 	if want := []string{"/opt/site", "/opt/web"}; !slices.Equal(in.AIDEIgnore, want) {
 		t.Errorf("AIDE exclusions = %v, want %v", in.AIDEIgnore, want)

@@ -541,7 +541,7 @@ The console's host controls (incident handling, notification settings, host chec
 
 - `machineId` is the registered Machine the collector reports for. `lcm host init` sets it with `--security-machine-id`.
 - Watched paths are fixed categories plus `watch` (at most 32 absolute paths per category). Paths that do not exist are skipped and reported. Hosts where projects still deploy with their own root tooling must list those directories in `watch.deploy`, or they stop being watched.
-- Audit watches record writes and attribute changes. AIDE checks the same paths plus `sudo`, `sshd`, `nginx`, the Python binary and the component's programs.
+- Audit watches record writes and attribute changes. AIDE checks the same paths except the `code` category, plus `sudo`, `sshd`, `nginx`, the Python binary, the component's programs and `/etc/ld.so.preload` even while it does not exist.
 - A change to the integrity scope itself (a new grant, a new `watch` path) adds files that nothing explains, so the next AIDE check reports them until the baseline is reviewed and accepted locally.
 - `acceptExplained` (default `true`) lets the check accept a new baseline by itself when every difference is explained; see [AIDE baseline](#aide-baseline).
 
@@ -552,8 +552,13 @@ The console's host controls (incident handling, notification settings, host chec
 | `sudoers` | `/etc/sudoers`, `/etc/sudoers.d` |
 | `cron` | `/etc/crontab`, `/etc/cron.*`, `/var/spool/cron/crontabs` |
 | `systemd` | `/etc/systemd/system`, `/etc/systemd/user`, `~/.config/systemd/user` |
-| `deploy` | `/usr/local/libexec/lcm*`, `/usr/local/bin/lcm`, `/etc/lcm`, and `/opt/<service>`, `/etc/<service>` of every grant in `services` ([Service grants](#service-grants)) except `external` ones |
+| `deploy` | `/usr/local/libexec/lcm*`, `/usr/local/bin/lcm`, `/etc/lcm`, and `/etc/<service>` of every grant in `services` ([Service grants](#service-grants)) except `external` ones |
 | `nginx` | `/etc/nginx` |
+| `auth` | `/etc/pam.d`, `/etc/security`, `/etc/ld.so.preload`, `/etc/ld.so.conf`, `/etc/ld.so.conf.d` |
+| `packages` | `/etc/apt/sources.list`, `/etc/apt/sources.list.d`, `/etc/apt/trusted.gpg`, `/etc/apt/trusted.gpg.d`, `/etc/apt/keyrings`, `/etc/apt/apt.conf.d` |
+| `login` | `/etc/profile`, `/etc/profile.d`, `/etc/environment`, `/etc/bash.bashrc`, and `.bashrc`, `.profile`, `.bash_profile`, `.bash_login` of root and of accounts under `/home` |
+| `firewall` | `/etc/ufw/applications.d` and every file directly in `/etc/ufw` except `user.rules` and `user6.rules`, which ufw rewrites whenever a rule is added or removed (a ban tool does that many times a day) |
+| `code` | `/opt/<service>` of every grant in `services` except `external` ones: audited only, never part of the AIDE baseline, because every deployment rewrites it |
 | `probe` | `/var/lib/workstation-security/audit-probe`: acceptance probe only, not extendable |
 
 - The collector forwards one audit summary per category, login UID, effective UID and result each minute, with the record count, so a deployment writing thousands of watched files does not fill its queue.
@@ -570,7 +575,7 @@ The console's host controls (incident handling, notification settings, host chec
 | `/etc/lcm/security-host/policy.json` | Helper policy: digests of the files the component renders, AIDE schedule, profiles, Nginx thresholds |
 | `/var/lib/lcm-security-host/` | Helper journal and local approval receipts |
 | `/etc/workstation-security/` | `collector.json`, `aide.conf`, `integrity.json` (the watched scope and `acceptExplained`), `ingest-token` (root 0600) |
-| `/var/lib/workstation-security/` | AIDE baseline `aide/aide.db`, reports, collector state, log rotation state, `backups/transactions/`, `expected/` (what LCM's root programs wrote) and `acceptances/` (baselines the check accepted) |
+| `/var/lib/workstation-security/` | AIDE baseline `aide/aide.db`, reports, collector state, log rotation state, `backups/transactions/`, `expected/` (what LCM's root programs wrote, readable by the collector's group) and `acceptances/` (baselines the check accepted) |
 | `/etc/audit/rules.d/50-workstation-security.rules` | Managed watches, keys `wssec_<category>`. Approved optional profiles go to `60-lcm-security-optional.rules` |
 | `/etc/nginx/conf.d/20-workstation-security.conf` | Observation log format and dry-run zones per category |
 | `/etc/nginx/lcm/hooks/<service>/<category>-10-observation.conf` | Dry-run thresholds that ingress locations include |

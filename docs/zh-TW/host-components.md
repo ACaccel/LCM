@@ -541,7 +541,7 @@ Revert 不會等待 `legacyLock`，因此鎖被持有時仍可以退回。下一
 
 - `machineId` 是 collector 回報對象的已註冊 Machine。`lcm host init` 以 `--security-machine-id` 設定它。
 - 監看的路徑是固定的分類加上 `watch`（每個分類最多 32 個絕對路徑）。不存在的路徑會被略過並回報。專案仍以自己的 root 工具部署的主機，必須把那些目錄列在 `watch.deploy`，否則它們就不再被監看。
-- audit watch 記錄寫入與屬性變更。AIDE 檢查相同的路徑，再加上 `sudo`、`sshd`、`nginx`、Python 執行檔與元件的程式。
+- audit watch 記錄寫入與屬性變更。AIDE 檢查相同的路徑（`code` 分類除外），再加上 `sudo`、`sshd`、`nginx`、Python 執行檔、元件的程式，以及 `/etc/ld.so.preload`（即使它還不存在）。
 - 完整性範圍本身有變更（新的授權、新的 `watch` 路徑）時，會多出沒有來源可以解釋的檔案，所以下一次 AIDE 檢查會回報它們，直到在本機審查並接受基準為止。
 - `acceptExplained`（預設 `true`）讓檢查在每一項差異都可解釋時自行接受新基準；見 [AIDE baseline](#aide-baseline)。
 
@@ -552,8 +552,13 @@ Revert 不會等待 `legacyLock`，因此鎖被持有時仍可以退回。下一
 | `sudoers` | `/etc/sudoers`、`/etc/sudoers.d` |
 | `cron` | `/etc/crontab`、`/etc/cron.*`、`/var/spool/cron/crontabs` |
 | `systemd` | `/etc/systemd/system`、`/etc/systemd/user`、`~/.config/systemd/user` |
-| `deploy` | `/usr/local/libexec/lcm*`、`/usr/local/bin/lcm`、`/etc/lcm`，以及 `services` 中每個授權的 `/opt/<service>`、`/etc/<service>`（[Service grants](#service-grants)），`external` 的除外 |
+| `deploy` | `/usr/local/libexec/lcm*`、`/usr/local/bin/lcm`、`/etc/lcm`，以及 `services` 中每個授權的 `/etc/<service>`（[Service grants](#service-grants)），`external` 的除外 |
 | `nginx` | `/etc/nginx` |
+| `auth` | `/etc/pam.d`、`/etc/security`、`/etc/ld.so.preload`、`/etc/ld.so.conf`、`/etc/ld.so.conf.d` |
+| `packages` | `/etc/apt/sources.list`、`/etc/apt/sources.list.d`、`/etc/apt/trusted.gpg`、`/etc/apt/trusted.gpg.d`、`/etc/apt/keyrings`、`/etc/apt/apt.conf.d` |
+| `login` | `/etc/profile`、`/etc/profile.d`、`/etc/environment`、`/etc/bash.bashrc`，以及 root 與 `/home` 底下帳號的 `.bashrc`、`.profile`、`.bash_profile`、`.bash_login` |
+| `firewall` | `/etc/ufw/applications.d` 與直接位於 `/etc/ufw` 的每個檔案，`user.rules` 與 `user6.rules` 除外：ufw 每次新增或移除規則都會重寫它們（封鎖工具一天會做很多次） |
+| `code` | `services` 中每個授權的 `/opt/<service>`，`external` 的除外：只稽核，不納入 AIDE 基準，因為每次部署都會重寫它 |
 | `probe` | `/var/lib/workstation-security/audit-probe`：只用於驗收探測，不可擴充 |
 
 - collector 每分鐘為每個分類、登入 UID、有效 UID 與結果轉送一筆 audit 摘要，並附上記錄筆數，因此一次部署寫入數千個受監看的檔案也不會塞滿它的佇列。
@@ -570,7 +575,7 @@ Revert 不會等待 `legacyLock`，因此鎖被持有時仍可以退回。下一
 | `/etc/lcm/security-host/policy.json` | helper 政策：元件所渲染檔案的摘要、AIDE 排程、profile、Nginx 閾值 |
 | `/var/lib/lcm-security-host/` | helper 的 journal 與本機核准收據 |
 | `/etc/workstation-security/` | `collector.json`、`aide.conf`、`integrity.json`（監看範圍與 `acceptExplained`）、`ingest-token`（root 0600） |
-| `/var/lib/workstation-security/` | AIDE 基準 `aide/aide.db`、報告、collector 狀態、日誌輪替狀態、`backups/transactions/`、`expected/`（LCM 的 root 程式寫了什麼）與 `acceptances/`（檢查自行接受的基準） |
+| `/var/lib/workstation-security/` | AIDE 基準 `aide/aide.db`、報告、collector 狀態、日誌輪替狀態、`backups/transactions/`、`expected/`（LCM 的 root 程式寫了什麼，collector 的群組可讀）與 `acceptances/`（檢查自行接受的基準） |
 | `/etc/audit/rules.d/50-workstation-security.rules` | 受管理的 watch，鍵為 `wssec_<category>`。已核准的選用 profile 放在 `60-lcm-security-optional.rules` |
 | `/etc/nginx/conf.d/20-workstation-security.conf` | 觀測日誌格式，以及每個分類的 dry-run zone |
 | `/etc/nginx/lcm/hooks/<service>/<category>-10-observation.conf` | ingress location 會包含的 dry-run 閾值 |

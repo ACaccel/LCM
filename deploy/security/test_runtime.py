@@ -54,7 +54,8 @@ class CollectorTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.config = {'machineId': 'machine-a', 'tokenFile': str(self.root / 'token'),
-                       'endpoint': 'http://127.0.0.1:8080/api/v1/hooks/security'}
+                       'endpoint': 'http://127.0.0.1:8080/api/v1/hooks/security',
+                       'expectedDir': str(self.root / 'expected')}
         self.collector = runtime.Collector(self.config, self.root / 'state.json')
 
     def nginx_row(self, when, **fields):
@@ -224,6 +225,96 @@ class CollectorTests(unittest.TestCase):
         self.assertIn('loginUid=1000', deploy['summary'])
         self.assertTrue(deploy['historical'])
         self.assertNotIn('SECRET', json.dumps(self.collector.state))
+
+    def write_record(self, path, at=None):
+        directory = self.root / 'expected'
+        directory.mkdir(exist_ok=True)
+        row = {'version': 1, 'path': path, 'kind': 'file', 'writer': 'host-setup',
+               'at': runtime.stamp(float(self.recent(0)) if at is None else at)}
+        (directory / (hashlib.sha256(path.encode()).hexdigest() + '.json')).write_text(json.dumps(row))
+
+    def change(self, serial, key, names, when=None, **fields):
+        """One audited system call with its PATH records: (name, nametype)
+        pairs, name None for a call on an open file."""
+        when = self.recent(0.123) if when is None else when
+        fields.setdefault('exe', '/usr/local/bin/lcm')
+        lines = [syscall(when, serial, key, **fields)]
+        for item, (name, kind) in enumerate(names):
+            value = '(null)' if name is None else '"{}"'.format(name)
+            lines.append(f'type=PATH msg=audit({when}:{serial}): item={item} name={value} inode=7 dev=fd:00 '
+                         f'mode=0100644 ouid=0 ogid=0 rdev=00:00 nametype={kind} cap_fp=0\n'.encode())
+        lines.append(f'type=EOE msg=audit({when}:{serial}):\n'.encode())
+        return lines
+
+    def flushed(self, lines):
+        self.collector.audit(lines)
+        self.collector.now += 60
+        self.collector.audit([])
+        return {row['event']['fingerprint']: row['event']['summary'] for row in self.collector.state['queue']}
+
+    def recorded_write(self, target='/etc/lcm/host.json'):
+        """What an atomic write of LCM's host tools looks like in the log."""
+        temporary = '/etc/lcm/.host.json.lcm-123'
+        return (self.change(1, 'wssec_deploy', [('/etc/lcm/', 'PARENT'), (temporary, 'CREATE')])
+                + self.change(2, 'wssec_deploy', [(None, 'NORMAL')])
+                + self.change(3, 'wssec_deploy', [('/etc/lcm/', 'PARENT'), ('/etc/lcm/', 'PARENT'),
+                                                  (temporary, 'DELETE'), (target, 'CREATE')]))
+
+    def test_changes_with_write_records_are_reported_as_recorded(self):
+        self.write_record('/etc/lcm/host.json')
+        events = self.flushed(self.recorded_write())
+        self.assertEqual(list(events), ['change:deploy:recorded'])
+        self.assertIn('origin=recorded, loginUid=1000, effectiveUid=0, result=yes, records=3', events['change:deploy:recorded'])
+        # The summary still names no path, and neither does the state once
+        # the group is reported.
+        self.assertNotIn('/etc/lcm', json.dumps(self.collector.state))
+
+    def test_a_change_without_a_record_keeps_its_whole_group_unexplained(self):
+        self.write_record('/etc/lcm/host.json')
+        cases = {
+            'another file beside the recorded one': self.change(9, 'wssec_deploy', [('/etc/lcm/evil', 'CREATE')]),
+            'a relative name': self.change(9, 'wssec_deploy', [('host.json', 'NORMAL')]),
+            'a path that is not normalized': self.change(9, 'wssec_deploy', [('/etc/lcm/../lcm/host.json', 'NORMAL')]),
+            'a record without a name type': [syscall(self.recent(0.123), 9, 'wssec_deploy'),
+                                             f'type=PATH msg=audit({self.recent(0.123)}:9): name="/etc/lcm/host.json"\n'.encode(),
+                                             f'type=EOE msg=audit({self.recent(0.123)}:9):\n'.encode()],
+        }
+        for name, extra in cases.items():
+            with self.subTest(name):
+                self.collector = runtime.Collector(self.config, self.root / (name.replace(' ', '-') + '.json'))
+                events = self.flushed(self.recorded_write() + extra)
+                self.assertNotIn('change:deploy:recorded', events)
+                self.assertIn('change:deploy', events)
+
+    def test_a_record_explains_only_changes_of_its_time_and_of_root(self):
+        self.write_record('/etc/lcm/host.json', at=float(self.recent(0)) - 600)
+        self.assertEqual(list(self.flushed(self.recorded_write())), ['change:deploy'])
+        self.write_record('/etc/lcm/host.json')
+        self.collector = runtime.Collector(self.config, self.root / 'other.json')
+        events = self.flushed(self.change(1, 'wssec_deploy', [('/etc/lcm/host.json', 'NORMAL')], euid=1000))
+        self.assertEqual(list(events), ['change:deploy'])
+        # A failed attempt is a group of its own and no record covers it.
+        self.collector = runtime.Collector(self.config, self.root / 'failed.json')
+        failed = [line.replace(b'success=yes', b'success=no') for line in
+                  self.change(9, 'wssec_deploy', [('/etc/lcm/host.json', 'NORMAL')])]
+        events = self.flushed(self.recorded_write() + failed)
+        self.assertIn('result=no', events['change:deploy'])
+        self.assertIn('records=3', events['change:deploy:recorded'])
+        # A change to an open file alone names nothing a record could cover.
+        self.collector = runtime.Collector(self.config, self.root / 'unnamed.json')
+        self.assertEqual(list(self.flushed(self.change(1, 'wssec_deploy', [(None, 'NORMAL')]))), ['change:deploy'])
+
+    def test_recorded_write_covers_a_directory_above_and_temporary_names(self):
+        times = {'/usr/local/bin/lcm': 1000.0, '/etc/systemd/system/app.service': 1000.0}
+        for name, expected in {
+            '/usr/local/bin/lcm': True, '/usr/local/bin/lcm.new': True, '/usr/local/bin/.lcm.lcm-9': True,
+            '/usr/local/bin/.lcm-security-ab': True, '/etc/systemd/system': True, '/etc/systemd': True,
+            '/usr/local/bin/lcmx': False, '/usr/local/bin/other': False, '/etc/systemd/system/evil.service': False,
+            '/usr/local': True,
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(runtime.recorded_write(name, 1000.0, 1010.0, times), expected)
+        self.assertFalse(runtime.recorded_write('/usr/local/bin/lcm', 1000.0, 1200.0, times))
 
     def test_forged_command_names_cannot_change_the_category_or_identity(self):
         lines = []

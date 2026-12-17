@@ -187,9 +187,9 @@ Webhook 管道會把每個 incident 修訂以一筆 JSON 事件 POST 到你指�
 
 | 層級 | 何時通知 | 條件 |
 |---|---|---|
-| `immediate` | 開啟時。 | 帳號、ssh、sudoers 或 cron 的稽核變更。未歸因於 LCM 的 deploy、systemd 與 nginx 變更。無法解釋的 AIDE 變更，以及 AIDE 錯誤。稽核紀錄遺失、稽核停用或規則缺少。collector 佇列遺失。 |
+| `immediate` | 開啟時。 | LCM 的 deploy helper 與寫入紀錄都無法說明的稽核變更，以及 deploy helper 在 deploy、systemd、nginx 與 code 檔案以外所做的變更。無法解釋的 AIDE 變更，以及 AIDE 錯誤。稽核紀錄遺失、稽核停用或規則缺少。collector 佇列遺失。 |
 | `sustained` | 寬限期（預設 15 分鐘）過後仍在觸發時。 | collector 積壓、逾時或缺少的回報、無法讀取的輸入。機器資源壓力與觀測缺口。Nginx 伺服器錯誤。此伺服器尚不認識的 collector 條件。 |
-| `record` | 從不。 | LCM 自己對 deploy、systemd 與 nginx 檔案的變更（`change:<category>:lcm`）。探測。短暫的收集缺口（截斷、輪替、容量、解析、過大、不完整、流量指標）。Nginx dry-run 觀測。乾淨的 AIDE 檢查，以及差異全部[可解釋](host-components.md#aide-baseline)的檢查（`accepted`，或基準維持手動時的 `explained`）。 |
+| `record` | 從不。 | deploy helper 自己對 deploy、systemd、nginx 與 code 檔案的變更（`change:<category>:lcm`）。LCM 的 root 程式留有寫入紀錄的變更（`change:<category>:recorded`）。探測。短暫的收集缺口（截斷、輪替、容量、解析、過大、不完整、流量指標）。Nginx dry-run 觀測。乾淨的 AIDE 檢查，以及差異全部[可解釋](host-components.md#aide-baseline)的檢查（`accepted`，或基準維持手動時的 `explained`）。 |
 
 - 在 `important` 下，進行中的 incident 只有在已通知 episode 恢復、嚴重度上升，或[通知等級](#通知等級)上升時才會再次通知。在寬限期內就恢復的 sustained 條件，不會送出任何通知。
 - `all` 預設組合會為每個達到最低嚴重度的 incident 通知。更新會合併為每個冷卻期一次（預設 15 分鐘）；恢復與嚴重度上升不受冷卻期限制。
@@ -204,8 +204,8 @@ Webhook 管道會把每個 incident 修訂以一筆 JSON 事件 POST 到你指�
 
 | 等級 | 意思 | 條件 |
 |---|---|---|
-| `urgent` | 立即處理。 | 帳號、ssh、sudo 規則或排程工作的變更，且套件管理程式完全沒有參與。稽核被停用或規則遺失、稽核紀錄遺失。AIDE 檢查失敗。 |
-| `attention` | 有空時確認。 | 套件管理程式只完成一部分的變更，或在登入工作階段中完成的變更。不屬於 LCM 的 deploy、systemd 與 nginx 變更。AIDE 發現無法解釋的變更或缺少 baseline。稽核積壓、collector 佇列遺失、持續的 collector 狀況。機器壓力與觀測中斷、Nginx 伺服器錯誤。 |
+| `urgent` | 立即處理。 | 帳號、ssh、sudo 規則、排程工作、登入規則或函式庫載入設定的變更，且套件管理程式完全沒有參與，也沒有寫入紀錄。稽核被停用或規則遺失、稽核紀錄遺失。AIDE 檢查失敗。 |
+| `attention` | 有空時確認。 | 套件管理程式只完成一部分的變更，或在登入工作階段中完成的變更。不屬於 LCM 的 deploy、systemd、nginx、code、套件來源、登入腳本與防火牆變更。AIDE 發現無法解釋的變更或缺少 baseline。稽核積壓、collector 佇列遺失、持續的 collector 狀況。機器壓力與觀測中斷、Nginx 伺服器錯誤。 |
 | `info` | 不需動作。 | 套件管理程式在沒有登入工作階段下獨自完成的變更。LCM 自己的變更、probe、短暫的收集缺口、Nginx 限流觀察、AIDE 檢查無變更或差異全部可解釋、通知測試。 |
 | `resolved` | 狀況已結束。 | 所有解除與結束的 incident。 |
 
@@ -223,13 +223,25 @@ collector 會讀取 kernel 為每個稽核變更記錄的執行檔路徑。只�
 
 其他一律是 `origin=other`，包括執行檔路徑缺少、不是 kernel 的編碼，或已被替換的執行檔（`... (deleted)`）。
 
-LCM 自己的變更使用 fingerprint `change:<category>:lcm`；其他變更維持 `change:<category>`。每份摘要都會寫明來源。
+執行檔無法歸因的變更，在 LCM 的 root 程式留有[寫入紀錄](host-components.md#aide-baseline)時算作有紀錄（`origin=recorded`）。該分類在那一分鐘內的每一筆變更都必須符合以下全部條件：
+
+1. 變更成功，且由 root 所做。
+2. 它提到的每個路徑都是有紀錄的路徑、其上層目錄，或記錄程式在旁邊寫入時使用的暫存名稱。
+3. 該路徑的紀錄與變更的時間相差不超過兩分鐘。
+
+對已開啟檔案的變更不帶路徑名稱，只有和同一分鐘內有名稱的變更一起時才算有紀錄。
+
+deploy helper 的變更使用 fingerprint `change:<category>:lcm`，有紀錄的變更使用 `change:<category>:recorded`，其他變更維持 `change:<category>`。每份摘要都會寫明來源。
 
 - `origin=package` 不會降低層級，因為 root 也能執行套件管理程式。它只讓通知能說明變更來自套件的安裝或更新。
-- 來源只會降低 `deploy`、`systemd` 與 `nginx` 類別的層級。帳號、ssh、sudoers 或 cron 的變更，不論來源為何，都會立即通知。
-- 光看執行檔，無法判斷是誰在驅動一個通用工具。由 shell、`cp` 或 `mv`、systemd（例如 `systemctl enable` 建立的連結）與 `python3` 做的變更，即使是 LCM 啟動的，也維持 `other`。
-- 這包括取代 `/usr/local/bin/lcm` 的 self-install，所以 self-deploy 仍會通知，也包括資安 helper 自己的變更。
-- 操作者用 `sudo` 執行的指令會保留操作者的 login UID，刻意維持 `other`。
+- `origin=lcm` 只會降低 `deploy`、`systemd`、`nginx` 與 `code` 類別的層級：deploy helper 不該碰其他類別。
+- `origin=recorded` 會降低每個類別的層級。紀錄只有 root 能寫，而且只存在於主機指令、self-deploy 安裝程式與資安元件的安裝程式和 helper 所安裝的路徑。
+- 稽核層只比對路徑與時間。內容是否與紀錄相符，由每日的 AIDE 檢查判斷；AIDE 是獨立的一層，不會替稽核變更結案。
+- 建立後又移除的檔案不會留下紀錄，所以即使下一次 AIDE 檢查找不到差異，它仍會通知。
+- 光看執行檔，無法判斷是誰在驅動一個通用工具。由 shell、`cp` 或 `mv`、systemd（例如 `systemctl enable` 建立的連結）與 `python3` 做的變更維持 `other`，除非有寫入紀錄。
+- 操作者用 `sudo` 執行的指令會保留操作者的 login UID。除非該指令是 LCM 的主機指令並留下寫入紀錄，否則維持 `other`。
+
+每個標題都會標明回報的工具，`(auditd)` 或 `(AIDE)`。通知卡片另外加上 `Detected by`，變更類的事件還有 `Explained by`：deploy helper 的程序、寫入紀錄、套件管理程式，或沒有。控制台的事件檢視顯示相同的兩項資訊。
 - 路徑是在行程自己的 mount namespace 中解析的。另一個 namespace（例如容器）中的 root 若能寫入被監看的主機路徑，就可能呈現相同的路徑，所以歸因只能防範沒有 root 的攻擊者。
 - AIDE 仍會檢查 helper 執行檔與所有被監看的路徑，完整的紀錄也仍留在本機稽核日誌。
 

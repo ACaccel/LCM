@@ -33,7 +33,8 @@ MAX_READ = 2 * 1024 * 1024
 MAX_LINE = 16384
 MAX_QUEUE = 1000
 MAX_AGE = 48 * 3600
-CATEGORIES = {"accounts", "ssh", "sudoers", "cron", "systemd", "deploy", "nginx", "probe"}
+CATEGORIES = {"accounts", "ssh", "sudoers", "cron", "systemd", "deploy", "nginx", "auth", "packages", "login",
+              "firewall", "code", "probe"}
 # Location categories the ingress component sets in $lcm_category; LCM stores
 # traffic under these, and anything else counts as "other". health is not
 # logged at all.
@@ -41,6 +42,13 @@ TRAFFIC = {"auth", "api", "upload", "socket", "static", "other"}
 SERVICE = re.compile(r"[a-z][a-z0-9-]{0,62}")
 CREDENTIAL = re.compile(r"[a-z][a-z0-9-]{0,62}")
 MAX_AUDIT_GROUPS = 500
+# Paths one audit record and one group keep for the comparison with LCM's
+# write records; a record or group with more stays unexplained.
+MAX_ROW_NAMES = 8
+MAX_GROUP_PATHS = 128
+# How far an audited change may lie from the time of the write record that
+# explains it. Records carry whole seconds and are written after the change.
+RECORD_WINDOW = 120
 # Queue slots items from the Nginx log may hold at most, and the distinct
 # services counted in unfinished traffic windows.
 MAX_LOW_QUEUE = 600
@@ -352,6 +360,66 @@ def syscall_exe(line: str) -> str | None:
     return decoded
 
 
+PATH_RECORD = re.compile(r" item=\d+ name=(" + UNTRUSTED + r") (?:.* )?nametype=([A-Z_]+)(?: |$)")
+
+
+def path_name(line: str) -> tuple[str | None, bool]:
+    """The path a PATH record names and whether the record counts.
+
+    The parent directory of a changed entry does not count. A record of a
+    system call that works on an open file has no name; a relative name or
+    one outside the kernel's encoding is returned as None and counts, which
+    leaves the change unexplained."""
+    match = PATH_RECORD.search(line)
+    if not match:
+        return None, True
+    value, kind = match.groups()
+    if kind == "PARENT":
+        return None, False
+    if value == "(null)":
+        return "", True
+    if value.startswith('"'):
+        name = value[1:-1]
+    else:
+        try:
+            name = bytes.fromhex(value).decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            return None, True
+    if not name.startswith("/") or os.path.normpath(name) != name.rstrip("/") or len(name) > 1024:
+        return None, True
+    return name.rstrip("/") or "/", True
+
+
+def record_times(directory: Path) -> dict[str, float]:
+    """When LCM's root programs last wrote each recorded path."""
+    times: dict[str, float] = {}
+    for path, row in read_expected(directory).items():
+        try:
+            times[path] = epoch(row["at"])
+        except (KeyError, TypeError, ValueError):
+            continue
+    return times
+
+
+def recorded_write(name: str, first: float, last: float, times: dict[str, float]) -> bool:
+    """Whether a write record covers audited changes to name between first
+    and last: the path itself, a directory above a recorded path, or one of
+    the temporary names the recording programs write through. Only the time
+    and the path are compared here; whether the content is the recorded one
+    is the integrity check's question."""
+    parent, base = os.path.split(name)
+
+    def covers(path: str) -> bool:
+        if path == name or path.startswith(name + "/"):
+            return True
+        directory, target = os.path.split(path)
+        return directory == parent and (base.startswith("." + target + ".lcm-") or base.startswith(".lcm-security-")
+                                        or base.startswith(target + "."))
+
+    stamps = [at for path, at in times.items() if covers(path)]
+    return all(any(abs(at - moment) <= RECORD_WINDOW for at in stamps) for moment in (first, last))
+
+
 def syscall_origin(fields: dict, exe: str | None) -> str:
     """Who made an audited change: "lcm" when LCM's pinned root program made
     it on behalf of LCM's systemd unit, that is the executable is listed, the
@@ -433,6 +501,7 @@ class Collector:
         if self.state.get("version") != 1:
             raise ValueError("Unsupported collector state version")
         self.now = time.time()
+        self.records: dict[str, float] | None = None
 
     def make_room(self, low: bool) -> bool:
         """Free a queue slot for a new item. Items derived from the Nginx
@@ -720,6 +789,13 @@ class Collector:
                 category = re.fullmatch(r"wssec_([a-z]+)", key or "")
                 if category and category.group(1) in CATEGORIES:
                     row["category"] = category.group(1)
+            if kind == "PATH":
+                name, counts = path_name(line)
+                names = row.setdefault("names", [])
+                if name is None and counts or len(names) >= MAX_ROW_NAMES:
+                    row["unnamed"] = True
+                elif name:
+                    names.append(name)
             if kind == "EOE":
                 self.finish_audit(identity, row)
                 pending.pop(identity, None)
@@ -761,10 +837,28 @@ class Collector:
         if row.get("origin") == "package":
             group["package"] = group.get("package", 0) + 1
         group["first"] = min(group["first"], row["when"])
+        if origin == "lcm":
+            return
+        # What a write record could explain: successful changes root made,
+        # by path. A change to an open file names no path and is explained
+        # with the named changes of its group.
+        if group.get("open"):
+            return
+        spans = group.setdefault("paths", {})
+        names = row.get("names", [])
+        if (row.get("origin") == "package" or row.get("unnamed") or effective != "0" or result != "yes"
+                or any(name not in spans for name in names) and len(spans) + len(names) > MAX_GROUP_PATHS):
+            group["open"], group["paths"] = True, {}
+            return
+        for name in names or [""]:
+            span = spans.setdefault(name, [row["when"], row["when"]])
+            span[0], span[1] = min(span[0], row["when"]), max(span[1], row["when"])
 
     def flush_audit(self) -> None:
         groups = self.state.setdefault("auditGroups", {})
         current = int(self.now // 60) * 60
+        # Read again on each pass: a record lands right after its change.
+        self.records = None
         for key, group in sorted(groups.items()):
             if group["bucket"] >= current:
                 continue
@@ -772,17 +866,36 @@ class Collector:
             lcm = group.get("origin") == "lcm"
             packaged = 0 if lcm else group.get("package", 0)
             origin = "lcm" if lcm else "package" if packaged == group["count"] else "other"
+            recorded = origin == "other" and self.recorded(group)
+            if recorded:
+                origin = "recorded"
             mixed = f", packageManager={packaged}" if 0 < packaged < group["count"] else ""
             summary = (f"Sensitive change: category={group['category']}, origin={origin}, "
                        f"loginUid={group['actor']}, effectiveUid={group['effective']}, result={group['result']}, "
                        f"records={group['count']} in one minute{mixed}; details remain in protected local audit log.")
             # The fingerprint of other changes stays the one existing
             # incidents carry; LCM's own changes become incidents of their own.
-            fingerprint = f"change:{group['category']}" + (":lcm" if lcm else "")
+            fingerprint = f"change:{group['category']}" + (":lcm" if lcm else ":recorded" if recorded else "")
             self.enqueue(event(self.config, "auditd", fingerprint, summary,
                                identity=key, observed=group["first"],
                                severity="info" if group["category"] == "probe" else "warning"))
             del groups[key]
+
+    def recorded(self, group: dict) -> bool:
+        """Whether write records of LCM's root programs cover every change
+        of a group. Groups saved by an earlier collector have no paths."""
+        spans = group.get("paths")
+        if not spans or group.get("open") or not any(spans):
+            return False
+        if self.records is None:
+            self.records = record_times(Path(self.config.get("expectedDir", str(EXPECTED))))
+        named = [span for name, span in spans.items() if name]
+        if not all(recorded_write(name, span[0], span[1], self.records) for name, span in spans.items() if name):
+            return False
+        # Unnamed changes must fall between the named ones.
+        unnamed = spans.get("")
+        return unnamed is None or (min(span[0] for span in named) - RECORD_WINDOW <= unnamed[0]
+                                   and unnamed[1] <= max(span[1] for span in named) + RECORD_WINDOW)
 
     def reports(self, reports: Path) -> None:
         for name, overdue in (("audit-status", 180), ("aide-status", 30 * 3600)):
@@ -996,7 +1109,7 @@ def read_expected(directory: Path) -> dict[str, dict]:
     records: dict[str, dict] = {}
     try:
         names = sorted(os.listdir(directory))[:MAX_EXPECTED]
-    except FileNotFoundError:
+    except OSError:
         return records
     for name in names:
         if not re.fullmatch(r"[0-9a-f]{64}\.json", name):

@@ -187,9 +187,9 @@ Every incident is recorded and listed. Its tier, fixed when it opens, decides wh
 
 | Tier | Notifies | Conditions |
 |---|---|---|
-| `immediate` | When it opens. | Audited changes to accounts, ssh, sudoers or cron. Deploy, systemd and nginx changes not attributed to LCM. Unexplained AIDE changes, and AIDE errors. Audit records lost, audit disabled or rules missing. Collector queue loss. |
+| `immediate` | When it opens. | Audited changes that neither LCM's deploy helper nor a write record accounts for, and the deploy helper's own changes outside deploy, systemd, nginx and code files. Unexplained AIDE changes, and AIDE errors. Audit records lost, audit disabled or rules missing. Collector queue loss. |
 | `sustained` | Only if still firing after the grace period (default 15 minutes). | Collector backlogs, overdue or missing reports, unreadable inputs. Machine resource pressure and observation gaps. Nginx server errors. Collector conditions this server does not know yet. |
-| `record` | Never. | LCM's own changes to deploy, systemd and nginx files (`change:<category>:lcm`). Probes. Short collection gaps (truncation, rotation, capacity, parse, oversize, partial, traffic metrics). Nginx dry-run observations. A clean AIDE check, and one whose differences were all [explained](host-components.md#aide-baseline) (`accepted`, or `explained` when the baseline is kept manual). |
+| `record` | Never. | The deploy helper's own changes to deploy, systemd, nginx and code files (`change:<category>:lcm`). Changes that write records of LCM's root programs cover (`change:<category>:recorded`). Probes. Short collection gaps (truncation, rotation, capacity, parse, oversize, partial, traffic metrics). Nginx dry-run observations. A clean AIDE check, and one whose differences were all [explained](host-components.md#aide-baseline) (`accepted`, or `explained` when the baseline is kept manual). |
 
 - Under `important`, an ongoing incident notifies again only for the recovery of an announced episode, a rise in severity or a rise in [notification level](#notification-levels). A sustained condition that recovers within its grace period sends nothing.
 - The `all` preset notifies for every incident at or above the minimum severity. Updates are coalesced to once per cooldown (default 15 minutes); recovery and rising severity bypass the cooldown.
@@ -204,8 +204,8 @@ Every notification carries a level that says what it asks of the reader. The tie
 
 | Level | Meaning | Conditions |
 |---|---|---|
-| `urgent` | Act now. | A change to accounts, ssh, sudo rules or scheduled jobs in which the package manager took no part. Audit disabled or its rules missing, audit records lost. An AIDE check that failed. |
-| `attention` | Look when convenient. | A change the package manager made only part of, or made in a login session. Deploy, systemd and nginx changes not attributed to LCM. Unexplained AIDE changes or a missing baseline. Audit backlog, collector queue loss, sustained collector conditions. Machine pressure and observation gaps, Nginx server errors. |
+| `urgent` | Act now. | A change to accounts, ssh, sudo rules, scheduled jobs, login rules or the library loader in which the package manager took no part and that no write record covers. Audit disabled or its rules missing, audit records lost. An AIDE check that failed. |
+| `attention` | Look when convenient. | A change the package manager made only part of, or made in a login session. Deploy, systemd, nginx, code, package source, login script and firewall changes not attributed to LCM. Unexplained AIDE changes or a missing baseline. Audit backlog, collector queue loss, sustained collector conditions. Machine pressure and observation gaps, Nginx server errors. |
 | `info` | No action needed. | A change the package manager made alone without a login session. LCM's own changes, probes, short collection gaps, Nginx limit observations, a clean AIDE check or one whose differences were all explained, a notification test. |
 | `resolved` | The condition is over. | Every recovery and every ended incident. |
 
@@ -223,13 +223,25 @@ A change counts as the package manager's (`origin=package`) when the executable 
 
 Everything else is `origin=other`, including changes whose executable path is missing, not in the kernel's encoding, or of a replaced binary (`... (deleted)`).
 
-LCM's own changes get the fingerprint `change:<category>:lcm`; other changes keep `change:<category>`. Every summary states the origin.
+A change the executable does not attribute counts as recorded (`origin=recorded`) when [write records](host-components.md#aide-baseline) of LCM's root programs cover it. All of these must hold for every change of that minute in the category:
+
+1. The change succeeded and root made it.
+2. Each path it names is a recorded path, a directory above one, or a temporary name the recording programs write through beside one.
+3. A record of that path is at most two minutes away in time.
+
+A change to an open file names no path and is covered only together with named changes of the same minute.
+
+The deploy helper's changes get the fingerprint `change:<category>:lcm`, recorded changes `change:<category>:recorded`, and other changes keep `change:<category>`. Every summary states the origin.
 
 - `origin=package` never lowers the tier, because root can run the package manager too. It only lets a notification say that a package installation or update made the change.
-- The origin lowers the tier only for the `deploy`, `systemd` and `nginx` categories. A change to accounts, ssh, sudoers or cron notifies immediately whatever its origin.
-- The executable alone cannot say who drove a generic tool. Changes by shells, `cp` or `mv`, systemd (for example the links `systemctl enable` creates) and `python3` stay `other` even when LCM started them.
-- This includes self-install replacing `/usr/local/bin/lcm`, so a self-deploy still notifies, and the security helper's own changes.
-- Operator commands run with `sudo` keep the operator's login UID and stay `other` on purpose.
+- `origin=lcm` lowers the tier only for the `deploy`, `systemd`, `nginx` and `code` categories: the deploy helper has no business in the others.
+- `origin=recorded` lowers the tier in every category. Records are writable by root alone and exist only for paths the host commands, the self-deploy installer and the security component's installer and helper install.
+- The audit layer compares path and time only. Whether the content is the recorded one is the question of the daily AIDE check, which is a separate layer and never closes an audited change.
+- A file created and removed again leaves no record, so it notifies even though the next AIDE check finds no difference.
+- The executable alone cannot say who drove a generic tool. Changes by shells, `cp` or `mv`, systemd (for example the links `systemctl enable` creates) and `python3` stay `other` unless a write record covers them.
+- Operator commands run with `sudo` keep the operator's login UID. They stay `other` unless the command is one of LCM's host commands and left write records.
+
+Every title names the tool that reported it, `(auditd)` or `(AIDE)`. A notification card adds `Detected by` and, for a change, `Explained by`: the deploy helper's process, write records, the package manager or nothing. The console's incident view shows the same two facts.
 - The path is resolved in the process's own mount namespace. Root in another namespace (for example a container) that can write watched host paths could present the same path, so attribution only helps against attackers without root.
 - AIDE still checks the helper binary and all watched paths, and the full records remain in the local audit log.
 

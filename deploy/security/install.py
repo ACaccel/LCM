@@ -88,7 +88,8 @@ KEEP_TRANSACTIONS = 10
 TOOL_PATHS = ('/usr/local/bin/lcm', str(LIB))
 TOOL_DIRS = ('/usr/local/libexec',)
 
-WATCH_CATEGORIES = ('accounts', 'ssh', 'sudoers', 'cron', 'systemd', 'deploy', 'nginx')
+WATCH_CATEGORIES = ('accounts', 'ssh', 'sudoers', 'cron', 'systemd', 'deploy', 'nginx',
+                    'auth', 'packages', 'login', 'firewall', 'code')
 WATCHES = {
     'accounts': ('/etc/passwd', '/etc/group', '/etc/shadow', '/etc/gshadow'),
     'ssh': ('/etc/ssh',),
@@ -98,8 +99,29 @@ WATCHES = {
     'systemd': ('/etc/systemd/system', '/etc/systemd/user'),
     'deploy': ('/usr/local/bin/lcm', '/etc/lcm', '/usr/local/libexec/lcm'),
     'nginx': ('/etc/nginx',),
+    # What decides who may log in and which libraries every program loads.
+    'auth': ('/etc/pam.d', '/etc/security', '/etc/ld.so.preload', '/etc/ld.so.conf', '/etc/ld.so.conf.d'),
+    # Where packages come from and what the package manager runs: the
+    # integrity check trusts the package database, and this is its origin.
+    'packages': ('/etc/apt/sources.list', '/etc/apt/sources.list.d', '/etc/apt/trusted.gpg',
+                 '/etc/apt/trusted.gpg.d', '/etc/apt/keyrings', '/etc/apt/apt.conf.d'),
+    # What every login shell runs; the accounts' own files are added per home.
+    'login': ('/etc/profile', '/etc/profile.d', '/etc/environment', '/etc/bash.bashrc'),
+    # The firewall's own files are added one by one, see FIREWALL_RULES.
+    'firewall': ('/etc/ufw/applications.d',),
+    # The release directories of deployed services: audited, never part of
+    # the integrity baseline, since every deployment rewrites them.
+    'code': (),
     'probe': (str(BASE / 'audit-probe'),),
 }
+# The rule files ufw rewrites whenever a rule is added or removed, which a
+# ban tool does many times a day. They are left out; the files that decide
+# what happens before and after those rules are watched.
+FIREWALL_RULES = ('user.rules', 'user6.rules')
+LOGIN_FILES = ('.bashrc', '.profile', '.bash_profile', '.bash_login')
+# Paths the integrity check covers even while they do not exist, so that
+# their appearance is a difference: an audit watch needs an existing path.
+ABSENT = ('/etc/ld.so.preload',)
 # Binaries whose integrity matters beyond the watched directories.
 CRITICAL = ('/usr/bin/sudo', '/usr/sbin/sshd', '/usr/sbin/nginx', str(LIB))
 # 32 files of 64 MiB: the deploy watches record every file a release writes,
@@ -1054,6 +1076,10 @@ class Component:
         def present(path: str, directory: bool = False) -> bool:
             info = self.host.info(path)
             return info is not None and (stat.S_ISDIR(info.st_mode) if directory else True)
+
+        def regular(path: str) -> bool:
+            info = self.host.info(path)
+            return info is not None and stat.S_ISREG(info.st_mode)
         # Paths this component creates count as present, so that the first
         # run renders what later runs do.
         own = {str(BASE / 'audit-probe'), '/usr/local/libexec/lcm'}
@@ -1077,6 +1103,14 @@ class Component:
                 for category, candidate in (('ssh', home + '/.ssh'), ('systemd', home + '/.config/systemd/user')):
                     if SAFE_PATH.fullmatch(candidate) and '..' not in candidate.split('/') and present(candidate, True):
                         paths[category].append(candidate)
+                for name in LOGIN_FILES:
+                    candidate = home + '/' + name
+                    if SAFE_PATH.fullmatch(candidate) and '..' not in candidate.split('/') and regular(candidate):
+                        paths['login'].append(candidate)
+        for name in self.host.listdir('/etc/ufw'):
+            candidate = '/etc/ufw/' + name
+            if name not in FIREWALL_RULES and SAFE_PATH.fullmatch(candidate) and regular(candidate):
+                paths['firewall'].append(candidate)
         return {key: sorted(set(value)) for key, value in paths.items()}
 
     def critical(self, watches: dict[str, list[str]]) -> list[str]:
@@ -1085,7 +1119,7 @@ class Component:
         python = self.python_binary()
         if python:
             paths.append(python)
-        paths += [str(ETC / 'aide.conf'), str(INTEGRITY)]
+        paths += [str(ETC / 'aide.conf'), str(INTEGRITY), *ABSENT]
         return paths
 
     def python_binary(self) -> str | None:
@@ -1109,7 +1143,8 @@ class Component:
                   'tokenCredential': CREDENTIAL, 'nginxLog': self.H.NGINX_LOG,
                   'auditLog': '/var/log/audit/audit.log', 'reportsDir': str(BASE / 'reports'),
                   'stateDir': str(BASE / 'collector')}
-        ignore = self.inputs.get('aideIgnore', [])
+        # Release directories are audited only, whoever names them.
+        ignore = sorted({*self.inputs.get('aideIgnore', []), *watches.get('code', [])})
         scope = sorted({path for path in self.critical(watches) if path not in ignore})
         # First, so that the files written after it in the same run are
         # recorded against the scope they will be checked in.
@@ -1133,7 +1168,7 @@ class Component:
         uid, gid = ids
         dirs = [(BASE, 0o755, 0, 0), (BASE / 'reports', 0o2750, 0, gid), (BASE / 'aide', 0o700, 0, 0),
                 (BASE / 'collector', 0o700, uid, gid), (BASE / 'audit-probe', 0o700, 0, 0),
-                (BASE / 'backups', 0o700, 0, 0), (BASE / 'expected', 0o700, 0, 0),
+                (BASE / 'backups', 0o700, 0, 0), (BASE / 'expected', 0o750, 0, gid),
                 (BASE / 'acceptances', 0o700, 0, 0), (ETC, 0o750, 0, gid), (LIB, 0o755, 0, 0),
                 (HELPER.parent.parent, 0o755, 0, 0), (HELPER.parent, 0o700, 0, 0), (self.H.POLICY.parent, 0o700, 0, 0),
                 (HELPER_STATE, 0o700, 0, 0), (HELPER_STATE / 'operations', 0o700, 0, 0),

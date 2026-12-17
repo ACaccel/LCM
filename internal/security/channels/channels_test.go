@@ -122,7 +122,7 @@ func TestWebhookRequestContract(t *testing.T) {
 	if err := json.Unmarshal(c.body, &got); err != nil {
 		t.Fatal(err)
 	}
-	want := `{"source":"lcm","type":"security.incident","eventId":"inc-1:4","incident":{"id":"inc-1","revision":4,"machineId":"machine-a","service":"web","source":"auditd","fingerprint":"change:accounts","state":"firing","severity":"warning","tier":"immediate","level":"urgent","title":"Sensitive files changed: accounts","summary":"Synthetic account change","description":"Account files (/etc/passwd, /etc/group, /etc/shadow, /etc/gshadow) changed: 1 audit record in one minute, made by a background system process (no login session), not by LCM's deploy helper. Check now whether you or another administrator made this change. If nobody did, treat the machine as compromised. The records: sudo ausearch -i -k wssec_accounts","openedAt":"2026-11-01T01:00:00Z","observedAt":"2026-11-01T01:05:00Z","endedAt":"2026-11-01T19:04:05Z","occurrences":3}}`
+	want := `{"source":"lcm","type":"security.incident","eventId":"inc-1:4","incident":{"id":"inc-1","revision":4,"machineId":"machine-a","service":"web","source":"auditd","fingerprint":"change:accounts","state":"firing","severity":"warning","tier":"immediate","level":"urgent","title":"Sensitive files changed: accounts (auditd)","summary":"Synthetic account change","description":"Account files (/etc/passwd, /etc/group, /etc/shadow, /etc/gshadow) changed: 1 audit record in one minute, made by a background system process (no login session), not by LCM's deploy helper. Check now whether you or another administrator made this change. If nobody did, treat the machine as compromised. The records: sudo ausearch -i -k wssec_accounts","openedAt":"2026-11-01T01:00:00Z","observedAt":"2026-11-01T01:05:00Z","endedAt":"2026-11-01T19:04:05Z","occurrences":3}}`
 	if string(c.body) != want {
 		t.Fatalf("body:\n got %s\nwant %s", c.body, want)
 	}
@@ -200,10 +200,13 @@ func TestWebhookReResolvesRotatedURL(t *testing.T) {
 	}
 }
 
-// fields is the decoded form of a card's level and action lines.
-func fields(level, action string) []any {
+// fields is the decoded form of the lines of a card about an audited
+// change: the level, which tool saw it, what accounts for it and the action.
+func fields(level, explained, action string) []any {
 	return []any{
 		map[string]any{"label": "Level", "value": level},
+		map[string]any{"label": "Detected by", "value": "auditd (kernel audit log, at the time of the change)"},
+		map[string]any{"label": "Explained by", "value": explained},
 		map[string]any{"label": "Action", "value": action},
 	}
 }
@@ -226,8 +229,8 @@ func TestKonataRequestContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "Machine machine-a, service web. Recovered: this is no longer reported. Account files (/etc/passwd, /etc/group, /etc/shadow, /etc/gshadow) changed: 1 audit record in one minute, made by a background system process (no login session), not by LCM's deploy helper."
-	if body["source"] != "LCM" || body["tone"] != "success" || body["title"] != "LCM security: Sensitive files changed: accounts" ||
-		body["description"] != want || !reflect.DeepEqual(body["fields"], fields("Resolved", "No action needed.")) {
+	if body["source"] != "LCM" || body["tone"] != "success" || body["title"] != "LCM security: Sensitive files changed: accounts (auditd)" ||
+		body["description"] != want || !reflect.DeepEqual(body["fields"], fields("Resolved", "Nothing", "No action needed.")) {
 		t.Fatalf("body: %v", body)
 	}
 	// The relay rejects unknown fields, so nothing else may be sent.
@@ -266,7 +269,7 @@ func TestKonataNamesTheMachineAndExplainsTheChange(t *testing.T) {
 	}
 	what := "Machine workstation. The sudo rules (/etc/sudoers, /etc/sudoers.d) changed: 9 audit records in one minute, all made by the system package manager (dpkg), started by a background system process (no login session) running as root."
 	action := "No action needed. A package installation or update did this, such as the daily unattended upgrade; /var/log/apt/history.log on the machine names the package."
-	if body["tone"] != "info" || body["description"] != what || !reflect.DeepEqual(body["fields"], fields("For your information", action)) {
+	if body["tone"] != "info" || body["description"] != what || !reflect.DeepEqual(body["fields"], fields("For your information", "The system package manager (dpkg) made the change", action)) {
 		t.Fatalf("body: %v", body)
 	}
 }

@@ -167,7 +167,9 @@ func (r *Recorded) record(name string) {
 	}
 	key := sha256.Sum256([]byte(name))
 	// -1 keeps the owner of the creating process: these programs run as root.
-	_ = r.FS.WriteFile(IntegrityExpected+"/"+hex.EncodeToString(key[:])+".json", bytes.NewReader(raw), 0o600, -1, -1)
+	// The directory admits root and the security collector's group only; the
+	// collector compares audited changes with these records.
+	_ = r.FS.WriteFile(IntegrityExpected+"/"+hex.EncodeToString(key[:])+".json", bytes.NewReader(raw), 0o644, -1, -1)
 }
 
 func (r *Recorded) digest(name string, info Info) (string, bool) {

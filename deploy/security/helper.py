@@ -226,6 +226,9 @@ def record_expected(path, writer, root=Path('/')):
         fd, temporary = tempfile.mkstemp(prefix='.record-', dir=at(EXPECTED))
         try:
             with os.fdopen(fd, 'wb') as output:
+                # The directory admits root and the collector's group only;
+                # the collector compares audited changes with these records.
+                os.fchmod(fd, 0o644)
                 output.write(canonical(record))
             os.replace(temporary, target)
         finally:

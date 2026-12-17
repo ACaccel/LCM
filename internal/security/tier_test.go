@@ -21,6 +21,14 @@ func TestClassify(t *testing.T) {
 		{"auditd", "change:deploy:lcm", "warning", TierRecord},
 		{"auditd", "change:systemd:lcm", "warning", TierRecord},
 		{"auditd", "change:nginx:lcm", "warning", TierRecord},
+		{"auditd", "change:code", "warning", TierImmediate},
+		{"auditd", "change:code:lcm", "warning", TierRecord},
+		{"auditd", "change:auth", "warning", TierImmediate},
+		{"auditd", "change:auth:lcm", "warning", TierImmediate},
+		// A write record of LCM's root programs covers every category.
+		{"auditd", "change:deploy:recorded", "warning", TierRecord},
+		{"auditd", "change:sudoers:recorded", "warning", TierRecord},
+		{"auditd", "change:deploy:other", "warning", TierImmediate},
 		{"auditd", "change:probe", "info", TierRecord},
 		{"auditd", "something-new", "warning", TierImmediate},
 		{"aide", "integrity", "warning", TierImmediate},
@@ -81,6 +89,9 @@ func TestTitleAndDetail(t *testing.T) {
 	}
 	if got := Title("auditd", "change:deploy:lcm", "", "warning", ""); got.Code != "security.changeByLcm" {
 		t.Errorf("lcm change title = %+v", got)
+	}
+	if got := Title("auditd", "change:sudoers:recorded", "", "warning", ""); got.Code != "security.changeRecorded" || got.Params["category"] != "sudoers" {
+		t.Errorf("recorded change title = %+v", got)
 	}
 	d := Detail("auditd", "change:accounts", "Sensitive change: category=accounts, origin=other, loginUid=1000, effectiveUid=0, result=yes, records=20 in one minute; details remain in protected local audit log.")
 	if d.Code != "security.changeDetail" || d.Params["loginUid"] != "1000" || d.Params["effectiveUid"] != "0" || d.Params["records"] != "20" {

@@ -30,7 +30,7 @@ export function incidentKind(incident: Pick<Incident, "source" | "fingerprint" |
   const head = fingerprint.split(":")[0] ?? "";
   switch (incident.source) {
     case "auditd":
-      return fingerprint.endsWith(":lcm") ? "auditLcm" : "auditChange";
+      return fingerprint.endsWith(":lcm") ? "auditLcm" : fingerprint.endsWith(":recorded") ? "auditRecorded" : "auditChange";
     case "aide":
       return ({ "security.aideError": "aideError", "security.aideBaselineMissing": "aideBaselineMissing", "security.aideClean": "aideClean", "security.aideAccepted": "aideAccepted", "security.aideExplained": "aideExplained" } as Record<string, string>)[incident.title.code] ?? "aideChanged";
     case "collector":
@@ -54,6 +54,26 @@ export function incidentKind(incident: Pick<Incident, "source" | "fingerprint" |
 }
 
 /** One sentence on what this kind of incident means and how to handle it. */
+/**
+ * What accounts for a change auditd or AIDE reported, as a key of
+ * sec.drawer.explainedBy; null for incidents that are not about a change.
+ * It mirrors ExplainedBy of the server's notification text.
+ */
+export function incidentExplainedBy(incident: Pick<Incident, "source" | "fingerprint" | "title" | "summary">): string | null {
+  if (incident.source === "auditd") {
+    if (!incident.fingerprint.startsWith("change:") || incident.fingerprint.startsWith("change:probe")) return null;
+    if (incident.fingerprint.endsWith(":lcm")) return "helper";
+    if (incident.fingerprint.endsWith(":recorded")) return "records";
+    return incident.summary.includes("origin=package,") ? "package" : "nothing";
+  }
+  if (incident.source === "aide") {
+    const code = incident.title.code;
+    if (code === "security.aideAccepted" || code === "security.aideExplained") return "recordsAndPackages";
+    if (code === "security.aideChanged") return "nothing";
+  }
+  return null;
+}
+
 export const incidentMeaning = (incident: Pick<Incident, "source" | "fingerprint" | "title">): string => sec.drawer.kinds[incidentKind(incident)] ?? sec.drawer.kinds.other ?? "";
 
 /** The operation log filtered to this incident: every handling action of it is recorded there under its ID. */
@@ -109,6 +129,7 @@ function LoadedDrawer({ incident, history, grace, openedAt, onClose }: { inciden
   const status = incidentStatus(incident, grace, openedAt);
   const machine = machines.name(incident.machineId) ?? incident.machineId;
   const detail = incident.detail.code || incident.detail.message ? translate(incident.detail) : "";
+  const explainedBy = incidentExplainedBy(incident);
   return (
     <Drawer
       title={translate(incident.title)}
@@ -153,6 +174,12 @@ function LoadedDrawer({ incident, history, grace, openedAt, onClose }: { inciden
             <dd>{sec.drawer.countValue(incident.occurrences)}</dd>
             <dt>{sec.drawer.facts.source}</dt>
             <dd>{secLabels.source[incident.source]}</dd>
+            {explainedBy && (
+              <>
+                <dt>{sec.drawer.facts.explainedBy}</dt>
+                <dd>{sec.drawer.explainedBy[explainedBy]}</dd>
+              </>
+            )}
             <dt>{sec.drawer.facts.first}</dt>
             <dd>{formatAbsolute(incident.openedAt)}</dd>
             <dt>{sec.drawer.facts.last}</dt>

@@ -104,6 +104,7 @@ record() {
 	set -- "${sum%% *}" $meta
 	printf '{"version":1,"path":"%s","kind":"file","sha256":"%s","mode":%d,"uid":%d,"gid":%d,"writer":"self-install","at":"%s"}\n' \
 		"$path" "$1" "$((0$2))" "$3" "$4" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$expected/.record.$$" &&
+		chmod 0644 -- "$expected/.record.$$" &&
 		mv -f -- "$expected/.record.$$" "$expected/${key%% *}.json" || rm -f -- "$expected/.record.$$"
 	return 0
 }

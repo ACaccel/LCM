@@ -36,12 +36,15 @@ const DefaultGrace = 15 * 60
 // EndAfter is how long a one-shot condition stays quiet before its incident ends.
 const EndAfter = 24 * 60 * 60
 
-// changeFingerprint matches audited changes, with the ":lcm" suffix the
-// collector adds when LCM's own installed programs made every change.
-var changeFingerprint = regexp.MustCompile(`^change:([a-z]+)(:lcm)?$`)
+// changeFingerprint matches audited changes, with the suffix the collector
+// adds when it can attribute every change: ":lcm" when the deploy helper's
+// own process made them, ":recorded" when write records of LCM's root
+// programs (the host commands, the self-deploy installer, the security
+// component's installer and helper) cover each changed path at that time.
+var changeFingerprint = regexp.MustCompile(`^change:([a-z]+)(:lcm|:recorded)?$`)
 
 // lcmManaged are the watched categories LCM itself writes while deploying.
-var lcmManaged = map[string]bool{"deploy": true, "systemd": true, "nginx": true}
+var lcmManaged = map[string]bool{"deploy": true, "systemd": true, "nginx": true, "code": true}
 
 // Classify returns the tier of a condition. It depends only on what the
 // detector reported, never on operator handling, so it is fixed when an
@@ -55,7 +58,11 @@ func Classify(source, fingerprint, severity string) Tier {
 			return TierImmediate
 		case m[1] == "probe":
 			return TierRecord
-		case m[2] != "" && lcmManaged[m[1]]:
+		case m[2] == ":lcm" && lcmManaged[m[1]]:
+			return TierRecord
+		case m[2] == ":recorded":
+			// The records are writable by root alone and exist only for
+			// paths those programs install, so any category qualifies.
 			return TierRecord
 		}
 		return TierImmediate
@@ -164,23 +171,26 @@ func Title(source, fingerprint, service, severity, summary string) message.Messa
 		}
 	case "auditd":
 		if m := changeFingerprint.FindStringSubmatch(fingerprint); m != nil {
-			if m[2] != "" {
-				return message.New("security.changeByLcm", "LCM changed "+m[1]+" files while deploying", "category", m[1])
+			if m[2] == ":recorded" {
+				return message.New("security.changeRecorded", "LCM's host tools changed "+m[1]+" files (auditd)", "category", m[1])
 			}
-			return message.New("security.change", "Sensitive files changed: "+m[1], "category", m[1])
+			if m[2] != "" {
+				return message.New("security.changeByLcm", "LCM changed "+m[1]+" files while deploying (auditd)", "category", m[1])
+			}
+			return message.New("security.change", "Sensitive files changed: "+m[1]+" (auditd)", "category", m[1])
 		}
 	case "aide":
 		switch r := aideResult.FindStringSubmatch(summary); {
 		case r != nil && r[1] == "error":
-			return message.New("security.aideError", "File integrity check failed")
+			return message.New("security.aideError", "File integrity check failed (AIDE)")
 		case r != nil && r[1] == "baseline-missing":
-			return message.New("security.aideBaselineMissing", "File integrity baseline missing")
+			return message.New("security.aideBaselineMissing", "File integrity baseline missing (AIDE)")
 		case r != nil && r[1] == "accepted":
-			return message.New("security.aideAccepted", "File integrity baseline updated for explained changes")
+			return message.New("security.aideAccepted", "File integrity baseline updated for explained changes (AIDE)")
 		case r != nil && r[1] == "explained":
-			return message.New("security.aideExplained", "File integrity changes all explained")
+			return message.New("security.aideExplained", "File integrity changes all explained (AIDE)")
 		case severity == "info":
-			return message.New("security.aideClean", "File integrity check clean")
+			return message.New("security.aideClean", "File integrity check clean (AIDE)")
 		}
 		return message.New("security.aideChanged", "File integrity changes detected (AIDE)")
 	case "collector":

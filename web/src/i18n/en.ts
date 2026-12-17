@@ -2431,12 +2431,20 @@ const sec = {
       machine: "Machine",
       service: "Service",
       count: "Occurrences",
-      source: "Source",
+      source: "Detected by",
+      explainedBy: "Explained by",
       first: "First seen",
       last: "Last seen",
       delivery: "Notification",
       ended: "Ended",
     },
+    explainedBy: {
+      helper: "LCM's deploy helper made the change (process attribution)",
+      records: "Write records of LCM's root programs",
+      package: "The system package manager (dpkg) made the change",
+      recordsAndPackages: "LCM's write records and the package database",
+      nothing: "Nothing; needs your confirmation",
+    } as Record<string, string>,
     countValue: (n: number) => (n === 1 ? "1 time" : `${n} times`),
     handlingLabel: "Handling",
     options: {
@@ -2470,6 +2478,7 @@ const sec = {
     kinds: {
       auditChange: "The audit log saw a sensitive setting change: accounts, SSH, sudo, schedules, systemd or website configuration. If it was not you or someone you authorised, find out who made it; otherwise acknowledge it.",
       auditLcm: "LCM changed system settings during a deployment. This is expected, only recorded, and needs no action.",
+      auditRecorded: "LCM's host tools changed watched files and left a write record for each changed path. This is expected, only recorded, and needs no action; the next integrity check compares the content with the records.",
       aideChanged: "Protected files differ from the baseline in a way that no LCM deployment and no package update explains. Check whether you changed them; if so, acknowledge and accept a new baseline on the host. If not, investigate.",
       aideError: "The file integrity check did not complete, so changes may have gone unnoticed. Read the AIDE report on the host and run the check again.",
       aideBaselineMissing: "There is no baseline to compare against yet. Once the files look right, request a baseline on the machine's Security tab.",
@@ -2895,7 +2904,7 @@ const checkStatus: Record<string, string> = { up: s.checks.up, down: s.checks.do
  * Server messages by code (see lib/messages.ts). A code missing here shows
  * the server's English text; parameters keep the server's values.
  */
-const changeCategory: Record<string, string> = { accounts: "Account files", ssh: "ssh configuration", sudoers: "sudo rules", cron: "Scheduled jobs (cron)", systemd: "systemd configuration", deploy: "Deploy directories", nginx: "Nginx configuration", probe: "Test probe" };
+const changeCategory: Record<string, string> = { accounts: "Account files", ssh: "ssh configuration", sudoers: "sudo rules", cron: "Scheduled jobs (cron)", systemd: "systemd configuration", deploy: "Deploy directories", nginx: "Nginx configuration", auth: "Login rules and library loader", packages: "Package sources", login: "Login scripts", firewall: "Fixed firewall rules", code: "Service release directories", probe: "Test probe" };
 const lower = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
 const routeName = (p: Params) => (p.service ? `${p.service} ${p.route}` : p.route);
 const msg: Record<string, (p: Params) => string> = {
@@ -3073,8 +3082,9 @@ const msg: Record<string, (p: Params) => string> = {
   "attention.runFailed": (p) => `The latest run of ${p.policy} failed`,
   "attention.backupStale": () => "No successful backup of LCM's own database for more than 48 hours",
   "attention.alert": (p) => (p.resource ? `Alert ${p.alert} is firing on ${p.resource}` : `Alert ${p.alert} is firing`),
-  "security.change": (p) => `${label(changeCategory, p.category)} changed`,
-  "security.changeByLcm": (p) => `LCM changed ${lower(label(changeCategory, p.category))} while deploying`,
+  "security.change": (p) => `${label(changeCategory, p.category)} changed (auditd)`,
+  "security.changeRecorded": (p) => `LCM's host tools changed ${lower(label(changeCategory, p.category))} (auditd)`,
+  "security.changeByLcm": (p) => `LCM changed ${lower(label(changeCategory, p.category))} while deploying (auditd)`,
   "security.changeDetail": (p) =>
     `Changed ${p.loginUid === "unset" ? "by a system process" : `by login UID ${p.loginUid}`}${p.effectiveUid === "0" ? " as root" : ""}, ${p.records} ${p.records === "1" ? "record" : "records"}${p.result === "no" ? ", unsuccessful" : ""}`,
   "security.aideChanged": () => "File integrity changes (AIDE)",

@@ -510,6 +510,33 @@ class InstallerTests(unittest.TestCase):
                 self.run_action('apply', token='lcm_example-token')
         self.assertEqual(len(I.transactions(self.host)), 2)
 
+    def test_login_package_loader_and_firewall_files_are_watched(self):
+        for path in ('/etc/pam.d/sshd', '/etc/apt/sources.list', '/etc/profile', '/etc/ufw/before.rules',
+                     '/etc/ufw/user.rules', '/etc/ufw/user6.rules', '/etc/ufw/applications.d/openssh-server',
+                     '/home/alice/.bashrc', '/root/.profile', '/opt/code/releases/1/app.js'):
+            put(self.root, path, 'x\n')
+        self.run_action('apply', token='lcm_example-token', watch=dict(INPUT['watch'], code=['/opt/code']))
+        rules = self.read(H.AUDIT_CORE).decode().splitlines()
+        for rule in ('-w /etc/pam.d -p wa -k wssec_auth', '-w /etc/apt/sources.list -p wa -k wssec_packages',
+                     '-w /etc/profile -p wa -k wssec_login', '-w /home/alice/.bashrc -p wa -k wssec_login',
+                     '-w /root/.profile -p wa -k wssec_login', '-w /etc/ufw/before.rules -p wa -k wssec_firewall',
+                     '-w /etc/ufw/applications.d -p wa -k wssec_firewall', '-w /opt/code -p wa -k wssec_code'):
+            self.assertIn(rule, rules)
+        # The rule files a ban tool rewrites all day are left out, and a path
+        # that does not exist gets no audit watch.
+        self.assertFalse([rule for rule in rules if 'user.rules' in rule or 'user6.rules' in rule or 'ld.so' in rule])
+        settings = json.loads(self.read(I.INTEGRITY))
+        for path in ('/etc/pam.d', '/etc/apt/sources.list', '/home/alice/.bashrc', '/etc/ufw/before.rules'):
+            self.assertIn(path, settings['paths'])
+        # The integrity check covers the loader's preload file while it is
+        # absent, so that its appearance is a difference.
+        self.assertIn('/etc/ld.so.preload', settings['paths'])
+        self.assertIn('/etc/ld\\.so\\.preload(/|$) SEC', self.read(I.ETC / 'aide.conf').decode())
+        # Release directories are audited and never part of the baseline.
+        self.assertNotIn('/opt/code', settings['paths'])
+        self.assertIn('/opt/code', settings['ignore'])
+        self.assertFalse([path for path in settings['paths'] if path.startswith('/etc/ufw/user')])
+
     def test_integrity_settings_name_the_scope_and_writes_are_recorded(self):
         self.install()
         settings = json.loads(self.read(I.INTEGRITY))
@@ -518,8 +545,9 @@ class InstallerTests(unittest.TestCase):
         self.assertIn(str(I.INTEGRITY), settings['paths'])
         self.assertEqual(settings['ignore'], ['/opt/web/releases'])
         self.assertEqual(self.mode(I.INTEGRITY), 0o600)
-        for directory in ('expected', 'acceptances'):
-            self.assertEqual(self.mode(I.BASE / directory), 0o700)
+        # The collector's group reads the records; nobody else gets in.
+        self.assertEqual(self.mode(I.BASE / 'expected'), 0o750)
+        self.assertEqual(self.mode(I.BASE / 'acceptances'), 0o700)
         unit = self.read(I.SYSTEMD / I.AIDE_SERVICE).decode()
         self.assertIn('/var/lib/workstation-security/aide /var/lib/workstation-security/acceptances', unit)
         records = {}

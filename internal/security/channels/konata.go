@@ -36,6 +36,11 @@ var tones = map[security.Level]string{
 func (k *konata) Send(ctx context.Context, i security.Incident) error {
 	n := security.Describe(i)
 	level := notify.KonataField{Label: "Level", Value: n.Level.Label()}
+	// Which tool saw it and, for a change, what accounts for it.
+	origin := []notify.KonataField{{Label: "Detected by", Value: security.Detector(i)}}
+	if by := security.ExplainedBy(i); by != "" {
+		origin = append(origin, notify.KonataField{Label: "Explained by", Value: by})
+	}
 	if i.IsSystem() {
 		// A system notice has no machine or incident state to show.
 		_, err := notify.SendKonata(ctx, k.deps.notify(), k.deps.Clock, k.url, k.tokenSecret, i.ID, notify.KonataMessage{
@@ -54,7 +59,7 @@ func (k *konata) Send(ctx context.Context, i security.Incident) error {
 	_, err := notify.SendKonata(ctx, k.deps.notify(), k.deps.Clock, k.url, k.tokenSecret, key, notify.KonataMessage{
 		Title:       "LCM security: " + security.Title(i.Source, i.Fingerprint, i.Service, i.Severity, i.Summary).Message,
 		Description: where + ". " + n.What, Tone: tones[n.Level],
-		Fields:     []notify.KonataField{level, {Label: "Action", Value: n.Action}},
+		Fields:     append(append([]notify.KonataField{level}, origin...), notify.KonataField{Label: "Action", Value: n.Action}),
 		ReplyTo:    parent,
 		OccurredAt: i.ObservedAt,
 	})

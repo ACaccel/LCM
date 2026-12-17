@@ -292,6 +292,11 @@ Choices that are costly to reverse, or that a maintainer would likely undo witho
 - Reason: every deployment and package update raised the same warning, so the one change nobody could explain read as routine.
 - Rejected: accepting the baseline at the end of each deployment, which would also accept whatever else changed since the last review, on the word of the unprivileged account that started the deployment.
 
+**The audit layer and the integrity check share evidence, never verdicts.**
+- Decision: auditd incidents and AIDE differences are each explained from the same root-only write records, by path and time for an audited change and by content for an integrity difference ([security.md](security.md#origin-of-audited-changes)). A clean AIDE check never closes an audited change.
+- Reason: AIDE compares states once a day, so a file added and removed in between is visible to auditd alone; letting the check close audit incidents would silence the only layer that sees it.
+- Rejected: ending audited changes when the next integrity check passes.
+
 **LCM's own state is restored offline only.**
 - Decision: `lcm admin restore` replaces the database and secrets on the host with the server stopped; there is no API or console operation for it ([operations.md](operations.md#restore)).
 - Reason: a running server cannot replace the database it holds open, and a restore that any session could start would let a stolen session rewind the audit log and the credentials.

@@ -93,6 +93,9 @@ func TestDescribeLevelsFollowWhoMadeAChange(t *testing.T) {
 		"a package an administrator installed":   {change("sudoers", "origin=package, loginUid=1000, effectiveUid=0, result=yes"), LevelAttention},
 		"a self-deploy outside the helper":       {change("deploy", "origin=other, loginUid=unset, effectiveUid=0, result=yes"), LevelAttention},
 		"systemd links":                          {change("systemd", "origin=other, loginUid=1000, effectiveUid=0, result=yes"), LevelAttention},
+		"a login rule changed":                   {change("auth", "origin=other, loginUid=1000, effectiveUid=0, result=yes"), LevelUrgent},
+		"a firewall file changed":                {change("firewall", "origin=other, loginUid=1000, effectiveUid=0, result=yes"), LevelAttention},
+		"a host command with write records":      {Incident{Source: "auditd", Fingerprint: "change:sudoers:recorded", Severity: "warning", State: "firing", Summary: "Sensitive change: category=sudoers, origin=recorded, loginUid=1000, effectiveUid=0, result=yes, records=2 in one minute; details"}, LevelInfo},
 		"the audit probe":                        {Incident{Source: "auditd", Fingerprint: "change:probe", Severity: "info", State: "firing"}, LevelInfo},
 		"an audit condition without a category":  {Incident{Source: "auditd", Fingerprint: "something-new", Severity: "warning", State: "firing", Summary: "x"}, LevelAttention},
 		"a critical report of a known condition": {Incident{Source: "machine", Fingerprint: "resource-pressure", Severity: "critical", State: "firing"}, LevelUrgent},
@@ -119,5 +122,36 @@ func TestExplainStatesRecoveryAndKeepsUnknownSummaries(t *testing.T) {
 	}
 	if got := Explain(Incident{Source: "collector", Fingerprint: "novel:input", State: "firing", Summary: "A new collector condition"}); got != "A new collector condition Look at this incident in the LCM console when convenient." {
 		t.Errorf("unknown collector kind: %q", got)
+	}
+}
+
+func TestDetectorAndExplanationNameTheToolAndTheEvidence(t *testing.T) {
+	audit := func(fingerprint, origin string) Incident {
+		return Incident{Source: "auditd", Fingerprint: fingerprint, Severity: "warning", State: "firing",
+			Summary: "Sensitive change: category=deploy, origin=" + origin + ", loginUid=unset, effectiveUid=0, result=yes, records=2 in one minute; details"}
+	}
+	aide := func(result string) Incident {
+		return Incident{Source: "aide", Fingerprint: "integrity", Severity: "warning", State: "firing", Summary: "AIDE result=" + result + "; unexplained=1;"}
+	}
+	for name, c := range map[string]struct {
+		i                   Incident
+		detector, explained string
+	}{
+		"the helper's own process": {audit("change:deploy:lcm", "lcm"), "auditd", "deploy helper"},
+		"write records":            {audit("change:deploy:recorded", "recorded"), "auditd", "Write records"},
+		"the package manager":      {audit("change:deploy", "package"), "auditd", "package manager"},
+		"nobody":                   {audit("change:deploy", "other"), "auditd", "Nothing"},
+		"the probe":                {Incident{Source: "auditd", Fingerprint: "change:probe"}, "auditd", ""},
+		"an accepted baseline":     {aide("accepted"), "AIDE", "package database"},
+		"unexplained differences":  {aide("changed"), "AIDE", "Nothing"},
+		"a failed check":           {aide("error"), "AIDE", ""},
+		"traffic":                  {Incident{Source: "nginx", Fingerprint: "errors:web"}, "Nginx", ""},
+	} {
+		if got := Detector(c.i); !strings.Contains(got, c.detector) {
+			t.Errorf("%s: detector %q", name, got)
+		}
+		if got := ExplainedBy(c.i); (c.explained == "") != (got == "") || !strings.Contains(got, c.explained) {
+			t.Errorf("%s: explained by %q", name, got)
+		}
 	}
 }

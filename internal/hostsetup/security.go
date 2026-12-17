@@ -131,9 +131,10 @@ func (a *applier) securityInstalled() bool {
 
 // securityInput describes the wanted component: the Machine, the services
 // whose locations get observation hooks and every watched path. The
-// directories of the services LCM deploys are deploy watches. AIDE skips
-// /opt/<service>: every deploy changes it, its releases are root-owned and
-// LCM records each deploy; the audit watch stays. An external grant has a
+// configuration directories of the services LCM deploys are deploy watches
+// and their release directories code watches. AIDE skips /opt/<service>:
+// every deploy changes it, its releases are root-owned and LCM records each
+// deploy; the audit watch stays. An external grant has a
 // route, and so hooks, but no directories of LCM's.
 func (a *applier) securityInput(sec *Security) securityInput {
 	watch := map[string][]string{}
@@ -144,7 +145,8 @@ func (a *applier) securityInput(sec *Security) securityInput {
 	var ignore []string
 	for _, name := range services {
 		if !a.cfg.Services[name].External {
-			watch["deploy"] = append(watch["deploy"], ServiceOptDir(name), ServiceEtcDir(name))
+			watch["deploy"] = append(watch["deploy"], ServiceEtcDir(name))
+			watch["code"] = append(watch["code"], ServiceOptDir(name))
 			ignore = append(ignore, ServiceOptDir(name))
 		}
 	}
