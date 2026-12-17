@@ -24,7 +24,7 @@ import { resourceState, withHostFlag } from "../lib/resource-status";
 import type { HostFlag } from "../lib/resource-status";
 import { flattenTimeline } from "../lib/timeline";
 import { navCounts } from "../layout/nav-counts";
-import { s, sec } from "../strings";
+import { s, sec, secLabels } from "../strings";
 
 const t = s.overview;
 
@@ -76,6 +76,8 @@ function ItemRow({ item, now, onDismiss }: { item: HomeItem; now: number; onDism
         {item.reason && <div className="sub">{item.reason}</div>}
       </div>
       <Tag>{AREA_TAG[item.area]}</Tag>
+      {/* Which monitoring layer reported a security item. */}
+      {item.source?.source && <Tag>{secLabels.source[item.source.source]}</Tag>}
       <span className="when muted small">
         {!item.since ? null : item.area === "resource" ? <Duration ms={Number.isFinite(since) ? now - since : null} ongoing /> : <Time at={item.since} />}
       </span>

@@ -242,7 +242,7 @@ deploy helper 的變更使用 fingerprint `change:<category>:lcm`，有紀錄的
 - 光看執行檔，無法判斷是誰在驅動一個通用工具。由 shell、`cp` 或 `mv`、systemd 與 `python3` 做的變更維持 `other`，除非有寫入紀錄。LCM 的 root 程式啟用或停用自己的 unit 時，會為 systemd 建立或移除的連結留下紀錄。
 - 操作者用 `sudo` 執行的指令會保留操作者的 login UID。除非該指令是 LCM 的主機指令並留下寫入紀錄，否則維持 `other`。
 
-每個標題都會標明回報的工具，`(auditd)` 或 `(AIDE)`。通知卡片另外加上 `Detected by`，變更類的事件還有 `Explained by`：deploy helper 的程序、寫入紀錄、套件管理程式，或沒有。控制台的事件檢視顯示相同的兩項資訊。
+每個 incident 都會標明回報它的監控層。通知卡片有 `Detected by`，變更類的事件還有 `Explained by`：deploy helper 的程序、寫入紀錄、套件管理程式，或沒有。控制台在 incident 清單的每一列標上來源標籤，事件檢視則顯示這兩項資訊。
 - 路徑是在行程自己的 mount namespace 中解析的。另一個 namespace（例如容器）中的 root 若能寫入被監看的主機路徑，就可能呈現相同的路徑，所以歸因只能防範沒有 root 的攻擊者。
 - AIDE 仍會檢查 helper 執行檔與所有被監看的路徑，完整的紀錄也仍留在本機稽核日誌。
 

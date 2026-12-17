@@ -4207,6 +4207,11 @@ export interface components {
             count: number;
             /** @description The machine a security item comes from; absent for other kinds. */
             machineId?: string;
+            /**
+             * @description The monitoring layer that reported a security item; absent for other kinds.
+             * @enum {string}
+             */
+            source?: "nginx" | "auditd" | "aide" | "collector" | "machine" | "service";
         };
         Overview: {
             /** Format: date-time */

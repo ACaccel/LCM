@@ -122,7 +122,7 @@ func TestWebhookRequestContract(t *testing.T) {
 	if err := json.Unmarshal(c.body, &got); err != nil {
 		t.Fatal(err)
 	}
-	want := `{"source":"lcm","type":"security.incident","eventId":"inc-1:4","incident":{"id":"inc-1","revision":4,"machineId":"machine-a","service":"web","source":"auditd","fingerprint":"change:accounts","state":"firing","severity":"warning","tier":"immediate","level":"urgent","title":"Sensitive files changed: accounts (auditd)","summary":"Synthetic account change","description":"Account files (/etc/passwd, /etc/group, /etc/shadow, /etc/gshadow) changed: 1 audit record in one minute, made by a background system process (no login session), not by LCM's deploy helper. Check now whether you or another administrator made this change. If nobody did, treat the machine as compromised. The records: sudo ausearch -i -k wssec_accounts","openedAt":"2026-11-01T01:00:00Z","observedAt":"2026-11-01T01:05:00Z","endedAt":"2026-11-01T19:04:05Z","occurrences":3}}`
+	want := `{"source":"lcm","type":"security.incident","eventId":"inc-1:4","incident":{"id":"inc-1","revision":4,"machineId":"machine-a","service":"web","source":"auditd","fingerprint":"change:accounts","state":"firing","severity":"warning","tier":"immediate","level":"urgent","title":"Sensitive files changed: accounts","summary":"Synthetic account change","description":"Account files (/etc/passwd, /etc/group, /etc/shadow, /etc/gshadow) changed: 1 audit record in one minute, made by a background system process (no login session), not by LCM's deploy helper. Check now whether you or another administrator made this change. If nobody did, treat the machine as compromised. The records: sudo ausearch -i -k wssec_accounts","openedAt":"2026-11-01T01:00:00Z","observedAt":"2026-11-01T01:05:00Z","endedAt":"2026-11-01T19:04:05Z","occurrences":3}}`
 	if string(c.body) != want {
 		t.Fatalf("body:\n got %s\nwant %s", c.body, want)
 	}
@@ -229,7 +229,7 @@ func TestKonataRequestContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "Machine machine-a, service web. Recovered: this is no longer reported. Account files (/etc/passwd, /etc/group, /etc/shadow, /etc/gshadow) changed: 1 audit record in one minute, made by a background system process (no login session), not by LCM's deploy helper."
-	if body["source"] != "LCM" || body["tone"] != "success" || body["title"] != "LCM security: Sensitive files changed: accounts (auditd)" ||
+	if body["source"] != "LCM" || body["tone"] != "success" || body["title"] != "LCM security: Sensitive files changed: accounts" ||
 		body["description"] != want || !reflect.DeepEqual(body["fields"], fields("Resolved", "Nothing", "No action needed.")) {
 		t.Fatalf("body: %v", body)
 	}

@@ -36,7 +36,7 @@ export const incident: Incident = {
   handling: { version: 0, acknowledged: false, note: "", silenceUntil: null, updatedAt: null, updatedBy: "" },
   tier: "immediate",
   endedAt: null,
-  title: { code: "security.aideChanged", params: {}, message: "File integrity changes detected (AIDE)" },
+  title: { code: "security.aideChanged", params: {}, message: "File integrity changes detected" },
   detail: { code: "", params: {}, message: "" },
 };
 
@@ -99,6 +99,7 @@ export const attentionItem = {
   since: "2026-11-02T01:00:00Z",
   count: 2,
   machineId: "machine-1",
+  source: "aide",
 };
 
 export const machine = (id: string, name: string, adapter = "local") => ({ id, name, type: "machine", adapter, phase: "managed", state: "online", health: "healthy", labels: {}, version: 1 });

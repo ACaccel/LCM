@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Attention, AttentionItem, Overview, TimelineEntry } from "../api/types";
-import { s, sec } from "../strings";
+import { s, sec, secLabels } from "../strings";
 import { HomePage, attentionHref } from "./home";
 import { jsonResponse } from "./resource/test-fixtures";
 
@@ -54,10 +54,11 @@ const item = (over: Partial<AttentionItem>): AttentionItem => ({
   ref: "i1",
   subject: "",
   severity: "warning",
-  title: { code: "security.aideChanged", params: {}, message: "File integrity changes (AIDE)" },
+  title: { code: "security.aideChanged", params: {}, message: "File integrity changes" },
   detail: { code: "", params: {}, message: "AIDE result=changed" },
   since: "2026-11-01T09:00:00Z",
   count: 3,
+  source: "aide",
   ...over,
 });
 
@@ -125,7 +126,9 @@ describe("home page", () => {
     expect(rows[0]?.textContent).toContain(s.overview.attention.resource.down("web"));
     expect(rows[0]?.textContent).toContain("檢查 http 失敗");
     expect(within(rows[0] as HTMLElement).getByRole("link", { name: s.overview.attention.view }).getAttribute("href")).toBe("/resources/web");
-    expect(rows[1]?.textContent).toContain("檔案完整性有變更（AIDE）");
+    expect(rows[1]?.textContent).toContain("檔案完整性有變更");
+    // A security row names the monitoring layer that reported it.
+    expect(within(rows[1] as HTMLElement).getByText(secLabels.source.aide)).toBeTruthy();
     // An incident reads as pending with its severity as colour, not with the resource status words.
     expect(within(rows[1] as HTMLElement).getByText(sec.incidents.status.pending, { selector: ".status" }).className).toContain("warn");
     expect(within(rows[0] as HTMLElement).getByText(s.ui.status.bad, { selector: ".status" })).toBeTruthy();
@@ -219,7 +222,7 @@ describe("home page", () => {
   it("does not offer to hide a security incident", async () => {
     setup(overview({ attention: [], resources: [card("api")] }), { generatedAt: "2026-11-01T12:00:00Z", items: [item({})], truncated: false });
     await screen.findByRole("list", { name: s.overview.attention.title });
-    expect(screen.queryByRole("button", { name: s.overview.attention.rowMenu("檔案完整性有變更（AIDE）") })).toBeNull();
+    expect(screen.queryByRole("button", { name: s.overview.attention.rowMenu("檔案完整性有變更") })).toBeNull();
   });
 
   it("shows the first eight items and the rest on request", async () => {

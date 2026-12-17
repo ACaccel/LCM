@@ -400,7 +400,7 @@ The line under the title says how monitoring stands (*Monitoring is healthy*, *S
 
 ### Incidents
 
-*To handle* lists unacknowledged immediate incidents, each with *Handle…*. Below, *Incidents in the last 7 days* lists records, one row per condition on one host, not per incident: a backlog that cleared 40 times in a week is one row with counts. Columns are *Status*, *Incident*, *Occurrences* and *Last seen*.
+*To handle* lists unacknowledged immediate incidents, each with *Handle…*. Below, *Incidents in the last 7 days* lists records, one row per condition on one host, not per incident: a backlog that cleared 40 times in a week is one row with counts. Columns are *Status*, *Incident*, *Occurrences* and *Last seen*. Every row of both lists, and every security row of the home page, carries a tag naming the source that reported it, such as *auditd* or *AIDE*.
 
 Chips *All*, *Important* and *Routine* filter by tier. A filter adds service, source, severity, detection state and a from/to range. A line says how many routine records are tucked under *Routine*. A tag tells how a condition is handled: *Notifies at once*, *Notifies after* a set time, *Recorded only* or *LCM's own change, recorded only* ([notification tiers](security.md#notification-tiers)). A row with several incidents expands to them.
 

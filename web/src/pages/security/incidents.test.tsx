@@ -89,6 +89,8 @@ describe("incidents tab", () => {
     view();
     const list = await screen.findByRole("list", { name: sec.incidents.pendingTitle });
     expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    // The row names the monitoring layer that reported it.
+    expect(within(list).getByText(secLabels.source.aide)).toBeTruthy();
     expect(within(list).getByText(/檔案完整性有變更/)).toBeTruthy();
     expect(within(list).getByText(sec.incidents.status.pending)).toBeTruthy();
   });
@@ -127,6 +129,8 @@ describe("incidents tab", () => {
     await waitFor(async () => expect(await rows()).toHaveLength(1));
     expect(screen.getByRole("button", { name: new RegExp(sec.incidents.routineFold(2).slice(0, 6)) })).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: chip(sec.incidents.chips.routine) }));
+    // Every row of the records names its monitoring layer too.
+    await waitFor(() => expect(document.querySelector(".sec-table .ui-tag")?.textContent).toBe(secLabels.source.collector));
     await waitFor(async () => expect(await rows()).toHaveLength(2));
     await userEvent.click(screen.getByRole("button", { name: chip(sec.incidents.chips.all) }));
     await waitFor(async () => expect(await rows()).toHaveLength(3));

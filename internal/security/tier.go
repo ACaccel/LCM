@@ -176,27 +176,27 @@ func Title(source, fingerprint, service, severity, summary string) message.Messa
 	case "auditd":
 		if m := changeFingerprint.FindStringSubmatch(fingerprint); m != nil {
 			if m[2] == ":recorded" {
-				return message.New("security.changeRecorded", "LCM's host tools changed "+m[1]+" files (auditd)", "category", m[1])
+				return message.New("security.changeRecorded", "LCM's host tools changed "+m[1]+" files", "category", m[1])
 			}
 			if m[2] != "" {
-				return message.New("security.changeByLcm", "LCM changed "+m[1]+" files while deploying (auditd)", "category", m[1])
+				return message.New("security.changeByLcm", "LCM changed "+m[1]+" files while deploying", "category", m[1])
 			}
-			return message.New("security.change", "Sensitive files changed: "+m[1]+" (auditd)", "category", m[1])
+			return message.New("security.change", "Sensitive files changed: "+m[1]+"", "category", m[1])
 		}
 	case "aide":
 		switch r := aideResult.FindStringSubmatch(summary); {
 		case r != nil && r[1] == "error":
-			return message.New("security.aideError", "File integrity check failed (AIDE)")
+			return message.New("security.aideError", "File integrity check failed")
 		case r != nil && r[1] == "baseline-missing":
-			return message.New("security.aideBaselineMissing", "File integrity baseline missing (AIDE)")
+			return message.New("security.aideBaselineMissing", "File integrity baseline missing")
 		case r != nil && r[1] == "accepted":
-			return message.New("security.aideAccepted", "File integrity baseline updated for explained changes (AIDE)")
+			return message.New("security.aideAccepted", "File integrity baseline updated for explained changes")
 		case r != nil && r[1] == "explained":
-			return message.New("security.aideExplained", "File integrity changes all explained (AIDE)")
+			return message.New("security.aideExplained", "File integrity changes all explained")
 		case severity == "info":
-			return message.New("security.aideClean", "File integrity check clean (AIDE)")
+			return message.New("security.aideClean", "File integrity check clean")
 		}
-		return message.New("security.aideChanged", "File integrity changes detected (AIDE)")
+		return message.New("security.aideChanged", "File integrity changes detected")
 	case "collector":
 		switch fingerprint {
 		case "audit:loss":

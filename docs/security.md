@@ -242,7 +242,7 @@ The deploy helper's changes get the fingerprint `change:<category>:lcm`, recorde
 - The executable alone cannot say who drove a generic tool. Changes by shells, `cp` or `mv`, systemd and `python3` stay `other` unless a write record covers them. LCM's root programs record the links systemd makes or removes when they enable or disable their own units.
 - Operator commands run with `sudo` keep the operator's login UID. They stay `other` unless the command is one of LCM's host commands and left write records.
 
-Every title names the tool that reported it, `(auditd)` or `(AIDE)`. A notification card adds `Detected by` and, for a change, `Explained by`: the deploy helper's process, write records, the package manager or nothing. The console's incident view shows the same two facts.
+Every incident names the monitoring layer that reported it. A notification card has `Detected by` and, for a change, `Explained by`: the deploy helper's process, write records, the package manager or nothing. The console tags each row of its incident lists with the source, and the incident view shows both facts.
 - The path is resolved in the process's own mount namespace. Root in another namespace (for example a container) that can write watched host paths could present the same path, so attribution only helps against attackers without root.
 - AIDE still checks the helper binary and all watched paths, and the full records remain in the local audit log.
 

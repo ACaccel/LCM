@@ -11,7 +11,7 @@ import { EmptyState } from "../../components/empty-state";
 import { FilterChips } from "../../components/filter-chips";
 import { StatusBadge } from "../../components/status-badge";
 import { Time } from "../../components/time";
-import { ErrorBox, Field, Spinner } from "../../components/ui";
+import { ErrorBox, Field, Spinner, Tag } from "../../components/ui";
 import { useTick } from "../../hooks";
 import { toLocalInput } from "../../lib/time";
 import { translate } from "../../lib/messages";
@@ -96,6 +96,7 @@ export function PendingIncidents({ machineId, service, title, note }: { machineI
                 <b>{translate(item.title)}</b>
                 <div className="sub">{[place, detail].filter(Boolean).join(sec.area.sep)}</div>
               </div>
+              {item.source && <Tag>{secLabels.source[item.source]}</Tag>}
               <Time at={item.since} />
               <button type="button" className="btn small" onClick={() => drawer.show(item.ref)}>
                 {sec.incidents.handle}
@@ -282,6 +283,12 @@ function reasonLine(group: IncidentGroup, machine: string | undefined, grace: nu
   return [machine, handled || tierText(group, grace)].filter(Boolean).join(sec.area.sep);
 }
 
+/** The monitoring layer of a group, by its label; an unknown one by its name. */
+function sourceLabel(source: string): string {
+  const known = pickOption(sources, source);
+  return known ? secLabels.source[known] : source;
+}
+
 function GroupRow({
   group,
   range,
@@ -315,7 +322,8 @@ function GroupRow({
         <td>
           <button type="button" className="sec-row-open" aria-expanded={single ? undefined : open} aria-label={single ? title : `${sec.incidents.expand}: ${title}`} onClick={toggle}>
             <span className="name">{title}</span>
-          </button>
+          </button>{" "}
+          <Tag>{sourceLabel(group.source)}</Tag>
           <div className="sub">{[reasonLine(group, machine, grace), status.note].filter(Boolean).join(sec.area.sep)}</div>
         </td>
         <td className="right">{group.count}</td>
