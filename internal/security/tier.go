@@ -33,6 +33,10 @@ const (
 // DefaultGrace is how long a sustained condition must keep firing before it notifies.
 const DefaultGrace = 15 * 60
 
+// ChangeBurst is how long watched files stay quiet before a further audited
+// change counts as a new happening with its own incident.
+const ChangeBurst = 30 * 60
+
 // EndAfter is how long a one-shot condition stays quiet before its incident ends.
 const EndAfter = 24 * 60 * 60
 
@@ -298,4 +302,10 @@ func aideAccount(summary string) map[string]string {
 		a["paths"] = strings.ReplaceAll(m[1], ",", ", ")
 	}
 	return a
+}
+
+// auditedChange reports whether the condition is a change to watched files
+// seen by the audit layer.
+func auditedChange(source, fingerprint string) bool {
+	return source == "auditd" && changeFingerprint.MatchString(fingerprint)
 }

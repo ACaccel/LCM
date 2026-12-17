@@ -596,7 +596,8 @@ func TestRiseInLevelStartsAFollowUpMessage(t *testing.T) {
 		if err := f.m.Deliver(f.ctx); err != nil {
 			t.Fatal(err)
 		}
-		f.clk.Advance(time.Hour)
+		// Within one burst of changes: a later burst is a new incident.
+		f.clk.Advance(10 * time.Minute)
 	}
 	change("package", "firing", "package")
 	id := f.incidents(t)[0].ID
@@ -606,7 +607,7 @@ func TestRiseInLevelStartsAFollowUpMessage(t *testing.T) {
 	if err := f.m.Deliver(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	f.clk.Advance(time.Hour)
+	f.clk.Advance(10 * time.Minute)
 	change("again", "firing", "other")
 	change("over", "resolved", "other")
 

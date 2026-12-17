@@ -257,6 +257,51 @@ func TestOneShotIncidentsEndAfterAQuietDay(t *testing.T) {
 	}
 }
 
+func TestAuditedChangeAfterQuietOrAcknowledgementIsANewIncident(t *testing.T) {
+	f, sent := countingSetup(t)
+	e := f.event("q1")
+	report := func(id string) string {
+		t.Helper()
+		e.EventID, e.ObservedAt = id, f.clk.Now()
+		got := f.ingest(t, e).IncidentID
+		if err := f.m.Deliver(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	first := report("q1")
+	f.clk.Advance(29 * time.Minute)
+	if again := report("q2"); again != first || sent[first] != 1 {
+		t.Fatalf("a change within the burst: incident %s, first notified %d times", again, sent[first])
+	}
+	f.clk.Advance(30 * time.Minute)
+	second := report("q3")
+	if second == first || sent[second] != 1 {
+		t.Fatalf("a change after a quiet half hour did not notify on its own: %s %d", second, sent[second])
+	}
+	if i, _ := f.m.IncidentByID(f.ctx, first); i.State != "ended" || i.EndedAt == nil {
+		t.Fatalf("the earlier burst was not ended: %+v", i)
+	}
+
+	if _, err := f.m.UpdateHandling(f.ctx, second, 0, HandlingUpdate{Action: "acknowledge", Reason: "Read"}); err != nil {
+		t.Fatal(err)
+	}
+	f.clk.Advance(time.Minute)
+	third := report("q4")
+	if third == second || sent[third] != 1 {
+		t.Fatalf("a change after acknowledgement did not notify on its own: %s %d", third, sent[third])
+	}
+
+	until := f.clk.Now().Add(2 * time.Hour)
+	if _, err := f.m.UpdateHandling(f.ctx, third, 0, HandlingUpdate{Action: "silence", Reason: "Maintenance", SilenceUntil: &until}); err != nil {
+		t.Fatal(err)
+	}
+	f.clk.Advance(time.Hour)
+	if again := report("q5"); again != third || sent[third] != 1 {
+		t.Fatalf("a silenced incident was split: %s %d", again, sent[third])
+	}
+}
+
 func TestGroupsCountIncidentsPerCondition(t *testing.T) {
 	f, _ := countingSetup(t)
 	start := f.clk.Now()

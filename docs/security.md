@@ -193,6 +193,7 @@ Every incident is recorded and listed. Its tier, fixed when it opens, decides wh
 
 - Under `important`, an ongoing incident notifies again only for the recovery of an announced episode, a rise in severity or a rise in [notification level](#notification-levels). A sustained condition that recovers within its grace period sends nothing.
 - The `all` preset notifies for every incident at or above the minimum severity. Updates are coalesced to once per cooldown (default 15 minutes); recovery and rising severity bypass the cooldown.
+- An audited change incident covers one burst of changes. A further change to the same files opens a new incident, which notifies by its own tier, once the files were quiet for 30 minutes or the open incident was acknowledged. A silenced incident is not split.
 - Audited changes and the collector's one-shot gaps never report a recovery. Their incidents end after a day without a new report: the state becomes `ended`, and a later report opens a new incident. The collector's own status lists a gap as a problem only until it has not recurred for 10 minutes.
 - An unacknowledged `immediate` incident stays on the home page's attention list after it ends, until someone acknowledges it ([Console](console.md#home)).
 - The console groups incidents per condition (`GET /api/v1/security/incident-groups`, optionally for one `machineId` or one `service`), so a backlog that cleared 40 times in a week on one machine is one row with counts.
