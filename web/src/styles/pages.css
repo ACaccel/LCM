@@ -342,11 +342,20 @@ textarea.autosize {
 
 /* History range switch and custom range inputs */
 
+/* The presets keep their own height beside the labelled inputs and sit on the inputs' line. */
+.range-switch:has(.range-custom) {
+  align-items: flex-end;
+  gap: 12px;
+}
+
 .range-custom {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 12px;
-  margin-top: 8px;
+}
+
+.range-custom .field {
+  margin-bottom: 0;
 }
 
 .ev small a {
